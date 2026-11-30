@@ -34,29 +34,7 @@ public class EfTaskMlDatasetDal(TaskTrackerDbContext context) : ITaskMlDatasetDa
                 (x.WorkspaceId != null &&
                     x.Workspace!.Members.Any(m => m.UserId == userId && m.IsActive)));
 
-        // Exclude the whole task when collaborator contributions may influence a row or its label.
-        // Retained history also catches contributions after access is removed or content is soft-deleted.
-        query = query.Where(x =>
-            (x.AssigneeUserId == null || x.AssigneeUserId == x.OwnerId) &&
-            !context.TaskPlanningSnapshots.Any(s => s.TaskRequestId == x.Id &&
-                s.InitialAssignmentState == TaskInitialAssignmentState.Delegated) &&
-            !context.TaskPlanningRevisions.Any(r => r.TaskRequestId == x.Id && r.ChangedByUserId != x.OwnerId) &&
-            !context.TaskActivities.Any(a => a.TaskRequestId == x.Id &&
-                ((a.ActivityType == TaskActivityType.UserAssigned && a.TargetUserId != null && a.TargetUserId != x.OwnerId) ||
-                 (a.ActorUserId != x.OwnerId && (a.ToStatus != null ||
-                     a.ActivityType == TaskActivityType.TaskCreated || a.ActivityType == TaskActivityType.TaskReopened ||
-                     a.ActivityType == TaskActivityType.TaskCancelled || a.ActivityType == TaskActivityType.TaskDeleted)))) &&
-            !context.TaskMessages.Any(m => m.TaskRequestId == x.Id && m.SenderUserId != x.OwnerId) &&
-            !context.TaskAttachments.Any(f => f.TaskRequestId == x.Id && f.UploaderUserId != x.OwnerId) &&
-            !context.TaskSubmissions.Any(s => s.TaskRequestId == x.Id && s.SubmittedByUserId != x.OwnerId) &&
-            !context.TaskSubmissionReviews.Any(r => r.TaskSubmission.TaskRequestId == x.Id && r.ReviewerUserId != x.OwnerId) &&
-            !context.SubTasks.Any(s => s.TaskRequestId == x.Id && (s.CreatedByUserId != x.OwnerId ||
-                (s.AssigneeUserId != null && s.AssigneeUserId != x.OwnerId))) &&
-            !context.SubTaskActivities.Any(a => a.TaskRequestId == x.Id && (a.ActorUserId != x.OwnerId ||
-                (a.ActivityType == TaskActivityType.UserAssigned && a.TargetUserId != null && a.TargetUserId != x.OwnerId))) &&
-            !context.SubTaskSubmissions.Any(s => s.TaskRequestId == x.Id && s.SubmittedByUserId != x.OwnerId) &&
-            !context.SubTaskSubmissionReviews.Any(r => r.SubTaskSubmission.TaskRequestId == x.Id &&
-                r.ReviewerUserId != x.OwnerId));
+        query = RequireCollaborativeConsent(query);
 
         var tasks = await query
             .OrderBy(x => x.Id)
@@ -143,6 +121,60 @@ public class EfTaskMlDatasetDal(TaskTrackerDbContext context) : ITaskMlDatasetDa
             Activities = activitiesByTask.GetValueOrDefault(task.Id) ?? [],
             RevisionProvenance = revisionsByTask.GetValueOrDefault(task.Id) ?? []
         }).ToList();
+    }
+
+    private IQueryable<TaskRequest> RequireCollaborativeConsent(IQueryable<TaskRequest> tasks)
+    {
+        var events = context.TaskCollaborativeMlConsentEvents;
+        var grants = events.Where(e => e.Granted && e.PolicyVersion == TaskCollaborativeMlConsentEvent.CurrentPolicyVersion &&
+            !events.Any(later => later.TaskRequestId == e.TaskRequestId && later.ActorUserId == e.ActorUserId && later.Id > e.Id));
+
+        // Keep historical and soft-deleted contributions in scope. Access alone is not a contribution.
+        var contributors = context.TaskRequests.Where(t => t.AssigneeUserId != null)
+            .Select(t => new { TaskRequestId = t.Id, UserId = t.AssigneeUserId })
+            .Concat(context.TaskPlanningRevisions.Select(r => new { r.TaskRequestId, UserId = (int?)r.ChangedByUserId }))
+            .Concat(context.TaskActivities.Where(a => a.ToStatus != null || a.ActivityType == TaskActivityType.TaskCreated ||
+                    a.ActivityType == TaskActivityType.TaskReopened || a.ActivityType == TaskActivityType.TaskCancelled ||
+                    a.ActivityType == TaskActivityType.TaskDeleted || a.ActivityType == TaskActivityType.TaskDetailsUpdated)
+                .Select(a => new { a.TaskRequestId, UserId = (int?)a.ActorUserId }))
+            .Concat(context.TaskActivities.Where(a => a.ActivityType == TaskActivityType.UserAssigned ||
+                    a.ActivityType == TaskActivityType.UserUnassigned)
+                .Select(a => new { a.TaskRequestId, UserId = a.TargetUserId }))
+            .Concat(context.TaskMessages.Select(m => new { m.TaskRequestId, UserId = (int?)m.SenderUserId }))
+            .Concat(context.TaskAttachments.Select(f => new { f.TaskRequestId, UserId = (int?)f.UploaderUserId }))
+            .Concat(context.TaskSubmissions.Select(s => new { s.TaskRequestId, UserId = (int?)s.SubmittedByUserId }))
+            .Concat(context.TaskSubmissionReviews.Select(r => new { r.TaskSubmission.TaskRequestId, UserId = (int?)r.ReviewerUserId }))
+            .Concat(context.SubTasks.Select(s => new { s.TaskRequestId, UserId = (int?)s.CreatedByUserId }))
+            .Concat(context.SubTasks.Select(s => new { s.TaskRequestId, UserId = s.AssigneeUserId }))
+            .Concat(context.SubTaskActivities.Select(a => new { a.TaskRequestId, UserId = (int?)a.ActorUserId }))
+            .Concat(context.SubTaskActivities.Where(a => a.ActivityType == TaskActivityType.UserAssigned ||
+                    a.ActivityType == TaskActivityType.UserUnassigned)
+                .Select(a => new { a.TaskRequestId, UserId = a.TargetUserId }))
+            .Concat(context.SubTaskSubmissions.Select(s => new { s.TaskRequestId, UserId = (int?)s.SubmittedByUserId }))
+            .Concat(context.SubTaskSubmissionReviews.Select(r => new { r.SubTaskSubmission.TaskRequestId, UserId = (int?)r.ReviewerUserId }))
+            .Concat(context.SubTaskPlanningSnapshots.Select(s =>
+                new { s.SubTask.TaskRequestId, UserId = (int?)s.CreatedByUserId }))
+            .Concat(context.SubTaskPlanningSnapshots.Select(s =>
+                new { s.SubTask.TaskRequestId, UserId = s.InitialPlan.AssigneeUserId }))
+            .Concat(context.SubTaskPlanningRevisions.Select(r => new { r.SubTask.TaskRequestId, UserId = (int?)r.ChangedByUserId }))
+            .Concat(context.SubTaskPlanningRevisions.Select(r => new { r.SubTask.TaskRequestId, UserId = r.Before.AssigneeUserId }))
+            .Concat(context.SubTaskPlanningRevisions.Select(r => new { r.SubTask.TaskRequestId, UserId = r.After.AssigneeUserId }));
+
+        // The snapshot stores the initial assignment state without an identity. Require the matching creation audit.
+        return tasks.Where(t => !context.TaskPlanningSnapshots.Any(s => s.TaskRequestId == t.Id &&
+                s.InitialAssignmentState == TaskInitialAssignmentState.Delegated &&
+                !context.TaskActivities.Any(a => a.TaskRequestId == t.Id && a.ActivityType == TaskActivityType.UserAssigned &&
+                    a.ActorUserId == t.OwnerId && a.CreatedAt == s.CreatedAtUtc &&
+                    a.TargetUserId != null && a.TargetUserId != t.OwnerId)) &&
+            !contributors.Any(c => c.TaskRequestId == t.Id && c.UserId != null && c.UserId != t.OwnerId &&
+                (!grants.Any(g => g.TaskRequestId == t.Id && g.ActorUserId == t.OwnerId &&
+                    (t.WorkspaceId == null ? g.AccessStartedAtUtc == t.CreatedAt : t.Workspace!.Members.Any(m =>
+                        m.UserId == g.ActorUserId && m.IsActive && g.AccessStartedAtUtc == m.JoinedAt))) ||
+                 !grants.Any(g => g.TaskRequestId == t.Id && g.ActorUserId == c.UserId &&
+                    (t.WorkspaceId == null ? t.TaskShares.Any(s => s.SharedWithUserId == g.ActorUserId &&
+                        s.Permission >= TaskPermission.View && s.Permission <= TaskPermission.Manage &&
+                        g.AccessStartedAtUtc == (s.SharedAt ?? t.CreatedAt)) : t.Workspace!.Members.Any(m =>
+                            m.UserId == g.ActorUserId && m.IsActive && g.AccessStartedAtUtc == m.JoinedAt))))));
     }
 
     public Task<TaskPlanningSnapshot?> GetSnapshotAsync(int taskId, CancellationToken ct = default) =>

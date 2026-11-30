@@ -16,6 +16,7 @@ namespace TaskTracker.Entities.DTOs
         public string Status { get; set; } = null!;
         public bool CanAccept { get; set; }
         public bool CanReject { get; set; }
+        public string? CollaborativeMlConsentPolicyVersion { get; set; }
         public string? UnavailableReason { get; set; }
         public DateTime CreatedAt { get; set; }
         public DateTime? ExpiresAt { get; set; }

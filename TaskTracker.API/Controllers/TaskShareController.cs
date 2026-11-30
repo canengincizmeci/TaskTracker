@@ -61,7 +61,8 @@ namespace TaskTracker.API.Controllers
         [HttpPost("invitations/{invitationId:int}/respond")]
         public async Task<IActionResult> RespondToInvitation(int invitationId, RespondToTaskInvitationDto dto)
         {
-            var result = await _taskShareService.RespondToInvitationAsync(invitationId, dto.Accept, dto.ResponseMessage);
+            var result = await _taskShareService.RespondToInvitationAsync(invitationId, dto.Accept, dto.ResponseMessage,
+                dto.CollaborativeMlConsentPolicyVersion);
             return ToActionResult(result);
         }
         [Authorize(Roles = "User,Admin")]

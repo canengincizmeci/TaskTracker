@@ -147,6 +147,14 @@ public class TaskRequestManager : ITaskRequestService
         var latestReviewed = latest is not null && await _unitOfWork.GetRepository<TaskSubmissionReview>()
             .AnyAsync(x => x.TaskSubmissionId == latest.Id);
         var canReadWorkflow = task.WorkspaceId.HasValue ? workspaceMembership is not null : isOwner || validShare;
+        TaskCollaborativeMlConsentDto? collaborativeMlConsent = null;
+        if (canReadWorkflow)
+        {
+            var decision = await TaskCollaborativeMlConsentHistory.LatestAsync(_unitOfWork, taskId, currentUserId);
+            var accessSince = workspaceMembership?.JoinedAt ?? share?.SharedAt ?? task.CreatedAt;
+            collaborativeMlConsent = new(TaskCollaborativeMlConsentHistory.IsGranted(decision, accessSince),
+                TaskCollaborativeMlConsentEvent.CurrentPolicyVersion);
+        }
         var workflowSubmissionId = !canReadWorkflow ? null : task.Status switch
         {
             TaskStatus.InReview when validAssignee && latest?.SubmittedByUserId == task.AssigneeUserId && !latestReviewed
@@ -169,6 +177,7 @@ public class TaskRequestManager : ITaskRequestService
             MlConsent = isOwner ? new TaskMlConsentDto(
                 task.MlConsentGranted && task.MlConsentPolicyVersion == TaskMlConsentEvent.CurrentPolicyVersion,
                 task.MlConsentGrantedAt, task.MlConsentRevokedAt, task.MlConsentPolicyVersion) : null,
+            CollaborativeMlConsent = collaborativeMlConsent,
             CanView = canView, CanEdit = canEdit,
             CanShare = isOwner && task.WorkspaceId is null,
             CanDelete = isOwner && (task.WorkspaceId is null || workspaceMembership is not null),
@@ -244,6 +253,54 @@ public class TaskRequestManager : ITaskRequestService
             OccurredAtUtc = now,
             PolicyVersion = task.MlConsentPolicyVersion!
         });
+    }
+
+    public async Task<IResult> UpdateCollaborativeMlConsentAsync(int taskId, UpdateTaskCollaborativeMlConsentDto dto,
+        int currentUserId)
+    {
+        if (dto.Granted is not bool granted || dto.Version is null or < 0)
+            return new ErrorResult("A consent decision and a valid task version are required.");
+        if (granted && dto.PolicyVersion != TaskCollaborativeMlConsentEvent.CurrentPolicyVersion)
+            return new ConflictResult("The collaborative ML consent policy changed. Refresh and review it before giving consent.");
+
+        await using var transaction = await _unitOfWork.BeginTransactionAsync();
+        await _subTaskDal.LockParentWorkspaceAsync(taskId);
+        await _subTaskDal.LockParentAsync(taskId, exclusive: true);
+        var task = await _unitOfWork.GetRepository<TaskRequest>().GetAsync(x => x.Id == taskId && x.Activity);
+        if (task is null) return new ErrorResult(Messages.AuthorizationDenied);
+
+        var membership = task.WorkspaceId is int workspaceId
+            ? await _workspaceDal.GetActiveMembershipAsync(workspaceId, currentUserId) : null;
+        var share = task.WorkspaceId is null && task.OwnerId != currentUserId
+            ? await _taskShareDal.GetAsync(x => x.TaskRequestId == taskId && x.SharedWithUserId == currentUserId &&
+                x.Permission >= TaskPermission.View && x.Permission <= TaskPermission.Manage) : null;
+        if (task.WorkspaceId.HasValue ? membership is null : task.OwnerId != currentUserId && share is null)
+            return new ErrorResult(Messages.AuthorizationDenied);
+        if (task.Version != dto.Version) return new ConflictResult(ConcurrentChange);
+
+        var latest = await TaskCollaborativeMlConsentHistory.LatestAsync(_unitOfWork, taskId, currentUserId);
+        var accessSince = membership?.JoinedAt ?? share?.SharedAt ?? task.CreatedAt;
+        if (granted ? TaskCollaborativeMlConsentHistory.IsGranted(latest, accessSince) : latest?.Granted != true)
+            return new SuccessResult(Messages.DataUpdated);
+
+        try
+        {
+            await TaskCollaborativeMlConsentHistory.AddAsync(_unitOfWork, task, currentUserId, granted, DateTime.UtcNow, accessSince);
+            _taskShareDal.TouchTask(task);
+            await _unitOfWork.SaveChangesAsync();
+            await transaction.CommitAsync();
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            _unitOfWork.DiscardTrackedChanges();
+            return new ConflictResult(ConcurrentChange);
+        }
+        catch
+        {
+            _unitOfWork.DiscardTrackedChanges();
+            throw;
+        }
+        return new SuccessResult(Messages.DataUpdated);
     }
 
     [ValidationAspect(typeof(UpdateTaskRequestDtoValidator))]

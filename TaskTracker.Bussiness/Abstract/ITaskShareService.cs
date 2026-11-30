@@ -12,7 +12,8 @@ namespace TaskTracker.Bussiness.Abstract
         Task<IResult> InviteUserToTask(InviteUserToTaskDto dto);
         Task<IResult> AcceptTaskInvitationAsync(int invitationId);
         Task<IResult> RejectTaskInvitationAsync(int invitationId);
-        Task<IResult> RespondToInvitationAsync(int invitationId, bool accept, string? responseMessage);
+        Task<IResult> RespondToInvitationAsync(int invitationId, bool accept, string? responseMessage,
+            string? collaborativeMlConsentPolicyVersion = null);
         Task<IDataResult<List<TaskInvitationDto>>> GetMyPendingInvitationsAsync();
         Task<IDataResult<TaskInvitationDto>> GetInvitationAsync(int invitationId);
         Task<IDataResult<List<TaskParticipantDto>>> GetParticipantsAsync(int taskId);

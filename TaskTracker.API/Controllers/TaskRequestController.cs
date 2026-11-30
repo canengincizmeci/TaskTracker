@@ -27,6 +27,7 @@ namespace TaskTracker.API.Controllers
 
         [HttpGet("get-task/{id}")]
         [Authorize(Roles = "Admin,User")]
+        [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
         public async Task<IActionResult> GetTaskRequest(int id)
         {
 
@@ -79,6 +80,11 @@ namespace TaskTracker.API.Controllers
         [HttpPut("{taskId:int}/ml-consent")]
         public async Task<IActionResult> UpdateMlConsent(int taskId, UpdateTaskMlConsentDto dto) =>
             ToActionResult(await _taskRequestService.UpdateMlConsentAsync(taskId, dto, _currentUserService.UserId));
+
+        [Authorize(Roles = "Admin,User")]
+        [HttpPut("{taskId:int}/collaborative-ml-consent")]
+        public async Task<IActionResult> UpdateCollaborativeMlConsent(int taskId, UpdateTaskCollaborativeMlConsentDto dto) =>
+            ToActionResult(await _taskRequestService.UpdateCollaborativeMlConsentAsync(taskId, dto, _currentUserService.UserId));
 
         [Authorize(Roles = "Admin,User")]
         [HttpDelete("delete-task/{id}")]

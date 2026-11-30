@@ -36,10 +36,12 @@ public class TaskShareManager(IUnitOfWork unitOfWork, ITaskShareDal taskShareDal
 
     public Task<IResult> AcceptTaskInvitationAsync(int invitationId) => RespondAsync(invitationId, true, null);
     public Task<IResult> RejectTaskInvitationAsync(int invitationId) => RespondAsync(invitationId, false, null);
-    public Task<IResult> RespondToInvitationAsync(int invitationId, bool accept, string? responseMessage) =>
-        RespondAsync(invitationId, accept, responseMessage);
+    public Task<IResult> RespondToInvitationAsync(int invitationId, bool accept, string? responseMessage,
+        string? collaborativeMlConsentPolicyVersion = null) =>
+        RespondAsync(invitationId, accept, responseMessage, collaborativeMlConsentPolicyVersion);
 
-    private async Task<IResult> RespondAsync(int invitationId, bool accept, string? responseMessage)
+    private async Task<IResult> RespondAsync(int invitationId, bool accept, string? responseMessage,
+        string? collaborativeMlConsentPolicyVersion = null)
     {
         responseMessage = responseMessage?.Trim();
         if (responseMessage?.Length > TaskShareInvitation.MaxMessageLength)
@@ -63,6 +65,9 @@ public class TaskShareManager(IUnitOfWork unitOfWork, ITaskShareDal taskShareDal
         {
             if (!CanJoin(task)) return new ErrorResult(TaskUnavailable);
             if (!Enum.IsDefined(invitation.Permission)) return new ErrorResult(Messages.InvalidTaskPermission);
+            if (collaborativeMlConsentPolicyVersion is not null &&
+                collaborativeMlConsentPolicyVersion != TaskCollaborativeMlConsentEvent.CurrentPolicyVersion)
+                return new ConflictResult("The collaborative ML consent policy changed. Refresh and review it before giving consent.");
             if (await taskShareDal.GetAsync(x => x.TaskRequestId == task.Id && x.SharedWithUserId == invitation.InvitedUserId) is not null)
                 return new ErrorResult(Messages.TaskAlreadyShared);
             await taskShareDal.AddAsync(new TaskShare
@@ -70,6 +75,8 @@ public class TaskShareManager(IUnitOfWork unitOfWork, ITaskShareDal taskShareDal
                 TaskRequestId = task.Id, SharedWithUserId = invitation.InvitedUserId,
                 Permission = invitation.Permission, SharedAt = now
             });
+            if (collaborativeMlConsentPolicyVersion is not null)
+                await TaskCollaborativeMlConsentHistory.AddAsync(unitOfWork, task, currentUserService.UserId, true, now, now);
         }
         invitation.Status = target;
         invitation.RespondedAt = now;
@@ -101,12 +108,12 @@ public class TaskShareManager(IUnitOfWork unitOfWork, ITaskShareDal taskShareDal
         }
         catch (DbUpdateConcurrencyException)
         {
-            if (transaction is not null) unitOfWork.DiscardTrackedChanges();
+            unitOfWork.DiscardTrackedChanges();
             return new ConflictResult(ConcurrentChange);
         }
         catch (DbUpdateException)
         {
-            if (transaction is not null) unitOfWork.DiscardTrackedChanges();
+            unitOfWork.DiscardTrackedChanges();
             logger.LogWarning("Invitation change could not be saved for task {TaskId}", task.Id);
             return new ErrorResult("The invitation change could not be saved. Refresh and retry.");
         }
@@ -163,6 +170,8 @@ public class TaskShareManager(IUnitOfWork unitOfWork, ITaskShareDal taskShareDal
             ResponseMessage = invitation.ResponseMessage,
             Status = expired ? "Expired" : invitation.Status.ToString(),
             CanAccept = available && permission is not null, CanReject = pending && !expired,
+            CollaborativeMlConsentPolicyVersion = available && permission is not null
+                ? TaskCollaborativeMlConsentEvent.CurrentPolicyVersion : null,
             UnavailableReason = !pending ? Messages.InvitationAlreadyResponded : expired ? Messages.InvitationExpired :
                 !CanJoin(invitation.TaskRequest) ? TaskUnavailable : permission is null ? Messages.InvalidTaskPermission : null
         };
