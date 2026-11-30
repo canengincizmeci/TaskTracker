@@ -804,6 +804,44 @@ namespace TaskTracker.Core.Migrations
                         });
                 });
 
+            modelBuilder.Entity("TaskTracker.Core.Entities.Concrete.TaskCollaborativeMlConsentEvent", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<DateTime>("AccessStartedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("ActorUserId")
+                        .HasColumnType("integer");
+
+                    b.Property<bool>("Granted")
+                        .HasColumnType("boolean");
+
+                    b.Property<DateTime>("OccurredAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("PolicyVersion")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.Property<int>("TaskRequestId")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ActorUserId");
+
+                    b.HasIndex("TaskRequestId", "ActorUserId", "Id")
+                        .HasDatabaseName("IX_TaskCollaborativeMlConsentEvents_Task_Actor_Id");
+
+                    b.ToTable("TaskCollaborativeMlConsentEvents");
+                });
+
             modelBuilder.Entity("TaskTracker.Core.Entities.Concrete.TaskMessage", b =>
                 {
                     b.Property<int>("Id")
@@ -1886,6 +1924,23 @@ namespace TaskTracker.Core.Migrations
                     b.Navigation("TaskSubmission");
 
                     b.Navigation("UploaderUser");
+                });
+
+            modelBuilder.Entity("TaskTracker.Core.Entities.Concrete.TaskCollaborativeMlConsentEvent", b =>
+                {
+                    b.HasOne("TaskTracker.Core.Entities.Concrete.User", null)
+                        .WithMany()
+                        .HasForeignKey("ActorUserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("TaskTracker.Core.Entities.Concrete.TaskRequest", "TaskRequest")
+                        .WithMany()
+                        .HasForeignKey("TaskRequestId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("TaskRequest");
                 });
 
             modelBuilder.Entity("TaskTracker.Core.Entities.Concrete.TaskMessage", b =>

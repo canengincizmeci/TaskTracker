@@ -37,6 +37,7 @@ namespace TaskTracker.Core.DataAccess
         public DbSet<TaskPlanningRevision> TaskPlanningRevisions { get; set; }
         public DbSet<TaskPlanningSnapshot> TaskPlanningSnapshots { get; set; }
         public DbSet<TaskMlConsentEvent> TaskMlConsentEvents { get; set; }
+        public DbSet<TaskCollaborativeMlConsentEvent> TaskCollaborativeMlConsentEvents { get; set; }
         public DbSet<TaskMessage> TaskMessages { get; set; }
         public DbSet<TaskAttachment> TaskAttachments { get; set; }
         public DbSet<Notification> Notifications { get; set; }
@@ -69,7 +70,7 @@ namespace TaskTracker.Core.DataAccess
             foreach (var entry in ChangeTracker.Entries())
             {
                 if (entry.Entity is TaskSubmission or TaskSubmissionReview or TaskActivity or TaskMessage or
-                        TaskPlanningRevision or TaskPlanningSnapshot or TaskMlConsentEvent or
+                        TaskPlanningRevision or TaskPlanningSnapshot or TaskMlConsentEvent or TaskCollaborativeMlConsentEvent or
                         SubTaskSubmission or SubTaskSubmissionReview or SubTaskActivity or
                         SubTaskPlanningSnapshot or SubTaskPlanningRevision &&
                     entry.State is EntityState.Modified or EntityState.Deleted)
