@@ -1,10 +1,10 @@
-import { Navigate, useLocation } from "react-router-dom";
+import { Link, Navigate, useLocation } from "react-router-dom";
 import { getAccessToken, clearAuthTokens } from "../utils/authStorage";
-import { getRoleFromToken, isTokenExpired } from "../utils/jwtHelper";
+import { getRolesFromToken, isTokenExpired } from "../utils/jwtHelper";
 
 type ProtectedRouteProps = {
   children: React.ReactNode;
-  requiredRole?: string;
+  requiredRole?: "Admin" | "User";
 };
 
 function ProtectedRoute({ children, requiredRole }: ProtectedRouteProps) {
@@ -34,10 +34,17 @@ function ProtectedRoute({ children, requiredRole }: ProtectedRouteProps) {
   }
 
   if (requiredRole) {
-    const role = getRoleFromToken(token);
-
-    if (role !== requiredRole) {
-      return <Navigate to="/" replace />;
+    const roles = getRolesFromToken(token);
+    if (!roles.includes(requiredRole)) {
+      if (roles.includes("Admin")) return <Navigate to="/admin-dashboard" replace />;
+      if (roles.includes("User")) return <Navigate to="/dashboard" replace />;
+      return (
+        <main className="page public-page">
+          <h1>Access denied</h1>
+          <p>Your account does not have permission to open this page.</p>
+          <Link to="/profile">Go to profile</Link>
+        </main>
+      );
     }
   }
 

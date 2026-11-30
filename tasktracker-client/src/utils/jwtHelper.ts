@@ -22,20 +22,17 @@ function decodeJwt(token: string): JwtPayload | null {
   }
 }
 
+function getRolesFromToken(token: string): string[] {
+  const role = decodeJwt(token)?.[ROLE_CLAIM];
+  if (typeof role === "string") return [role];
+  return Array.isArray(role) ? role.filter((value): value is string => typeof value === "string") : [];
+}
+
 function getRoleFromToken(token: string): string | null {
-  const payload = decodeJwt(token);
-
-  if (!payload) {
-    return null;
-  }
-
-  const role = payload[ROLE_CLAIM];
-
-  if (typeof role === "string") {
-    return role;
-  }
-
-  return null;
+  const roles = getRolesFromToken(token);
+  if (roles.includes("Admin")) return "Admin";
+  if (roles.includes("User")) return "User";
+  return roles[0] ?? null;
 }
 
 function isTokenExpired(token: string): boolean {
@@ -50,4 +47,4 @@ function isTokenExpired(token: string): boolean {
   return payload.exp <= currentTimeInSeconds;
 }
 
-export { decodeJwt, getRoleFromToken, isTokenExpired };
+export { decodeJwt, getRoleFromToken, getRolesFromToken, isTokenExpired };
