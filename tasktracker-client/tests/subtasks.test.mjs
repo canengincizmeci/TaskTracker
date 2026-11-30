@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { after, afterEach, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { act, createElement as h, useCallback, useState } from "react";
+import { act, createElement as h, useCallback, useLayoutEffect, useState } from "react";
 import { JSDOM } from "jsdom";
 import { HubConnectionBuilder } from "@microsoft/signalr";
 import { createServer } from "vite";
@@ -13,7 +13,7 @@ const revokedUrls = [];
 let nextPreviewUrl = 0;
 const apiBase = process.env.VITE_API_BASE_URL;
 const hubs = [];
-let vite, client, dom, createRoot, MemoryRouter, useLocation, TaskWorkspace, TaskCollaborationPanel, AuthContext, DashboardPage, root;
+let vite, client, dom, createRoot, MemoryRouter, useLocation, TaskWorkspace, TaskCollaborationPanel, AuthContext, AppRouter, DashboardPage, root;
 const globals = new Map();
 const taskId = 8;
 const collection = `/TaskRequest/${taskId}/subtasks`;
@@ -114,6 +114,7 @@ before(async () => {
   ({ default: TaskWorkspace } = await vite.ssrLoadModule("/src/components/TaskWorkspace.tsx"));
   ({ default: TaskCollaborationPanel } = await vite.ssrLoadModule("/src/components/TaskCollaborationPanel.tsx"));
   ({ AuthContext } = await vite.ssrLoadModule("/src/context/authContextValue.ts"));
+  ({ default: AppRouter } = await vite.ssrLoadModule("/src/router/AppRouter.tsx"));
   ({ default: DashboardPage } = await vite.ssrLoadModule("/src/pages/DashboardPage.tsx"));
 });
 
@@ -121,6 +122,7 @@ afterEach(async () => {
   if (root) await act(async () => root.unmount());
   root = undefined;
   document.body.replaceChildren();
+  sessionStorage.clear();
   hubs.length = 0;
   revokedUrls.length = 0;
 });
@@ -255,6 +257,38 @@ test("assignment lists eligible users and sends the child version for assignment
     [resource + "/assign", { version: 3, assigneeUserId: 4 }],
     [resource + "/unassign", { version: 4 }],
   ]);
+});
+
+test("an open subtask assignee list refreshes after an Edit invitation is accepted", async () => {
+  const { Routes, Route } = await import("react-router-dom");
+  const { default: TaskDetailPage } = await vite.ssrLoadModule("/src/pages/TaskDetailPage.tsx");
+  const taskDetail = `/TaskRequest/get-task/${taskId}`;
+  const roster = `/TaskShare/task-participants/${taskId}`;
+  const participants = [{ userId: 5, userName: "Viewer", permission: "View" }];
+  const extra = { [taskDetail]: { ...initialParent }, [roster]: participants };
+  const requests = mockApi({ children: [item()], extra });
+  const token = `fixtures.${Buffer.from(JSON.stringify({
+    "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/nameidentifier": String(initialParent.ownerId),
+  })).toString("base64url")}.token`;
+  await render(h(AuthContext.Provider, { value: { token, user: { role: "User", email: "fixture@example.test" } } },
+    h(Routes, null, h(Route, { path: "/tasks/task-detail/:taskId", element: h(TaskDetailPage) }))),
+  route + "?subtask=" + id);
+
+  await until(() => assert.equal(button("Assign subtask")?.disabled, false));
+  await click(button("Assign subtask"));
+  const assignees = () => [...field("Assignee", dialog()).options].map(option => option.text);
+  await until(() => assert.deepEqual(assignees(), ["Unassigned", "Owner"]));
+  const initialParentReads = reads(requests, taskDetail).length;
+
+  participants.push({ userId: 4, userName: "New editor", permission: "Edit" });
+  extra[taskDetail] = { ...initialParent, version: initialParent.version + 1 };
+  const taskChanged = hubs.find(hub => hub.handlers.has("TaskChanged"))?.handlers.get("TaskChanged");
+  assert.ok(taskChanged);
+  await act(async () => taskChanged(taskId));
+
+  await until(() => assert.ok(reads(requests, taskDetail).length > initialParentReads));
+  await until(() => assert.deepEqual(assignees(), ["Unassigned", "Owner", "New editor"]));
+  assert.equal(reads(requests, roster).length, 2);
 });
 
 test("creating with an eligible assignee uses a single request", async () => {
@@ -435,6 +469,72 @@ test("the default dashboard uses one paged work feed for subtasks, filters, and 
   await click(document.querySelector('[aria-label="Refresh work"]'));
   await until(() => assert.equal(reads(requests, "/work-dashboard/tasks").length, prior + 1));
   assert.equal(reads(requests, "/TaskRequest/assigned-subtasks").length, 0);
+});
+
+async function openAuthenticatedRoute(entry, roles) {
+  const claims = { exp: Math.floor(Date.now() / 1000) + 300 };
+  if (roles !== undefined) claims["http://schemas.microsoft.com/ws/2008/06/identity/claims/role"] = roles;
+  sessionStorage.setItem("accessToken", `header.${Buffer.from(JSON.stringify(claims)).toString("base64url")}.signature`);
+  const visits = [];
+  function TrackedRouter() {
+    const location = useLocation();
+    useLayoutEffect(() => { visits.push(`${location.pathname}${location.search}`); }, [location]);
+    return visits.length < 5 ? h(AppRouter) : h("p", null, "Navigation did not settle");
+  }
+  await render(h(TrackedRouter), entry);
+  return visits;
+}
+
+const emptyDashboard = {
+  "/work-dashboard/summary": { assignedToMeCount: 0, awaitingMyReviewCount: 0, overdueCount: 0,
+    pendingTaskInvitationsCount: 0, pendingWorkspaceInvitationsCount: 0 },
+  "/work-dashboard/tasks": { page: 1, pageSize: 20, totalCount: 0, totalPages: 1, items: [] },
+};
+
+test("the dashboard accepts an authenticated User role in an array without redirecting", async () => {
+  const requests = mockApi({ extra: emptyDashboard });
+  const visits = await openAuthenticatedRoute("/dashboard?scope=owned", ["Admin", "User"]);
+
+  assert.deepEqual(visits, ["/dashboard?scope=owned"]);
+  await until(() => assert.equal(reads(requests, "/work-dashboard/tasks").length, 1));
+  assert.equal(reads(requests, "/work-dashboard/tasks")[0].params.scope, "owned");
+  assert.equal(document.querySelector("#dashboard-work-heading")?.textContent, "My work");
+});
+
+test("a signed-in account without a dashboard role gets a stable access denied page", async () => {
+  const requests = mockApi({ extra: emptyDashboard });
+  const visits = await openAuthenticatedRoute("/dashboard");
+
+  assert.deepEqual(visits, ["/dashboard"]);
+  assert.equal(document.querySelector("h1")?.textContent, "Access denied");
+  assert.equal(reads(requests, "/work-dashboard/tasks").length, 0);
+});
+
+test("a User visiting the admin dashboard is redirected once to the authorized dashboard", async () => {
+  const requests = mockApi({ extra: emptyDashboard });
+  const visits = await openAuthenticatedRoute("/admin-dashboard", "User");
+
+  assert.deepEqual(visits, ["/admin-dashboard", "/dashboard"]);
+  await until(() => assert.equal(reads(requests, "/work-dashboard/tasks").length, 1));
+  assert.equal(document.querySelector("#dashboard-work-heading")?.textContent, "My work");
+});
+
+test("403, 404 and 500 work feed failures stay on the dashboard and can be retried", async () => {
+  let status = 403;
+  client.defaults.adapter = async config => {
+    if (config.url === "/work-dashboard/tasks" && status) throw error(status, `Work feed error ${status}`);
+    return { data: emptyDashboard[config.url] };
+  };
+  const visits = await openAuthenticatedRoute("/dashboard", "User");
+  for (const next of [404, 500, 0]) {
+    await until(() => assert.equal(document.querySelector(".dashboard-work-state--error p")?.textContent,
+      `Work feed error ${status}`));
+    status = next;
+    await click(button("Retry", document.querySelector(".dashboard-work-state--error")));
+  }
+  await until(() => assert.ok(document.querySelector(".dashboard-work-empty")));
+  assert.deepEqual(visits, ["/dashboard"]);
+  assert.equal(document.querySelector("#dashboard-work-heading")?.textContent, "My work");
 });
 
 test("review feedback stays isolated per revision and selection without refetching or stealing focus on tab return", async () => {
