@@ -46,6 +46,7 @@ namespace TaskTracker.Core.DataAccess
         public DbSet<WorkspaceMember> WorkspaceMembers { get; set; }
         public DbSet<WorkspaceInvitation> WorkspaceInvitations { get; set; }
         public DbSet<WorkspaceActivity> WorkspaceActivities { get; set; }
+        public DbSet<AnalyticsOutboxMessage> AnalyticsOutboxMessages { get; set; }
 
          
 
@@ -69,6 +70,10 @@ namespace TaskTracker.Core.DataAccess
             // bypass these guards and must not be used for workflow history.
             foreach (var entry in ChangeTracker.Entries())
             {
+                if (entry.Entity is AnalyticsOutboxMessage &&
+                    entry.State is EntityState.Added or EntityState.Modified or EntityState.Deleted)
+                    throw new InvalidOperationException("Analytics outbox messages are written by PostgreSQL domain triggers.");
+
                 if (entry.Entity is TaskSubmission or TaskSubmissionReview or TaskActivity or TaskMessage or
                         TaskPlanningRevision or TaskPlanningSnapshot or TaskMlConsentEvent or TaskCollaborativeMlConsentEvent or
                         SubTaskSubmission or SubTaskSubmissionReview or SubTaskActivity or

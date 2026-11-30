@@ -23,6 +23,79 @@ namespace TaskTracker.Core.Migrations
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
 
+            modelBuilder.Entity("TaskTracker.Core.Entities.Concrete.AnalyticsOutboxMessage", b =>
+                {
+                    b.Property<long>("SequenceNo")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("SequenceNo"));
+
+                    b.Property<int>("AggregateId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("AggregateType")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.Property<Guid>("CausationId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("CorrelationId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("EventId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("EventType")
+                        .IsRequired()
+                        .HasMaxLength(96)
+                        .HasColumnType("character varying(96)");
+
+                    b.Property<bool>("IsPriority")
+                        .HasColumnType("boolean");
+
+                    b.Property<DateTime>("OccurredAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Payload")
+                        .IsRequired()
+                        .HasColumnType("jsonb");
+
+                    b.Property<int>("SchemaVersion")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("SourceKey")
+                        .IsRequired()
+                        .HasMaxLength(48)
+                        .HasColumnType("character varying(48)");
+
+                    b.Property<string>("SourceType")
+                        .IsRequired()
+                        .HasMaxLength(48)
+                        .HasColumnType("character varying(48)");
+
+                    b.HasKey("SequenceNo");
+
+                    b.HasIndex("EventId")
+                        .IsUnique();
+
+                    b.HasIndex("IsPriority", "SequenceNo")
+                        .IsDescending(true, false);
+
+                    b.HasIndex("SourceType", "SourceKey", "EventType")
+                        .IsUnique()
+                        .HasDatabaseName("IX_AnalyticsOutboxMessages_Source_EventType");
+
+                    b.ToTable("AnalyticsOutboxMessages", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_AnalyticsOutboxMessages_AggregateId", "\"AggregateId\" > 0");
+
+                            t.HasCheckConstraint("CK_AnalyticsOutboxMessages_SchemaVersion", "\"SchemaVersion\" > 0");
+                        });
+                });
+
             modelBuilder.Entity("TaskTracker.Core.Entities.Concrete.EmailVerification", b =>
                 {
                     b.Property<int>("Id")
