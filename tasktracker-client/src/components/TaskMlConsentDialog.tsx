@@ -1,24 +1,30 @@
 import { useRef, useState, type FormEvent, type RefObject } from "react";
 import { isAxiosError } from "axios";
-import { updateTaskMlConsent } from "../api/taskService";
+import { updateTaskCollaborativeMlConsent, updateTaskMlConsent } from "../api/taskService";
 import type { Task } from "../types/task";
 import MlConsentCheckbox from "./MlConsentCheckbox";
 import { TaskDialog } from "./TaskEditDialog";
 
-export default function TaskMlConsentDialog({ task, onClose, onSaved, refreshTask, opener }: {
+export default function TaskMlConsentDialog({ task, onClose, onSaved, refreshTask, opener, collaborative = false }: {
   task: Task;
   onClose: () => void;
   onSaved: () => Promise<void>;
   refreshTask: () => Promise<number | undefined>;
   opener: RefObject<HTMLElement | null>;
+  collaborative?: boolean;
 }) {
-  const [initial] = useState(() => ({ granted: task.mlConsent?.granted === true, version: task.version }));
+  const policyVersion = collaborative ? task.collaborativeMlConsent?.currentPolicyVersion : undefined;
+  const [initial] = useState(() => ({
+    granted: (collaborative ? task.collaborativeMlConsent?.granted : task.mlConsent?.granted) === true,
+    version: task.version, policyVersion,
+  }));
   const [granted, setGranted] = useState(initial.granted);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [stale, setStale] = useState(false);
   const sending = useRef(false);
-  const changed = stale || task.version !== initial.version;
+  const changed = stale || task.version !== initial.version || policyVersion !== initial.policyVersion ||
+    (collaborative && !initial.policyVersion);
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -27,7 +33,10 @@ export default function TaskMlConsentDialog({ task, onClose, onSaved, refreshTas
     setBusy(true);
     setError("");
     try {
-      await updateTaskMlConsent(task.id, granted, initial.version);
+      if (initial.policyVersion)
+        await updateTaskCollaborativeMlConsent(task.id, granted, initial.version, initial.policyVersion);
+      else
+        await updateTaskMlConsent(task.id, granted, initial.version);
       await onSaved();
     } catch (reason) {
       if (isAxiosError(reason) && reason.response?.status === 409) {
@@ -42,9 +51,11 @@ export default function TaskMlConsentDialog({ task, onClose, onSaved, refreshTas
     }
   }
 
-  return <TaskDialog title="Makine öğrenmesi veri kullanım izni" onClose={onClose} opener={opener} busy={busy}>
+  return <TaskDialog title={collaborative ? "İşbirlikli ML veri kullanım izni" : "Makine öğrenmesi veri kullanım izni"}
+    onClose={onClose} opener={opener} busy={busy}>
     <form onSubmit={save} lang="tr">
-      <MlConsentCheckbox checked={granted} disabled={busy || changed} onChange={setGranted} />
+      <MlConsentCheckbox collaborative={collaborative} checked={granted} disabled={busy || changed} onChange={setGranted} />
+      {collaborative && task.isOwner && <p>Dışa aktarım için görev sahibinin veri kullanım izni ve katkıda bulunan herkesin işbirlikli kullanım izni gerekir.</p>}
       <p>Daha önce indirilmiş veri setleri ve eğitilmiş modeller otomatik olarak güncellenmez.</p>
       {(error || changed) && <p className="tw-notice tw-notice--error" role="alert">
         {changed ? "Görev değişti. Güncel izni görmek için bu pencereyi kapatıp yeniden açın." : error}

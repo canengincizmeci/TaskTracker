@@ -7,6 +7,7 @@ import { useAuth } from "../context/AuthContext";
 import { permissionText } from "../types/taskPermission";
 import type { TaskInvitation } from "../types/taskInvitation";
 import InboxLocalNav from "../components/InboxLocalNav";
+import MlConsentCheckbox from "../components/MlConsentCheckbox";
 import { invitationStatus, useInvitationDeadline } from "../hooks/useInvitationDeadline";
 
 function formatDate(value: string) {
@@ -35,6 +36,7 @@ function InvitationDetails({ id }: { id: number }) {
   const [action, setAction] = useState<"accept" | "reject" | null>(null);
   const [error, setError] = useState("");
   const [responseMessage, setResponseMessage] = useState("");
+  const [selectedConsentPolicy, setSelectedConsentPolicy] = useState<string | null>(null);
   const busy = useRef(false);
   const mounted = useRef(false);
   const request = useRef(0);
@@ -67,7 +69,9 @@ function InvitationDetails({ id }: { id: number }) {
     setAction(accept ? "accept" : "reject");
     setError("");
     try {
-      await respondToTaskInvitation(id, accept, responseMessage);
+      const offeredPolicy = invitation.collaborativeMlConsentPolicyVersion;
+      await respondToTaskInvitation(id, accept, responseMessage,
+        accept && offeredPolicy && offeredPolicy === selectedConsentPolicy ? offeredPolicy : undefined);
       if (!mounted.current) return;
       toast.success(accept ? "Invitation accepted" : "Invitation rejected");
       navigate(accept && invitation.taskRequestId !== null ? `/tasks/task-detail/${invitation.taskRequestId}` : "/tasks/invitations", { replace: true });
@@ -82,6 +86,7 @@ function InvitationDetails({ id }: { id: number }) {
   };
 
   const status = invitation ? invitationStatus(invitation) : "";
+  const consentPolicy = invitation?.collaborativeMlConsentPolicyVersion;
   const canRespond = user?.role === "User" && status.toLowerCase() === "pending" &&
     Boolean(invitation?.canAccept || invitation?.canReject);
 
@@ -129,6 +134,9 @@ function InvitationDetails({ id }: { id: number }) {
               <label htmlFor="invitation-response">Optional note to the sender</label>
               <textarea id="invitation-response" rows={3} maxLength={1000} value={responseMessage} disabled={action !== null}
                 placeholder="Add availability, context, or a short reply" onChange={(event) => setResponseMessage(event.target.value)} />
+              {invitation.canAccept && consentPolicy && <MlConsentCheckbox collaborative
+                checked={selectedConsentPolicy === consentPolicy} disabled={action !== null}
+                onChange={checked => setSelectedConsentPolicy(checked ? consentPolicy : null)} />}
               <div className="inbox-detail-actions">
                 {invitation.canAccept && <button className="primary-button" onClick={() => respond(true)} disabled={action !== null}
                   type="button">{action === "accept" ? "Accepting..." : "Accept invitation"}</button>}

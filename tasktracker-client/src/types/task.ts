@@ -21,6 +21,7 @@ export interface Task {
     revokedAt: string | null;
     policyVersion: string | null;
   } | null;
+  collaborativeMlConsent?: { granted: boolean; currentPolicyVersion: string } | null;
   isOwner?: boolean;
   isAssignee?: boolean;
   isSharedWithMe?: boolean;

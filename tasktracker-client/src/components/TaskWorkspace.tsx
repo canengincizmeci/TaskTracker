@@ -46,7 +46,7 @@ export default function TaskWorkspace({ task, view, refreshTask, refreshFailed }
   const navigate = useNavigate();
   const location = useLocation();
   const [editing, setEditing] = useState(false);
-  const [consentOpen, setConsentOpen] = useState(false);
+  const [consentOpen, setConsentOpen] = useState<"owner" | "collaborative" | null>(null);
   const [confirmation, setConfirmation] = useState<{ command: keyof typeof confirmations; version: number } | null>(null);
   const confirm = confirmation?.command;
   const [busy, setBusy] = useState(false);
@@ -177,15 +177,18 @@ export default function TaskWorkspace({ task, view, refreshTask, refreshFailed }
         {task.workspaceId != null ? task.workspaceName ?? "Workspace" : "My Work"}</Link>
         <div className="tw-tools">{task.canEdit && <button ref={editButton} className="tw-control" type="button" disabled={blocked}
           onClick={() => { clearFeedback(); setEditing(true); }}><Icon name="edit" />Edit task</button>}
-          {(task.isOwner || task.canDelete) && <div ref={menu} className="tw-more" onBlur={event => {
+          {(task.isOwner || task.canDelete || task.collaborativeMlConsent) && <div ref={menu} className="tw-more" onBlur={event => {
             if (!event.currentTarget.contains(event.relatedTarget)) setMenuOpen(false);
           }} onKeyDown={menuKey}>
             <button ref={moreButton} className="tw-control tw-icon-button" type="button" aria-label="More task actions"
               aria-expanded={menuOpen} aria-controls="workspace-actions" onClick={() => setMenuOpen(!menuOpen)}><Icon name="more" /></button>
             {menuOpen && <div id="workspace-actions" className="tw-menu">
               {task.mlConsent && <button type="button" lang="tr" disabled={blocked} onClick={() => {
-                setMenuOpen(false); clearFeedback(); setConsentOpen(true);
+                setMenuOpen(false); clearFeedback(); setConsentOpen("owner");
               }}>Veri kullanım izni</button>}
+              {task.collaborativeMlConsent && <button type="button" lang="tr" disabled={blocked} onClick={() => {
+                setMenuOpen(false); clearFeedback(); setConsentOpen("collaborative");
+              }}>İşbirlikli ML izni</button>}
               {task.isOwner && <button type="button" disabled={blocked} onClick={() => ask(terminal ? "reopen" : "cancel")}>
                 {terminal ? "Reopen task" : "Cancel task"}</button>}
               {task.canDelete && <button type="button" className="tw-danger" disabled={blocked} onClick={() => ask("delete")}>Delete task</button>}
@@ -240,10 +243,11 @@ export default function TaskWorkspace({ task, view, refreshTask, refreshFailed }
         await showSaved("Task details saved.");
         if (alive.current) setEditing(false);
       }} />}
-    {consentOpen && task.mlConsent && <TaskMlConsentDialog task={task} opener={moreButton}
-      onClose={() => setConsentOpen(false)} refreshTask={refreshTask} onSaved={async () => {
+    {(consentOpen === "owner" ? task.mlConsent : consentOpen === "collaborative" && task.collaborativeMlConsent) &&
+      <TaskMlConsentDialog task={task} opener={moreButton} collaborative={consentOpen === "collaborative"}
+      onClose={() => setConsentOpen(null)} refreshTask={refreshTask} onSaved={async () => {
         await showSaved("Veri kullanım izni kaydedildi.");
-        if (alive.current) setConsentOpen(false);
+        if (alive.current) setConsentOpen(null);
       }} />}
     {confirm && <TaskDialog title={confirmations[confirm][0]} onClose={() => setConfirmation(null)} busy={busy} opener={moreButton}>
       <p>{confirmations[confirm][1]}</p><div className="tw-dialog-actions">

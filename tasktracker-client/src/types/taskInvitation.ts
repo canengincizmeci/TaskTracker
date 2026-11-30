@@ -9,6 +9,7 @@ export interface TaskInvitation {
   status: string;
   canAccept: boolean;
   canReject: boolean;
+  collaborativeMlConsentPolicyVersion?: string | null;
   unavailableReason: string | null;
   createdAt: string;
   expiresAt?: string | null;

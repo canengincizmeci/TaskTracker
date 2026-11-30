@@ -44,6 +44,11 @@ export async function updateTaskMlConsent(taskId: number, granted: boolean, vers
   await axiosClient.put(`/TaskRequest/${taskId}/ml-consent`, { granted, version });
 }
 
+export async function updateTaskCollaborativeMlConsent(taskId: number, granted: boolean, version: number,
+  policyVersion: string): Promise<void> {
+  await axiosClient.put(`/TaskRequest/${taskId}/collaborative-ml-consent`, { granted, version, policyVersion });
+}
+
 async function assignTask(taskId: number, assigneeUserId: number, version: number): Promise<string> {
   return (await axiosClient.post(`/TaskRequest/${taskId}/assign`, { assigneeUserId, version })).data;
 }

@@ -34,9 +34,11 @@ async function rejectTaskInvitation(invitationId: number): Promise<string> {
   return response.data;
 }
 
-async function respondToTaskInvitation(invitationId: number, accept: boolean, responseMessage?: string): Promise<string> {
+async function respondToTaskInvitation(invitationId: number, accept: boolean, responseMessage?: string,
+  collaborativeMlConsentPolicyVersion?: string): Promise<string> {
   return (await axiosClient.post(`/TaskShare/invitations/${invitationId}/respond`, {
     accept, responseMessage: responseMessage?.trim() || null,
+    ...(accept && collaborativeMlConsentPolicyVersion ? { collaborativeMlConsentPolicyVersion } : {}),
   })).data;
 }
 
