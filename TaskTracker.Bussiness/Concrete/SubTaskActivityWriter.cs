@@ -21,6 +21,7 @@ internal static class SubTaskActivityWriter
         int? assigneeId)
     {
         if (subTask.AssigneeUserId == assigneeId) return;
+        var before = SubTaskPlan.Capture(subTask);
         var previous = subTask.AssigneeUserId;
         subTask.AssigneeUserId = assigneeId;
         if (previous.HasValue)
@@ -33,5 +34,6 @@ internal static class SubTaskActivityWriter
         }
         if (assigneeId.HasValue)
             await WriteAsync(unitOfWork, subTask, actorId, TaskActivityType.UserAssigned, assigneeId);
+        await SubTaskPlanningHistoryWriter.WriteRevisionAsync(unitOfWork, subTask, actorId, before);
     }
 }

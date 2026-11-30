@@ -42,12 +42,19 @@ public class SubTaskManager(IUnitOfWork unitOfWork, ISubTaskDal subTasks, ITaskS
             {
                 TaskRequestId = parent.Id, CreatedByUserId = userId,
                 Title = dto.Title.Trim(), Description = dto.Description.Trim(), Priority = dto.Priority,
-                DueDate = dto.DueDate
+                DueDate = dto.DueDate, AssigneeUserId = dto.AssigneeUserId
             };
             await unitOfWork.GetRepository<SubTask>().AddAsync(subTask);
             await RecordAsync(subTask, userId, TaskActivityType.TaskCreated);
-            if (dto.AssigneeUserId.HasValue)
-                await SubTaskActivityWriter.SetAssigneeAsync(unitOfWork, subTask, userId, dto.AssigneeUserId);
+            if (subTask.AssigneeUserId.HasValue)
+                await SubTaskActivityWriter.WriteAsync(unitOfWork, subTask, userId, TaskActivityType.UserAssigned,
+                    subTask.AssigneeUserId);
+            await unitOfWork.GetRepository<SubTaskPlanningSnapshot>().AddAsync(new SubTaskPlanningSnapshot
+            {
+                SubTask = subTask, TaskRequestId = parent.Id, CreatedByUserId = userId,
+                CreatedAtUtc = subTask.CreatedAt, InitialUtcOffsetMinutes = dto.UtcOffsetMinutes,
+                InitialPlan = SubTaskPlan.Capture(subTask)
+            });
             await unitOfWork.SaveChangesAsync();
             return (new SuccessDataResult<SubTaskDto>(await subTasks.GetDetailAsync(taskId, subTask.Id, userId)), true);
         });
@@ -86,11 +93,13 @@ public class SubTaskManager(IUnitOfWork unitOfWork, ISubTaskDal subTasks, ITaskS
                 if (subTask.Title == title && subTask.Description == description && subTask.Priority == dto.Priority &&
                     subTask.DueDate == dto.DueDate)
                     return new SuccessResult();
+                var before = SubTaskPlan.Capture(subTask);
                 subTask.Title = title;
                 subTask.Description = description;
                 subTask.Priority = dto.Priority;
                 subTask.DueDate = dto.DueDate;
                 await RecordAsync(subTask, userId, TaskActivityType.TaskDetailsUpdated);
+                await SubTaskPlanningHistoryWriter.WriteRevisionAsync(unitOfWork, subTask, userId, before);
                 return new SuccessResult();
             });
     }
@@ -304,10 +313,16 @@ public class SubTaskManager(IUnitOfWork unitOfWork, ISubTaskDal subTasks, ITaskS
             return new ConflictDataResult<T>(ConcurrentChange);
         }
         catch (DbUpdateException ex) when (ex.InnerException is PostgresException
-                   { SqlState: PostgresErrorCodes.UniqueViolation, TableName: "SubTaskSubmissions" or "SubTaskSubmissionReviews" })
+                   { SqlState: PostgresErrorCodes.UniqueViolation,
+                       TableName: "SubTaskSubmissions" or "SubTaskSubmissionReviews" or "SubTaskPlanningRevisions" })
         {
             unitOfWork.DiscardTrackedChanges();
             return new ConflictDataResult<T>(ConcurrentChange);
+        }
+        catch
+        {
+            unitOfWork.DiscardTrackedChanges();
+            throw;
         }
         if (changed) await collaboration.PublishTaskChangedAsync(taskId);
         return result;
