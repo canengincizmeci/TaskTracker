@@ -16,6 +16,7 @@ const revokedUrls = [];
 let nextUrl = 0;
 let dom, vite, client, createRoot, TaskDiscussion, TaskCollaborationPanel, AuthContext;
 let TaskCreationForm, TaskMlConsentDialog, createEmptyTaskCreationValue;
+let TaskInvitationDetailPage, MemoryRouter, Routes, Route;
 const task = { id: 9, ownerId: 1, canViewParticipants: true, title: "Local work" };
 const messagesPath = "/TaskWorkspace/9/messages";
 const deliveryPath = messagesPath + "/delivery";
@@ -59,6 +60,8 @@ before(async () => {
   ({ AuthContext } = await vite.ssrLoadModule("/src/context/authContextValue.ts"));
   ({ default: TaskCreationForm } = await vite.ssrLoadModule("/src/components/TaskCreationForm.tsx"));
   ({ default: TaskMlConsentDialog } = await vite.ssrLoadModule("/src/components/TaskMlConsentDialog.tsx"));
+  ({ default: TaskInvitationDetailPage } = await vite.ssrLoadModule("/src/pages/TaskInvitationDetailPage.tsx"));
+  ({ MemoryRouter, Routes, Route } = await import("react-router-dom"));
   ({ createEmptyTaskCreationValue } = await vite.ssrLoadModule("/src/types/taskCreationForm.ts"));
 });
 
@@ -211,6 +214,74 @@ test("completed-task consent settings submit an explicit revoke with the task ve
   await click(button(host, "İzni kaydet"));
   assert.deepEqual(requests, [{ url: "/TaskRequest/9/ml-consent", method: "put", body: { granted: false, version: 4 } }]);
   assert.equal(saved, 1);
+});
+
+for (const [description, select, accept, refreshPolicy] of [
+  ["accepts without granting consent by default", false, true, false],
+  ["includes the policy only when explicitly opted in", true, true, false],
+  ["does not grant consent when declining", true, false, false],
+  ["requires a new opt-in when the offered policy changes", true, true, true],
+]) {
+  test(`collaborative invitation ${description}`, async () => {
+    let policyVersion = "collaborative-1.0";
+    const requests = [];
+    client.defaults.adapter = async config => {
+      if (config.url === "/TaskShare/invitation-details/4") return { data: {
+        id: 4, taskRequestId: 9, taskTitle: "Shared work", permission: "Edit", status: "Pending",
+        canAccept: true, canReject: true, createdAt: new Date().toISOString(),
+        collaborativeMlConsentPolicyVersion: policyVersion,
+      } };
+      assert.equal(config.url, "/TaskShare/invitations/4/respond");
+      requests.push(JSON.parse(config.data));
+      return { data: "Saved" };
+    };
+    const host = document.createElement("main");
+    document.body.append(host);
+    const root = createRoot(host);
+    roots.push(root);
+    await act(async () => root.render(h(AuthContext.Provider, { value: { user: { role: "User" } } },
+      h(MemoryRouter, { initialEntries: ["/tasks/invitations/4"] }, h(Routes, {},
+        h(Route, { path: "/tasks/invitations/:invitationId", element: h(TaskInvitationDetailPage) }),
+        h(Route, { path: "*", element: h("p", {}, "Response saved") }))))));
+
+    const consent = () => host.querySelector('input[name="collaborativeMlConsent"]');
+    await until(() => assert.equal(consent()?.checked, false));
+    assert.equal(consent().required, false);
+    if (select) await click(consent());
+    if (refreshPolicy) {
+      policyVersion = "collaborative-2.0";
+      await act(async () => window.dispatchEvent(new dom.window.Event("focus")));
+      await until(() => assert.equal(consent()?.checked, false));
+    }
+    await click(button(host, accept ? "Accept invitation" : "Reject invitation"));
+    await until(() => assert.match(host.textContent, /Response saved/));
+    assert.deepEqual(requests, [{ accept, responseMessage: null,
+      ...(select && accept && !refreshPolicy ? { collaborativeMlConsentPolicyVersion: policyVersion } : {}) }]);
+  });
+}
+
+test("a workspace participant revokes only their collaborative consent through task settings", async () => {
+  const host = document.createElement("main");
+  document.body.append(host);
+  const root = createRoot(host);
+  roots.push(root);
+  const requests = [];
+  client.defaults.adapter = async config => {
+    requests.push({ url: config.url, method: config.method, body: JSON.parse(config.data) });
+    return { data: "Saved" };
+  };
+  await act(async () => root.render(h(TaskMlConsentDialog, {
+    collaborative: true,
+    task: { id: 9, version: 4, workspaceId: 1, collaborativeMlConsent: { granted: true, currentPolicyVersion: "collaborative-1.0" } },
+    onClose: () => {}, refreshTask: async () => 5, onSaved: async () => {},
+  })));
+  const checkbox = host.querySelector('input[name="collaborativeMlConsent"]');
+  assert.equal(checkbox.checked, true);
+  assert.equal(button(host, "İzni kaydet").disabled, true);
+  await click(checkbox);
+  await click(button(host, "İzni kaydet"));
+  assert.deepEqual(requests, [{ url: "/TaskRequest/9/collaborative-ml-consent", method: "put",
+    body: { granted: false, version: 4, policyVersion: "collaborative-1.0" } }]);
 });
 
 test("text-only messages remain available when uploads are disabled", async () => {
