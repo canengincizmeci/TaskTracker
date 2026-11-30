@@ -16,4 +16,12 @@ public sealed class AnalyticsOutboxMessage : IEntity
     public required string SourceType { get; init; }
     public required string SourceKey { get; init; }
     public required string Payload { get; init; }
+    public string ProcessingStatus { get; private set; } = "pending";
+    public int AttemptCount { get; private set; }
+    public DateTime NextAttemptAtUtc { get; private set; }
+    public Guid? LeaseOwner { get; private set; }
+    public Guid? LeaseToken { get; private set; }
+    public DateTime? LeaseExpiresAtUtc { get; private set; }
+    public DateTime? ProcessedAtUtc { get; private set; }
+    public string? LastErrorCode { get; private set; }
 }
