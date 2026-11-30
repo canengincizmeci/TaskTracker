@@ -28,6 +28,7 @@ public class SubTaskAccessRevocationTests
             new() { Version = reviewing.Version, Content = "Reviewed work" }, 2));
         var submissionId = reviewing.CurrentSubmissionId!.Value;
         var activities = await context.SubTaskActivities.CountAsync();
+        var planRevisions = await context.SubTaskPlanningRevisions.CountAsync();
 
         Task<IResult> Revoke() => operation switch
         {
@@ -40,15 +41,23 @@ public class SubTaskAccessRevocationTests
         Assert.IsAssignableFrom<IConflictResult>(await Revoke());
         Assert.Equal(2, Data(await service.GetAsync(1, pending.Id, 2)).AssigneeUserId);
         Assert.Equal(activities, await context.SubTaskActivities.CountAsync());
+        Assert.Equal(planRevisions, await context.SubTaskPlanningRevisions.CountAsync());
         reviewing = Data(await service.ReviewAsync(1, reviewing.Id, submissionId,
             Review(reviewing.Version, TaskReviewDecision.ChangesRequested, "Revise"), 1));
         Assert.True((await Revoke()).Success);
 
         var subtasks = Data(await service.ListAsync(1, 1));
+        var unassignments = await context.SubTaskPlanningRevisions.AsNoTracking()
+            .Where(x => x.After.AssigneeUserId == null).ToListAsync();
+        Assert.Equal(2, unassignments.Count);
         Assert.All(subtasks, subTask =>
         {
             Assert.Null(subTask.AssigneeUserId);
             Assert.Equal(TaskStatus.Pending, subTask.Status);
+            var revision = Assert.Single(unassignments, x => x.SubTaskId == subTask.Id);
+            Assert.Equal((1, 1, subTask.Version), (revision.TaskRequestId, revision.ChangedByUserId, revision.SubTaskVersion));
+            Assert.Equal(2, revision.Before.AssigneeUserId);
+            Assert.Equal(revision.Before with { AssigneeUserId = null }, revision.After);
         });
         var resetActivities = Data(await service.GetActivityHistoryAsync(1, reviewing.Id, 1));
         Assert.Single(resetActivities, x => x.ActivityType == TaskActivityType.UserUnassigned && x.TargetUserId == 2);
