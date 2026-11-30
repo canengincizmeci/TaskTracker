@@ -39,6 +39,11 @@ namespace TaskTracker.Core.Migrations
                         .HasMaxLength(32)
                         .HasColumnType("character varying(32)");
 
+                    b.Property<int>("AttemptCount")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(0);
+
                     b.Property<Guid>("CausationId")
                         .HasColumnType("uuid");
 
@@ -56,12 +61,40 @@ namespace TaskTracker.Core.Migrations
                     b.Property<bool>("IsPriority")
                         .HasColumnType("boolean");
 
+                    b.Property<string>("LastErrorCode")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<DateTime?>("LeaseExpiresAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("LeaseOwner")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("LeaseToken")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("NextAttemptAtUtc")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp with time zone")
+                        .HasDefaultValueSql("CURRENT_TIMESTAMP");
+
                     b.Property<DateTime>("OccurredAtUtc")
                         .HasColumnType("timestamp with time zone");
 
                     b.Property<string>("Payload")
                         .IsRequired()
                         .HasColumnType("jsonb");
+
+                    b.Property<DateTime?>("ProcessedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("ProcessingStatus")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasDefaultValue("pending");
 
                     b.Property<int>("SchemaVersion")
                         .HasColumnType("integer");
@@ -81,16 +114,38 @@ namespace TaskTracker.Core.Migrations
                     b.HasIndex("EventId")
                         .IsUnique();
 
+                    b.HasIndex("SequenceNo")
+                        .HasDatabaseName("IX_AnalyticsOutboxMessages_Failed")
+                        .HasFilter("\"ProcessingStatus\" = 'failed'");
+
                     b.HasIndex("IsPriority", "SequenceNo")
                         .IsDescending(true, false);
+
+                    b.HasIndex("LeaseExpiresAtUtc", "SequenceNo")
+                        .HasDatabaseName("IX_AnalyticsOutboxMessages_Processing")
+                        .HasFilter("\"ProcessingStatus\" = 'processing'");
+
+                    b.HasIndex("NextAttemptAtUtc", "SequenceNo")
+                        .HasDatabaseName("IX_AnalyticsOutboxMessages_Pending")
+                        .HasFilter("\"ProcessingStatus\" = 'pending'");
+
+                    b.HasIndex("AggregateType", "AggregateId", "SequenceNo")
+                        .HasDatabaseName("IX_AnalyticsOutboxMessages_Aggregate_SequenceNo");
 
                     b.HasIndex("SourceType", "SourceKey", "EventType")
                         .IsUnique()
                         .HasDatabaseName("IX_AnalyticsOutboxMessages_Source_EventType");
 
+                    b.HasIndex(new[] { "NextAttemptAtUtc", "SequenceNo" }, "IX_AnalyticsOutboxMessages_AwaitingConsent")
+                        .HasFilter("\"ProcessingStatus\" = 'awaiting_consent'");
+
                     b.ToTable("AnalyticsOutboxMessages", null, t =>
                         {
                             t.HasCheckConstraint("CK_AnalyticsOutboxMessages_AggregateId", "\"AggregateId\" > 0");
+
+                            t.HasCheckConstraint("CK_AnalyticsOutboxMessages_Lease", "(\"ProcessingStatus\" = 'processing' AND \"LeaseOwner\" IS NOT NULL AND \"LeaseToken\" IS NOT NULL AND \"LeaseExpiresAtUtc\" IS NOT NULL) OR (\"ProcessingStatus\" <> 'processing' AND \"LeaseOwner\" IS NULL AND \"LeaseToken\" IS NULL AND \"LeaseExpiresAtUtc\" IS NULL)");
+
+                            t.HasCheckConstraint("CK_AnalyticsOutboxMessages_ProcessingStatus", "\"ProcessingStatus\" IN ('pending', 'processing', 'awaiting_consent', 'delivered', 'suppressed', 'failed') AND \"AttemptCount\" >= 0");
 
                             t.HasCheckConstraint("CK_AnalyticsOutboxMessages_SchemaVersion", "\"SchemaVersion\" > 0");
                         });

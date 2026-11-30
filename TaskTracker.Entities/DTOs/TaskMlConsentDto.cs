@@ -11,7 +11,6 @@ public class UpdateTaskMlConsentDto
     [Required]
     public bool? Granted { get; init; }
 
-    [Required]
     public long? Version { get; init; }
 }
 
@@ -20,7 +19,6 @@ public sealed class UpdateTaskCollaborativeMlConsentDto
     [Required]
     public bool? Granted { get; init; }
 
-    [Required]
     public long? Version { get; init; }
 
     [StringLength(32)]

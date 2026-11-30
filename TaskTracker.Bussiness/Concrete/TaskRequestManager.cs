@@ -198,20 +198,43 @@ public class TaskRequestManager : ITaskRequestService
 
     public async Task<IResult> UpdateMlConsentAsync(int taskId, UpdateTaskMlConsentDto dto, int currentUserId)
     {
-        if (dto.Granted is not bool granted || dto.Version is null or < 0)
+        if (dto.Granted is not bool granted || dto.Version is < 0 || (granted && dto.Version is null))
             return new ErrorResult("A consent decision and a valid task version are required.");
 
         await using var transaction = await _unitOfWork.BeginTransactionAsync();
         await _subTaskDal.LockParentWorkspaceAsync(taskId);
         await _subTaskDal.LockParentAsync(taskId, exclusive: true);
-        var task = await _unitOfWork.GetRepository<TaskRequest>().GetAsync(x => x.Id == taskId && x.Activity);
-        if (task is null || task.OwnerId != currentUserId ||
-            (task.WorkspaceId.HasValue &&
-             await _workspaceDal.GetActiveMembershipAsync(task.WorkspaceId.Value, currentUserId) is null))
+        var task = await _unitOfWork.GetRepository<TaskRequest>().GetAsync(x => x.Id == taskId);
+        if (task is null || task.OwnerId != currentUserId)
             return new ErrorResult(Messages.AuthorizationDenied);
 
-        if (task.Version != dto.Version)
-            return new ConflictResult(ConcurrentChange);
+        var hasActiveWorkspaceAccess = !task.WorkspaceId.HasValue ||
+            await _workspaceDal.GetActiveMembershipAsync(task.WorkspaceId.Value, currentUserId) is not null;
+        var hasCurrentAccess = task.Activity && task.DeletedAt is null && hasActiveWorkspaceAccess;
+
+        if (granted)
+        {
+            if (!hasCurrentAccess)
+                return new ErrorResult(Messages.AuthorizationDenied);
+            if (task.Version != dto.Version)
+                return new ConflictResult(ConcurrentChange);
+        }
+        else if (hasCurrentAccess)
+        {
+            if (dto.Version is null)
+                return new ErrorResult("A consent decision and a valid task version are required.");
+            if (task.Version != dto.Version)
+                return new ConflictResult(ConcurrentChange);
+        }
+        else
+        {
+            // Revocation does not depend on ongoing task access; only the prior consent holder can withdraw.
+            var everConsented = task.MlConsentGranted || task.MlConsentGrantedAt.HasValue ||
+                await _unitOfWork.GetRepository<TaskMlConsentEvent>()
+                    .AnyAsync(x => x.TaskRequestId == taskId && x.ActorUserId == currentUserId);
+            if (!everConsented)
+                return new ErrorResult(Messages.AuthorizationDenied);
+        }
 
         if (task.MlConsentGranted == granted &&
             (!granted || task.MlConsentPolicyVersion == TaskMlConsentEvent.CurrentPolicyVersion))
@@ -258,7 +281,7 @@ public class TaskRequestManager : ITaskRequestService
     public async Task<IResult> UpdateCollaborativeMlConsentAsync(int taskId, UpdateTaskCollaborativeMlConsentDto dto,
         int currentUserId)
     {
-        if (dto.Granted is not bool granted || dto.Version is null or < 0)
+        if (dto.Granted is not bool granted || dto.Version is < 0 || (granted && dto.Version is null))
             return new ErrorResult("A consent decision and a valid task version are required.");
         if (granted && dto.PolicyVersion != TaskCollaborativeMlConsentEvent.CurrentPolicyVersion)
             return new ConflictResult("The collaborative ML consent policy changed. Refresh and review it before giving consent.");
@@ -266,22 +289,47 @@ public class TaskRequestManager : ITaskRequestService
         await using var transaction = await _unitOfWork.BeginTransactionAsync();
         await _subTaskDal.LockParentWorkspaceAsync(taskId);
         await _subTaskDal.LockParentAsync(taskId, exclusive: true);
-        var task = await _unitOfWork.GetRepository<TaskRequest>().GetAsync(x => x.Id == taskId && x.Activity);
+        var task = await _unitOfWork.GetRepository<TaskRequest>().GetAsync(x => x.Id == taskId);
         if (task is null) return new ErrorResult(Messages.AuthorizationDenied);
 
-        var membership = task.WorkspaceId is int workspaceId
+        var membership = task.Activity && task.WorkspaceId is int workspaceId
             ? await _workspaceDal.GetActiveMembershipAsync(workspaceId, currentUserId) : null;
-        var share = task.WorkspaceId is null && task.OwnerId != currentUserId
+        var share = task.Activity && task.WorkspaceId is null && task.OwnerId != currentUserId
             ? await _taskShareDal.GetAsync(x => x.TaskRequestId == taskId && x.SharedWithUserId == currentUserId &&
                 x.Permission >= TaskPermission.View && x.Permission <= TaskPermission.Manage) : null;
-        if (task.WorkspaceId.HasValue ? membership is null : task.OwnerId != currentUserId && share is null)
-            return new ErrorResult(Messages.AuthorizationDenied);
-        if (task.Version != dto.Version) return new ConflictResult(ConcurrentChange);
+        var hasCurrentAccess = task.Activity && task.DeletedAt is null &&
+            (task.WorkspaceId.HasValue ? membership is not null : task.OwnerId == currentUserId || share is not null);
 
         var latest = await TaskCollaborativeMlConsentHistory.LatestAsync(_unitOfWork, taskId, currentUserId);
-        var accessSince = membership?.JoinedAt ?? share?.SharedAt ?? task.CreatedAt;
-        if (granted ? TaskCollaborativeMlConsentHistory.IsGranted(latest, accessSince) : latest?.Granted != true)
-            return new SuccessResult(Messages.DataUpdated);
+        DateTime accessSince;
+        if (granted)
+        {
+            if (!hasCurrentAccess)
+                return new ErrorResult(Messages.AuthorizationDenied);
+            if (task.Version != dto.Version)
+                return new ConflictResult(ConcurrentChange);
+            accessSince = membership?.JoinedAt ?? share?.SharedAt ?? task.CreatedAt;
+            if (TaskCollaborativeMlConsentHistory.IsGranted(latest, accessSince))
+                return new SuccessResult(Messages.DataUpdated);
+        }
+        else if (hasCurrentAccess)
+        {
+            if (dto.Version is null)
+                return new ErrorResult("A consent decision and a valid task version are required.");
+            if (task.Version != dto.Version)
+                return new ConflictResult(ConcurrentChange);
+            if (latest?.Granted != true)
+                return new SuccessResult(Messages.DataUpdated);
+            accessSince = latest.AccessStartedAtUtc;
+        }
+        else
+        {
+            if (latest is null)
+                return new ErrorResult(Messages.AuthorizationDenied);
+            if (!latest.Granted)
+                return new SuccessResult(Messages.DataUpdated);
+            accessSince = latest.AccessStartedAtUtc;
+        }
 
         try
         {
