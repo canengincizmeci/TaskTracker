@@ -27,6 +27,8 @@ namespace TaskTracker.Core.DataAccess
         public DbSet<SubTaskSubmission> SubTaskSubmissions { get; set; }
         public DbSet<SubTaskSubmissionReview> SubTaskSubmissionReviews { get; set; }
         public DbSet<SubTaskActivity> SubTaskActivities { get; set; }
+        public DbSet<SubTaskPlanningSnapshot> SubTaskPlanningSnapshots { get; set; }
+        public DbSet<SubTaskPlanningRevision> SubTaskPlanningRevisions { get; set; }
         public DbSet<TaskShare> TaskShares { get; set; }
         public DbSet<TaskShareInvitation> TaskShareInvitations { get; set; }
         public DbSet<TaskSubmission> TaskSubmissions { get; set; }
@@ -68,7 +70,8 @@ namespace TaskTracker.Core.DataAccess
             {
                 if (entry.Entity is TaskSubmission or TaskSubmissionReview or TaskActivity or TaskMessage or
                         TaskPlanningRevision or TaskPlanningSnapshot or TaskMlConsentEvent or
-                        SubTaskSubmission or SubTaskSubmissionReview or SubTaskActivity &&
+                        SubTaskSubmission or SubTaskSubmissionReview or SubTaskActivity or
+                        SubTaskPlanningSnapshot or SubTaskPlanningRevision &&
                     entry.State is EntityState.Modified or EntityState.Deleted)
                     throw new InvalidOperationException("Workflow history is immutable. Add a new revision or decision instead.");
 
