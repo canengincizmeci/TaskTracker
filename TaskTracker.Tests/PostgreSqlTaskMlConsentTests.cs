@@ -152,8 +152,11 @@ public class PostgreSqlTaskMlConsentTests
         var workspaceService = TaskCollaborationTestServices.Workspaces(verify, 1);
         Assert.True((await workspaceService.RemoveMemberAsync(workspaceMember.WorkspaceId, 2,
             new WorkspaceVersionDto { Version = workspaceMember.Version })).Success);
-        Assert.False((await serviceAfterRace.UpdateMlConsentAsync(taskId, new() { Granted = false, Version = 3 }, 2)).Success);
-        Assert.True((await verify.TaskRequests.AsNoTracking().SingleAsync()).MlConsentGranted);
+        Assert.Empty((await dataset.ExportCsvAsync(1)).Data.Rows);
+        Assert.False((await serviceAfterRace.UpdateMlConsentAsync(taskId, new() { Granted = true, Version = 3 }, 2)).Success);
+        Assert.True((await serviceAfterRace.UpdateMlConsentAsync(taskId, new() { Granted = false }, 2)).Success);
+        Assert.False((await verify.TaskRequests.AsNoTracking().SingleAsync()).MlConsentGranted);
+        Assert.False((await serviceAfterRace.UpdateMlConsentAsync(taskId, new() { Granted = true, Version = 4 }, 2)).Success);
         Assert.Empty((await dataset.ExportCsvAsync(1)).Data.Rows);
     }
 

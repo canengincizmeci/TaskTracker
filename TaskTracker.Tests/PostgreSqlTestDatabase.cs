@@ -32,6 +32,7 @@ internal sealed class PostgreSqlTestDatabase : IAsyncDisposable
     private readonly string adminConnection;
     private readonly string databaseName;
     private readonly string databaseConnection;
+    internal string ConnectionString => databaseConnection;
 
     private PostgreSqlTestDatabase(string adminConnection, string databaseName, string databaseConnection)
     {
@@ -44,8 +45,9 @@ internal sealed class PostgreSqlTestDatabase : IAsyncDisposable
         CreateAsync(useCurrentModel: false, targetMigration);
 
     public static Task<PostgreSqlTestDatabase> CreateCurrentModelAsync() => CreateAsync(useCurrentModel: true);
+    public static Task<PostgreSqlTestDatabase> CreateEmptyAsync() => CreateAsync(useCurrentModel: false, empty: true);
 
-    private static async Task<PostgreSqlTestDatabase> CreateAsync(bool useCurrentModel, string? targetMigration = null)
+    private static async Task<PostgreSqlTestDatabase> CreateAsync(bool useCurrentModel, string? targetMigration = null, bool empty = false)
     {
         var configured = Environment.GetEnvironmentVariable("TASKTRACKER_TEST_DATABASE")
             ?? throw new InvalidOperationException("TASKTRACKER_TEST_DATABASE is required.");
@@ -60,6 +62,8 @@ internal sealed class PostgreSqlTestDatabase : IAsyncDisposable
         }
         var database = new NpgsqlConnectionStringBuilder(configured) { Database = name, Pooling = false }.ConnectionString;
         var instance = new PostgreSqlTestDatabase(admin, name, database);
+        if (empty)
+            return instance;
         await using var context = instance.CreateContext();
         if (useCurrentModel)
             await context.Database.EnsureCreatedAsync();
