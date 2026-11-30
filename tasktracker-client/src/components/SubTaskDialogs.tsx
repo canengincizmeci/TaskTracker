@@ -116,7 +116,8 @@ export function SubTaskAssigneeDialog({ task, item, state, revision, onSave }: {
   task: Task; item: SubTask; state: SubTaskDialogState; revision: string; onSave: (userId: number | null) => void;
 }) {
   const [choice, setChoice] = useState(item.assigneeUserId?.toString() ?? "");
-  const { candidates, retry } = useEligibleAssignees(task, revision);
+  const personalTaskVersion = task.workspaceId == null ? task.version : "";
+  const { candidates, retry } = useEligibleAssignees(task, `${revision}:${personalTaskVersion}`);
   const valid = Boolean(candidates && (!choice || candidates.some(person => String(person.userId) === choice)) &&
     choice !== (item.assigneeUserId?.toString() ?? ""));
   return <TaskDialog title={item.assigneeUserId != null ? "Change subtask assignee" : "Assign subtask"} {...state}>
