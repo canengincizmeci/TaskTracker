@@ -16,6 +16,7 @@ using TaskTracker.Core.DataAccess.EfCore.UnitOfWork;
 using TaskTracker.Core.Utilities.Enums;
 using TaskTracker.DataAccess.Concrete.EfCore;
 using TaskTracker.Entities.DTOs;
+using static TaskTracker.Tests.PostgreSqlAnalyticsOutboxTests;
 using static TaskTracker.Tests.SubTaskWorkflowTests;
 
 namespace TaskTracker.Tests;
@@ -215,13 +216,51 @@ public class DiscussionDeliveryTests
             Controller(first, 1, store, realtime: realtime).DeliverDiscussionMessage(1, Form(null, requestId, a.Form), default),
             Controller(second, 1, store, realtime: realtime).DeliverDiscussionMessage(1, Form(null, requestId, b.Form), default))
             .WaitAsync(TimeSpan.FromSeconds(25));
-        Assert.Equal(Receipt(results[0]).Id, Receipt(results[1]).Id);
+        var messageId = Receipt(results[0]).Id;
+        Assert.Equal(messageId, Receipt(results[1]).Id);
         await using var verify = database.CreateContext();
         Assert.Single(await verify.TaskMessages.ToListAsync());
-        Assert.Single(await verify.TaskAttachments.ToListAsync());
+        var file = await verify.TaskAttachments.SingleAsync();
         Assert.Single(store.Files);
         Assert.Single(realtime.Messages);
         Assert.Equal(1, realtime.AttachmentUpdates);
+        var events = await EventsAsync(verify);
+        AssertBatch(events, "task.discussion.message_created", "task.attachment.added");
+        foreach (var row in events)
+        {
+            Assert.Equal(messageId, Payload(row).GetProperty("messageId").GetInt32());
+            Assert.DoesNotContain("file.txt", row.Payload);
+            Assert.DoesNotContain("identical", row.Payload);
+            Assert.DoesNotContain(file.StorageKey, row.Payload);
+            Assert.DoesNotContain(requestId.ToString(), row.Payload);
+        }
+    }
+
+    [PostgreSqlFact]
+    public async Task Text_only_delivery_reference_upload_and_soft_delete_each_capture_one_event()
+    {
+        await using var database = await PostgreSqlTestDatabase.CreateAsync();
+        await using var db = database.CreateContext();
+        await SeedPersonalAsync(db, null);
+        var controller = Controller(db, 1, new RecordingStore());
+        var form = Form("PRIVATE discussion note", Guid.NewGuid());
+        var text = Receipt(await controller.DeliverDiscussionMessage(1, form, default));
+        Assert.Equal(text.Id, Receipt(await controller.DeliverDiscussionMessage(1, form, default)).Id);
+        using var file = File("PRIVATE reference.txt", "PRIVATE file content");
+        var upload = Assert.IsType<CreatedAtActionResult>(await controller.UploadTask(1, file.Form, default));
+        var attachment = Assert.IsType<TaskAttachmentDto>(upload.Value);
+        Assert.IsType<OkObjectResult>(await controller.UploadTask(1, file.Form, default));
+        Assert.IsType<NoContentResult>(await controller.Delete(attachment.Id));
+        Assert.IsType<NotFoundResult>(await controller.Delete(attachment.Id));
+
+        var events = await EventsAsync(db);
+        Assert.Equal(["task.discussion.message_created", "task.attachment.added", "task.attachment.deleted"],
+            events.Select(x => x.EventType));
+        Assert.Equal(3, events.Select(x => x.CorrelationId).Distinct().Count());
+        Assert.Equal(text.Id, Payload(events[0]).GetProperty("messageId").GetInt32());
+        Assert.Equal(0, Payload(events[0]).GetProperty("attachmentCount").GetInt32());
+        Assert.All(events.Skip(1), row => Assert.Equal(attachment.Id, Payload(row).GetProperty("attachmentId").GetInt32()));
+        Assert.DoesNotContain(events, row => row.Payload.Contains("PRIVATE", StringComparison.Ordinal));
     }
 
     [PostgreSqlFact]
@@ -236,6 +275,7 @@ public class DiscussionDeliveryTests
             """));
         Assert.Equal(PostgresErrorCodes.CheckViolation, error.SqlState);
         Assert.Empty(await db.TaskMessages.ToListAsync());
+        Assert.Empty(await EventsAsync(db));
     }
 
     private static TaskAttachmentController Controller(TaskTrackerDbContext db, int userId, RecordingStore store,

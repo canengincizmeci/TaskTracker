@@ -16,6 +16,7 @@ using TaskTracker.Core.Utilities.Results;
 using TaskTracker.DataAccess.Concrete.EfCore;
 using TaskTracker.Entities.DTOs;
 using static TaskTracker.Tests.SubTaskWorkflowTests;
+using static TaskTracker.Tests.PostgreSqlAnalyticsOutboxTests;
 using TaskStatus = TaskTracker.Core.Utilities.Enums.TaskStatus;
 
 namespace TaskTracker.Tests;
@@ -390,6 +391,15 @@ public class SubTaskAttachmentTests
         Assert.Single(await verify.TaskAttachments.ToListAsync());
         Assert.Single(store.Files);
         Assert.Single(await verify.SubTaskActivities.Where(x => x.ActivityType == TaskActivityType.SubmissionCreated).ToListAsync());
+        var events = await verify.AnalyticsOutboxMessages.AsNoTracking().Where(x =>
+            x.EventType == "subtask.activity.SubmissionCreated" || x.EventType == "task.attachment.added").ToListAsync();
+        AssertBatch(events, "subtask.activity.SubmissionCreated", "task.attachment.added");
+        var delivered = events.Single(x => x.EventType == "subtask.activity.SubmissionCreated");
+        var attached = events.Single(x => x.EventType == "task.attachment.added");
+        Assert.Equal(submission.Id, Payload(delivered).GetProperty("submissionId").GetInt32());
+        Assert.Equal(submission.Id, Payload(attached).GetProperty("subTaskSubmissionId").GetInt32());
+        Assert.DoesNotContain(events, x => x.Payload.Contains("Concurrent retry summary", StringComparison.Ordinal) ||
+            x.Payload.Contains("delivery.txt", StringComparison.Ordinal));
     }
 
     [PostgreSqlFact]
