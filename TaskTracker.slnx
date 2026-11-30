@@ -1,4 +1,5 @@
 <Solution>
+  <Project Path="TaskTracker.Analytics.Worker/TaskTracker.Analytics.Worker.csproj" />
   <Project Path="TaskTracker.API/TaskTracker.API.csproj" />
   <Project Path="TaskTracker.Bussiness/TaskTracker.Bussiness.csproj" Id="04b7122d-753e-475e-bd93-5de618d3b4ad" />
   <Project Path="TaskTracker.Core/TaskTracker.Core.csproj" Id="9fc3b2a9-c208-4798-931a-dd07cc01fff3" />
