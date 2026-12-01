@@ -110,7 +110,7 @@ public class PostgreSqlAnalyticsWorkerTests
     }
 
     [PostgreSqlFact]
-    public async Task Destination_outage_backs_off_then_dead_letters_data_but_keeps_withdrawals_reclaimable()
+    public async Task Destination_outage_preserves_data_and_withdrawal_attempt_budgets()
     {
         await using var fixture = await Fixture.CreateAsync(new WorkerOptions { MaxAttempts = 2, BaseRetrySeconds = 30, MaxRetrySeconds = 90 });
         await using var db = fixture.Source.CreateContext();
@@ -130,11 +130,12 @@ public class PostgreSqlAnalyticsWorkerTests
         await worker.ProcessOneAsync(item, default);
         var failedAttempt = await db.AnalyticsOutboxMessages.AsNoTracking().SingleAsync();
         Assert.Equal("pending", failedAttempt.ProcessingStatus);
-        Assert.True(failedAttempt.NextAttemptAtUtc > DateTime.UtcNow.AddSeconds(20));
+        Assert.Equal(0, failedAttempt.AttemptCount);
+        Assert.True(failedAttempt.NextAttemptAtUtc > DateTime.UtcNow);
         Assert.Empty(await fixture.Outbox.ClaimAsync(Guid.NewGuid(), 1, default));
         await MakeRetryDueAsync(db, item.EventId);
         await worker.ProcessOneAsync(Assert.Single(await fixture.Outbox.ClaimAsync(Guid.NewGuid(), 1, default)), default);
-        Assert.Equal("failed", (await db.AnalyticsOutboxMessages.AsNoTracking().SingleAsync()).ProcessingStatus);
+        Assert.Equal(0, (await db.AnalyticsOutboxMessages.AsNoTracking().SingleAsync()).AttemptCount);
 
         var task = await db.TaskRequests.SingleAsync();
         var revoke = await TaskCollaborationTestServices.TaskRequests(db).UpdateMlConsentAsync(1,
@@ -144,18 +145,308 @@ public class PostgreSqlAnalyticsWorkerTests
         {
             var withdrawal = Assert.Single(await fixture.Outbox.ClaimAsync(Guid.NewGuid(), 1, default));
             Assert.True(withdrawal.IsRevocation);
-            Assert.Equal(attempt, withdrawal.AttemptCount);
+            Assert.Equal(1, withdrawal.AttemptCount);
             await worker.ProcessOneAsync(withdrawal, default);
             await MakeRetryDueAsync(db, withdrawal.EventId);
         }
         var recovered = Assert.Single(await fixture.Outbox.ClaimAsync(Guid.NewGuid(), 1, default));
         using var live = fixture.Worker(telemetry);
         await live.ProcessOneAsync(recovered, default);
-        Assert.Equal(1L, (await fixture.Outbox.ReadBacklogAsync(default)).Failed);
+        Assert.Equal(0L, (await fixture.Outbox.ReadBacklogAsync(default)).Failed);
         Assert.Equal(1L, await fixture.CountAsync("event_receipts"));
+        await MakeRetryDueAsync(db, item.EventId);
+        await live.ProcessOneAsync(Assert.Single(await fixture.Outbox.ClaimAsync(Guid.NewGuid(), 1, default)), default);
+        Assert.Equal("suppressed", await db.AnalyticsOutboxMessages.Where(x => x.EventId == item.EventId)
+            .Select(x => x.ProcessingStatus).SingleAsync());
         Assert.Equal(TimeSpan.FromSeconds(30), options.Value.RetryDelay(1, 0));
         Assert.Equal(TimeSpan.FromSeconds(60), options.Value.RetryDelay(2, 0));
         Assert.Equal(TimeSpan.FromSeconds(90), options.Value.RetryDelay(20, 1));
+    }
+
+    [PostgreSqlFact]
+    public async Task Hosted_worker_pauses_claims_during_target_shutdown_and_resumes_without_spending_attempts()
+    {
+        await using var fixture = await Fixture.CreateAsync(new WorkerOptions
+        {
+            BatchSize = 32, Concurrency = 4, MaxAttempts = 1, PollMilliseconds = 50, RecoveryIntervalSeconds = 1
+        });
+        await using var db = fixture.Source.CreateContext();
+        await SeedTasksAsync(db, 1);
+        using var telemetry = new WorkerTelemetry();
+        using var worker = fixture.Worker(telemetry);
+        await worker.StartAsync(default);
+        try
+        {
+            await WaitUntilAsync(() => Task.FromResult(ReadMetric(telemetry, "TargetCircuitState").GetString() == "Closed"));
+            await fixture.ExecuteTargetAsync("""
+                CREATE FUNCTION analytics.test_outage() RETURNS trigger LANGUAGE plpgsql AS $$
+                BEGIN RAISE SQLSTATE '57P01'; END $$;
+                CREATE TRIGGER test_outage BEFORE INSERT ON analytics.events
+                FOR EACH STATEMENT EXECUTE FUNCTION analytics.test_outage();
+                """);
+            await SeedMessagesAsync(db, 48);
+            await WaitUntilAsync(async () => ReadMetric(telemetry, "TargetCircuitState").GetString() == "Open" &&
+                await db.AnalyticsOutboxMessages.CountAsync(x => x.ProcessingStatus == "pending" && x.AttemptCount == 0) == 48);
+            Assert.Equal(1, ReadMetric(telemetry, "Claims").GetInt64());
+            Assert.Equal(32, ReadMetric(telemetry, "LastClaimSize").GetInt32());
+            Assert.Equal(0, await fixture.CountAsync("events"));
+            await fixture.ExecuteTargetAsync("DROP TRIGGER test_outage ON analytics.events");
+            await WaitUntilAsync(async () => await db.AnalyticsOutboxMessages.CountAsync(x => x.ProcessingStatus == "delivered") == 48);
+            Assert.Equal("Closed", ReadMetric(telemetry, "TargetCircuitState").GetString());
+            Assert.Equal(48, await fixture.CountAsync("event_receipts"));
+            Assert.Equal(0, await db.AnalyticsOutboxMessages.CountAsync(x => x.AttemptCount != 1));
+        }
+        finally { await worker.StopAsync(default); }
+    }
+
+    [PostgreSqlFact]
+    public async Task Hosted_batch_renews_queued_leases_and_stops_claiming_before_draining()
+    {
+        await using var fixture = await Fixture.CreateAsync(new WorkerOptions
+        {
+            BatchSize = 20, Concurrency = 2, LeaseSeconds = 3, ProcessingTimeoutSeconds = 2,
+            ShutdownGraceSeconds = 3, PollMilliseconds = 50
+        });
+        await using var db = fixture.Source.CreateContext();
+        await SeedTasksAsync(db, 20);
+        for (var i = 1; i <= 20; i++) await SeedMessagesAsync(db, 1, taskId: i);
+        await fixture.ExecuteTargetAsync("""
+            CREATE FUNCTION analytics.test_slow() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN PERFORM pg_sleep(.6); RETURN NULL; END $$;
+            CREATE TRIGGER test_slow BEFORE INSERT ON analytics.events
+            FOR EACH STATEMENT EXECUTE FUNCTION analytics.test_slow();
+            """);
+        using var telemetry = new WorkerTelemetry();
+        using var worker = fixture.Worker(telemetry);
+        await worker.StartAsync(default);
+        try
+        {
+            await WaitUntilAsync(async () => await db.AnalyticsOutboxMessages.CountAsync(x => x.ProcessingStatus == "processing") >= 18);
+            var start = DateTime.UtcNow;
+            var peak = 0;
+            while (DateTime.UtcNow - start < TimeSpan.FromSeconds(3.3))
+            {
+                peak = Math.Max(peak, await fixture.CountTargetTaskLocksAsync());
+                await Task.Delay(100);
+            }
+            Assert.Equal(2, peak);
+            Assert.Empty(await fixture.Outbox.ClaimAsync(Guid.NewGuid(), 20, default));
+            var beforeStop = await fixture.CountAsync("events");
+            await worker.StopAsync(default);
+            var afterStop = await fixture.CountAsync("events");
+            Assert.InRange(afterStop - beforeStop, 0, 2);
+            Assert.Equal(afterStop, await db.AnalyticsOutboxMessages.CountAsync(x => x.ProcessingStatus == "delivered"));
+            Assert.Equal(0, await db.AnalyticsOutboxMessages.CountAsync(x => x.ProcessingStatus == "processing"));
+            Assert.Equal(1, ReadMetric(telemetry, "Claims").GetInt64());
+
+            using var restarted = fixture.Worker(telemetry);
+            await restarted.StartAsync(default);
+            try { await WaitUntilAsync(async () => await fixture.CountAsync("events") == 20); }
+            finally { await restarted.StopAsync(default); }
+            Assert.Equal(20, await fixture.CountAsync("event_receipts"));
+        }
+        finally { await worker.StopAsync(default); }
+    }
+
+    [PostgreSqlFact]
+    public async Task Forced_shutdown_leaves_uncommitted_batch_leases_for_restart()
+    {
+        await using var fixture = await Fixture.CreateAsync(new WorkerOptions
+        {
+            BatchSize = 8, Concurrency = 1, LeaseSeconds = 3, ProcessingTimeoutSeconds = 2,
+            ShutdownGraceSeconds = 1, PollMilliseconds = 50
+        });
+        await using var db = fixture.Source.CreateContext();
+        await SeedTasksAsync(db, 1);
+        await SeedMessagesAsync(db, 8);
+        await using var connection = new NpgsqlConnection(fixture.Target.ConnectionString);
+        await connection.OpenAsync();
+        await using var transaction = await connection.BeginTransactionAsync();
+        await using var command = new NpgsqlCommand("SELECT pg_advisory_xact_lock(1413567553, 1)", connection, transaction);
+        await command.ExecuteNonQueryAsync();
+
+        using var telemetry = new WorkerTelemetry();
+        using var stopping = fixture.Worker(telemetry);
+        await stopping.StartAsync(default);
+        await WaitUntilAsync(async () => await db.AnalyticsOutboxMessages.CountAsync(x => x.ProcessingStatus == "processing") == 8);
+        await stopping.StopAsync(default);
+        Assert.Equal(0, await fixture.CountAsync("events"));
+        Assert.Equal(8, await db.AnalyticsOutboxMessages.CountAsync(x => x.ProcessingStatus == "processing"));
+        await transaction.CommitAsync();
+
+        using var restarting = fixture.Worker(telemetry);
+        await restarting.StartAsync(default);
+        try
+        {
+            await WaitUntilAsync(async () => await db.AnalyticsOutboxMessages.CountAsync(x => x.ProcessingStatus == "delivered") == 8);
+            Assert.Equal(8, await fixture.CountAsync("event_receipts"));
+        }
+        finally { await restarting.StopAsync(default); }
+    }
+
+    [PostgreSqlFact]
+    public async Task Revocation_waits_for_an_authorized_target_batch_and_purges_it_across_workers()
+    {
+        await using var fixture = await Fixture.CreateAsync(new WorkerOptions { BatchSize = 8, Concurrency = 2, PollMilliseconds = 50 });
+        await using var db = fixture.Source.CreateContext();
+        await SeedTasksAsync(db, 1);
+        await SeedMessagesAsync(db, 8);
+        await fixture.ExecuteTargetAsync("""
+            CREATE FUNCTION analytics.test_batch_gate() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN PERFORM pg_advisory_xact_lock(1413567559, 1); RETURN NULL; END $$;
+            CREATE TRIGGER test_batch_gate BEFORE INSERT ON analytics.events
+            FOR EACH STATEMENT EXECUTE FUNCTION analytics.test_batch_gate();
+            """);
+        await using var connection = new NpgsqlConnection(fixture.Target.ConnectionString);
+        await connection.OpenAsync();
+        await using var gate = await connection.BeginTransactionAsync();
+        await using var command = new NpgsqlCommand("SELECT pg_advisory_xact_lock(1413567559, 1)", connection, gate);
+        await command.ExecuteNonQueryAsync();
+        using var telemetry = new WorkerTelemetry();
+        using var worker = fixture.Worker(telemetry);
+        await worker.StartAsync(default);
+        await WaitUntilAsync(async () => await fixture.CountTargetTaskLocksAsync() == 1);
+        // The target statement reached its trigger after the source snapshot was authorized.
+        await WaitUntilAsync(async () => await fixture.HasBlockedTargetWriterAsync());
+        var task = await db.TaskRequests.SingleAsync();
+        Assert.True((await TaskCollaborationTestServices.TaskRequests(db).UpdateMlConsentAsync(1,
+            new() { Granted = false, Version = task.Version }, 1)).Success);
+        using var second = fixture.Worker(telemetry);
+        await second.StartAsync(default);
+        try
+        {
+            await WaitUntilAsync(() => db.AnalyticsOutboxMessages.AnyAsync(x =>
+                x.EventType == ClaimedEvent.OwnerRevoked && x.ProcessingStatus == "processing"));
+            await gate.CommitAsync();
+            await WaitUntilAsync(() => db.AnalyticsOutboxMessages.AnyAsync(x =>
+                x.EventType == ClaimedEvent.OwnerRevoked && x.ProcessingStatus == "delivered"));
+            Assert.Equal(0, await fixture.CountAsync("events"));
+            Assert.Equal(0, await fixture.CountAsync("event_objects"));
+            Assert.Equal(9, await fixture.CountAsync("event_receipts"));
+        }
+        finally
+        {
+            await worker.StopAsync(default);
+            await second.StopAsync(default);
+        }
+    }
+
+    [PostgreSqlFact]
+    public async Task Readiness_distinguishes_source_outage_from_target_outage()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        var absent = new NpgsqlConnectionStringBuilder(fixture.Source.ConnectionString)
+            { Database = $"absent_{Guid.NewGuid():N}" }.ConnectionString;
+        await using var badSource = new WorkerConnections(absent, fixture.Target.ConnectionString);
+        await using var badTarget = new WorkerConnections(fixture.Source.ConnectionString, absent);
+        var context = new HealthCheckContext();
+        var checksSource = new WorkerHealthCheck(new OutboxStore(badSource, fixture.Options), fixture.Analytics);
+        var sourceResult = await checksSource.CheckHealthAsync(context);
+        Assert.Equal(HealthStatus.Unhealthy, sourceResult.Status);
+        Assert.Equal(false, sourceResult.Data["sourceReady"]);
+        Assert.Equal(true, sourceResult.Data["targetReady"]);
+        var checksTarget = new WorkerHealthCheck(fixture.Outbox, new AnalyticsStore(badTarget));
+        var targetResult = await checksTarget.CheckHealthAsync(context);
+        Assert.Equal(HealthStatus.Unhealthy, targetResult.Status);
+        Assert.Equal(true, targetResult.Data["sourceReady"]);
+        Assert.Equal(false, targetResult.Data["targetReady"]);
+
+        await fixture.ExecuteTargetAsync("ALTER TABLE analytics.events RENAME COLUMN payload TO missing_payload");
+        var malformedSchema = await new WorkerHealthCheck(fixture.Outbox, fixture.Analytics).CheckHealthAsync(context);
+        Assert.Equal(HealthStatus.Unhealthy, malformedSchema.Status);
+        Assert.Equal(false, malformedSchema.Data["targetReady"]);
+    }
+
+    [PostgreSqlFact]
+    public async Task Activity_trigger_keeps_large_statements_in_the_calling_schema()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        await using var db = fixture.Source.CreateContext();
+        await db.Database.ExecuteSqlRawAsync("""
+            CREATE SCHEMA "isolated-outbox";
+            CREATE TABLE "isolated-outbox"."TaskActivities" (LIKE public."TaskActivities" INCLUDING ALL);
+            CREATE TABLE "isolated-outbox"."AnalyticsOutboxMessages" (LIKE public."AnalyticsOutboxMessages" INCLUDING ALL);
+            CREATE TRIGGER isolated_analytics_capture AFTER INSERT ON "isolated-outbox"."TaskActivities"
+                REFERENCING NEW TABLE AS inserted_task_activities
+                FOR EACH STATEMENT EXECUTE FUNCTION public.record_analytics_task_activity_events();
+
+            INSERT INTO "isolated-outbox"."TaskActivities" ("TaskRequestId", "ActorUserId", "ActivityType")
+            SELECT 1, 1, 'TaskDetailsUpdated' FROM generate_series(1, 50001);
+            """);
+        var count = await db.Database.SqlQueryRaw<long>("""
+            SELECT count(DISTINCT "SourceKey") AS "Value" FROM "isolated-outbox"."AnalyticsOutboxMessages"
+            """).SingleAsync();
+        Assert.Equal(50001, count);
+        Assert.Empty(await db.AnalyticsOutboxMessages.ToListAsync());
+    }
+
+    [PostgreSqlFact]
+    public async Task Retention_keeps_critical_history_and_replay_identity_after_purge()
+    {
+        await using var fixture = await Fixture.CreateAsync(new WorkerOptions
+        {
+            CleanupBatchSize = 1, DeliveredRetentionDays = 1, SuppressedRetentionDays = 1
+        });
+        await using var db = fixture.Source.CreateContext();
+        await SeedTasksAsync(db, 1);
+        await SeedMessagesAsync(db, 6);
+        var batch = await fixture.Outbox.ClaimAsync(Guid.NewGuid(), 6, default);
+        using var telemetry = new WorkerTelemetry();
+        using var worker = fixture.Worker(telemetry);
+        await worker.ProcessOneAsync(batch[0], default);
+        await fixture.Outbox.CompleteAsync(batch[1], true, default);
+        await fixture.Outbox.HoldForConsentAsync(batch[2], 1, 0, DateTime.UtcNow.AddDays(1), default);
+        await fixture.Outbox.FailAsync(batch[3], "test", true, default);
+        await fixture.Outbox.FailAsync(batch[4], "test", false, default);
+
+        var task = await db.TaskRequests.SingleAsync();
+        Assert.True((await TaskCollaborationTestServices.TaskRequests(db).UpdateMlConsentAsync(1,
+            new() { Granted = false, Version = task.Version }, 1)).Success);
+        var purge = Assert.Single(await fixture.Outbox.ClaimAsync(Guid.NewGuid(), 1, default));
+        Assert.True(purge.IsRevocation);
+        await worker.ProcessOneAsync(purge, default);
+        await db.Database.ExecuteSqlRawAsync("""
+            UPDATE "AnalyticsOutboxMessages" SET "ProcessedAtUtc" = CURRENT_TIMESTAMP - interval '2 days'
+            """);
+        await using (var blocker = fixture.Source.CreateContext())
+        await using (var rowLock = await blocker.Database.BeginTransactionAsync())
+        {
+            await blocker.Database.ExecuteSqlInterpolatedAsync($"""
+                SELECT 1 FROM "AnalyticsOutboxMessages" WHERE "EventId" = {batch[0].EventId} FOR UPDATE
+                """);
+            Assert.Equal(1, await fixture.Outbox.CleanupAsync(default));
+            Assert.True(await db.AnalyticsOutboxMessages.AnyAsync(x => x.EventId == batch[0].EventId));
+            await SeedMessagesAsync(db, 1);
+            await rowLock.CommitAsync();
+        }
+        Assert.Equal(1, await fixture.Outbox.CleanupAsync(default));
+        Assert.Equal(0, await fixture.Outbox.CleanupAsync(default));
+        Assert.False(await db.AnalyticsOutboxMessages.AnyAsync(x => x.EventId == batch[0].EventId || x.EventId == batch[1].EventId));
+        Assert.Equal(6, await db.AnalyticsOutboxMessages.CountAsync());
+        Assert.True(await db.AnalyticsOutboxMessages.AnyAsync(x => x.EventId == purge.EventId));
+
+        // Simulate re-emission under the same domain key after the payload has been removed.
+        var replay = batch[0];
+        Assert.Equal(0, await db.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO "AnalyticsOutboxMessages" ("EventId", "EventType", "SchemaVersion", "AggregateType", "AggregateId",
+                "OccurredAtUtc", "CorrelationId", "CausationId", "SourceType", "SourceKey", "Payload")
+            VALUES (gen_random_uuid(), {replay.EventType}, 1, 'task', 1, CURRENT_TIMESTAMP,
+                gen_random_uuid(), gen_random_uuid(), {replay.SourceType}, {replay.SourceKey}, jsonb_build_object())
+            """));
+        Assert.Equal(0, await fixture.CountAsync("events"));
+        Assert.Equal(2, await fixture.CountAsync("event_receipts"));
+        var downgrade = await Assert.ThrowsAsync<PostgresException>(() =>
+            db.Database.MigrateAsync("20261130151836_AddAnalyticsConsentLifecycleAndPurge"));
+        Assert.Contains("replay protection", downgrade.MessageText);
+    }
+
+    private static JsonElement ReadMetric(WorkerTelemetry telemetry, string property) =>
+        JsonSerializer.SerializeToElement(telemetry.Snapshot()).GetProperty(property);
+
+    private static async Task WaitUntilAsync(Func<Task<bool>> condition)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        while (!await condition()) await Task.Delay(50, timeout.Token);
     }
 
     [PostgreSqlFact]
@@ -844,6 +1135,26 @@ public class PostgreSqlAnalyticsWorkerTests
         {
             await using var command = Connections.Target.CreateCommand($"SELECT count(*) FROM analytics.{table}");
             return (long)(await command.ExecuteScalarAsync())!;
+        }
+
+        internal async Task<int> CountTargetTaskLocksAsync()
+        {
+            await using var command = Connections.Target.CreateCommand("""
+                SELECT count(*)::int FROM pg_locks
+                WHERE locktype = 'advisory' AND granted AND classid = 1413567553
+                  AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+                """);
+            return (int)(await command.ExecuteScalarAsync())!;
+        }
+
+        internal async Task<bool> HasBlockedTargetWriterAsync()
+        {
+            await using var command = Connections.Target.CreateCommand("""
+                SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND NOT granted
+                    AND classid = 1413567559
+                    AND database = (SELECT oid FROM pg_database WHERE datname = current_database()))
+                """);
+            return (bool)(await command.ExecuteScalarAsync())!;
         }
 
         internal async Task<long> CountTaskEventsAsync(int taskId)
