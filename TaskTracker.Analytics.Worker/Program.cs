@@ -8,11 +8,13 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
 using TaskTracker.Analytics.Worker;
 
-if (args is ["creation-delay", ..])
+if (args is ["creation-delay" or "event-prefix", ..])
 {
     using var cancellation = new CancellationTokenSource();
     Console.CancelKeyPress += (_, signal) => { signal.Cancel = true; cancellation.Cancel(); };
-    Environment.ExitCode = await CreationDelayCommand.RunAsync(args, cancellation.Token);
+    Environment.ExitCode = args[0] == "creation-delay"
+        ? await CreationDelayCommand.RunAsync(args, cancellation.Token)
+        : await EventPrefixCommand.RunAsync(args, cancellation.Token);
     return;
 }
 

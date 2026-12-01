@@ -242,7 +242,7 @@ public sealed class AnalyticsStore(WorkerConnections connections)
             throw new TargetSchemaException();
     }
 
-    private static async Task LockTaskAsync(NpgsqlTransaction transaction, int taskId, CancellationToken ct)
+    internal static async Task LockTaskAsync(NpgsqlTransaction transaction, int taskId, CancellationToken ct)
     {
         await using var command = new NpgsqlCommand("SELECT pg_advisory_xact_lock(1413567553, @task_id)",
             transaction.Connection, transaction);

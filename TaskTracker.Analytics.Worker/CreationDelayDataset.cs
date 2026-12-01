@@ -36,8 +36,8 @@ public sealed class CreationDelayDataset
         CancellationToken ct = default)
     {
         ValidateScope(scope, labelCutoffAtUtc);
-        await using var source = CreateSourceContext();
-        await VerifyRequesterAsync(source, scope, ct);
+        await using var source = DatasetSourceAccess.CreateSourceContext(connections);
+        await DatasetSourceAccess.VerifyRequesterAsync(source, scope, ct);
         var taskIds = await AuthorizedTasks(source, scope).Where(t => t.CreatedAt <= labelCutoffAtUtc)
             .OrderBy(t => t.Id).Select(t => t.Id).Take(MaxTasks + 1).ToArrayAsync(ct);
         if (taskIds.Length > MaxTasks)
@@ -79,11 +79,11 @@ public sealed class CreationDelayDataset
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(TimeSpan.FromSeconds(30));
         ct = timeout.Token;
-        await using var source = CreateSourceContext();
+        await using var source = DatasetSourceAccess.CreateSourceContext(connections);
         await using var sourceTx = await source.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, ct);
         await source.Database.ExecuteSqlRawAsync("SET LOCAL lock_timeout = '2s'", ct);
-        await LockSourceScopeAsync(source, scope, ids, ct);
-        await VerifyRequesterAsync(source, scope, ct);
+        await DatasetSourceAccess.LockSourceScopeAsync(source, scope, ids, ct);
+        await DatasetSourceAccess.VerifyRequesterAsync(source, scope, ct);
         var tasks = await AuthorizedTasks(source, scope).Where(t => ids.Contains(t.Id) && t.CreatedAt <= cutoff)
             .OrderBy(t => t.Id).Select(t => new
             {
@@ -120,7 +120,7 @@ public sealed class CreationDelayDataset
                 Count(exclusions, "analytics_consent_epoch_ineligible");
                 continue;
             }
-            var epoch = await ReadConsentEpochAsync(source, task.Id, task.MlConsentGrantedAt!.Value, ct);
+            var epoch = await DatasetSourceAccess.ReadConsentEpochAsync(source, task.Id, task.MlConsentGrantedAt!.Value, ct);
             var lineage = new CreationDelayLineage(task.Id, example.Row.SnapshotEventId, example.CreationId,
                 example.CompletionId, example.Events.Select(x => x.Envelope.EventId).ToArray(), epoch);
             examples.Add(new(example, lineage));
@@ -134,32 +134,6 @@ public sealed class CreationDelayDataset
     {
         var query = new EfTaskMlDatasetDal(source).AuthorizedTasks(scope.RequesterUserId, scope.WorkspaceId);
         return scope.TaskId is int taskId ? query.Where(t => t.Id == taskId) : query;
-    }
-
-    private static async Task VerifyRequesterAsync(TaskTrackerDbContext source, CreationDelayScope scope, CancellationToken ct)
-    {
-        if (!await source.Users.AnyAsync(u => u.Id == scope.RequesterUserId && u.Status, ct) ||
-            (scope.WorkspaceId is int workspaceId && !await source.WorkspaceMembers.AnyAsync(m =>
-                m.WorkspaceId == workspaceId && m.UserId == scope.RequesterUserId && m.IsActive, ct)))
-            throw new InvalidOperationException("The dataset requester does not have current access.");
-    }
-
-    private static async Task LockSourceScopeAsync(TaskTrackerDbContext source, CreationDelayScope scope, int[] taskIds,
-        CancellationToken ct)
-    {
-        // Use the domain's workspace-then-task lock order. Task locks also exclude shared subtask/contribution writers.
-        var workspaceIds = await source.TaskRequests.Where(t => taskIds.Contains(t.Id) && t.WorkspaceId.HasValue)
-            .Select(t => t.WorkspaceId!.Value).Distinct().ToArrayAsync(ct);
-        if (scope.WorkspaceId is int workspaceId) workspaceIds = [.. workspaceIds, workspaceId];
-        await source.Database.ExecuteSqlInterpolatedAsync($"""
-            SELECT "Id" FROM "Users" WHERE "Id" = {scope.RequesterUserId} FOR SHARE
-            """, ct);
-        await source.Database.ExecuteSqlInterpolatedAsync($"""
-            SELECT "Id" FROM "Workspaces" WHERE "Id" = ANY({workspaceIds}) ORDER BY "Id" FOR SHARE
-            """, ct);
-        await source.Database.ExecuteSqlInterpolatedAsync($"""
-            SELECT "Id" FROM "TaskRequests" WHERE "Id" = ANY({taskIds}) ORDER BY "Id" FOR NO KEY UPDATE
-            """, ct);
     }
 
     private static async Task<ILookup<int, CreationDelayActivity>> ReadSourceHistoryAsync(TaskTrackerDbContext source,
@@ -220,25 +194,6 @@ public sealed class CreationDelayDataset
         if (rows.Count > MaxEvents) throw new InvalidOperationException("Dataset Analytics history exceeded its event limit.");
         return rows.ToLookup(x => x.TaskId, x => x.Evidence);
     }
-
-    private static async Task<string> ReadConsentEpochAsync(TaskTrackerDbContext source, int taskId,
-        DateTime ownerGrantAtUtc, CancellationToken ct)
-    {
-        var ownerDecision = await source.TaskMlConsentEvents.Where(e => e.TaskRequestId == taskId).OrderByDescending(e => e.Id)
-            .Select(e => (int?)e.Id).FirstOrDefaultAsync(ct);
-        var collaborativeDecisions = await source.TaskCollaborativeMlConsentEvents.Where(e => e.TaskRequestId == taskId &&
-                !source.TaskCollaborativeMlConsentEvents.Any(newer => newer.TaskRequestId == taskId &&
-                    newer.ActorUserId == e.ActorUserId && newer.Id > e.Id))
-            .OrderBy(e => e.Id).Select(e => e.Id).ToArrayAsync(ct);
-        var scopeTransitions = await source.AnalyticsOutboxMessages.Where(e => e.AggregateType == "task" &&
-                e.AggregateId == taskId && (e.EventType == ClaimedEvent.ScopeInvalidated || e.EventType == ClaimedEvent.ParticipantRemoved))
-            .OrderBy(e => e.SequenceNo).Select(e => e.EventId).ToArrayAsync(ct);
-        return CreationDelayJson.Digest(new { ownerGrantAtUtc, ownerDecision, collaborativeDecisions, scopeTransitions,
-            OwnerPolicy = TaskMlConsentEvent.CurrentPolicyVersion, CollaborativePolicy = TaskCollaborativeMlConsentEvent.CurrentPolicyVersion });
-    }
-
-    private TaskTrackerDbContext CreateSourceContext() => new(new DbContextOptionsBuilder<TaskTrackerDbContext>()
-        .UseNpgsql(connections.Source).UseQueryTrackingBehavior(QueryTrackingBehavior.NoTracking).Options);
 
     private static string Checkpoint(IEnumerable<AuthorizedExample> examples) =>
         CreationDelayJson.Digest(examples.Select(e => new { e.Lineage, e.Example.Row, e.Example.Events }));

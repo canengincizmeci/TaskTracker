@@ -46,7 +46,7 @@ public sealed class SourceConsent(WorkerConnections connections, IOptions<Worker
     }
 
     internal async Task<ConsentEvaluation[]> EvaluateBatchAsync(TaskTrackerDbContext context,
-        IReadOnlyList<SafeEvent> items, CancellationToken ct)
+        IReadOnlyList<SafeEvent> items, CancellationToken ct, bool prefetchParticipants = false)
     {
         var taskId = items[0].TaskId;
         var task = await context.TaskRequests.SingleOrDefaultAsync(x => x.Id == taskId, ct)
@@ -69,10 +69,12 @@ public sealed class SourceConsent(WorkerConnections connections, IOptions<Worker
         Task<ConsentEpoch> ReadEpoch() =>
             epoch ??= ReadEpochAsync(context, task, contributorIds, accessMap, history, ct);
 
+        // Checkpoints can contain thousands of events. Fetch provenance once per source table.
+        var participants = prefetchParticipants ? await CheckpointParticipants.ReadAsync(context, taskId, items, ct) : null;
         var results = new ConsentEvaluation[items.Count];
         for (var i = 0; i < items.Count; i++)
         {
-            var people = await ReadParticipantsAsync(context, items[i], ct);
+            var people = participants is null ? await ReadParticipantsAsync(context, items[i], ct) : participants[i];
             if (people is null) throw new InvalidAnalyticsEventException("missing_provenance");
             results[i] = new(taskEligible
                 ? await EvaluateItemAsync(context, task, items[i], people, contributorIds, accessMap, latestByUser, ReadEpoch, ct)
