@@ -12,5 +12,7 @@
     <EmbeddedResource Include="Sql/001_analytics_events.sql" />
     <EmbeddedResource Include="Sql/002_knowledge_checkpoints.sql" />
     <EmbeddedResource Include="Sql/002_knowledge_checkpoints.down.sql" />
+    <EmbeddedResource Include="Sql/003_dataset_lineage.sql" />
+    <EmbeddedResource Include="Sql/003_dataset_lineage.down.sql" />
   </ItemGroup>
 </Project>
