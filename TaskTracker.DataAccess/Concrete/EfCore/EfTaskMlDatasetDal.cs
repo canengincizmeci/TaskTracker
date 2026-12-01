@@ -19,17 +19,7 @@ public class EfTaskMlDatasetDal(TaskTrackerDbContext context) : ITaskMlDatasetDa
         await using var snapshotTransaction = context.Database.IsNpgsql()
             ? await context.Database.BeginTransactionAsync(IsolationLevel.RepeatableRead, ct)
             : null;
-        var query = ConsentedTasks();
-
-        query = workspaceId.HasValue
-            ? query.Where(x => x.WorkspaceId == workspaceId.Value &&
-                x.Workspace!.Members.Any(m => m.UserId == userId && m.IsActive))
-            : query.Where(x =>
-                (x.WorkspaceId == null && (x.OwnerId == userId ||
-                    x.TaskShares.Any(s => s.SharedWithUserId == userId &&
-                        s.Permission >= TaskPermission.View && s.Permission <= TaskPermission.Manage))) ||
-                (x.WorkspaceId != null &&
-                    x.Workspace!.Members.Any(m => m.UserId == userId && m.IsActive)));
+        var query = AuthorizedTasks(userId, workspaceId);
 
         var tasks = await query
             .OrderBy(x => x.Id)
@@ -119,6 +109,20 @@ public class EfTaskMlDatasetDal(TaskTrackerDbContext context) : ITaskMlDatasetDa
     }
 
     // Consent is shared by the API export and the worker. Caller access is a separate filter in the API.
+    public IQueryable<TaskRequest> AuthorizedTasks(int userId, int? workspaceId)
+    {
+        var tasks = ConsentedTasks();
+        return workspaceId.HasValue
+            ? tasks.Where(x => x.WorkspaceId == workspaceId.Value &&
+                x.Workspace!.Members.Any(m => m.UserId == userId && m.IsActive))
+            : tasks.Where(x =>
+                (x.WorkspaceId == null && (x.OwnerId == userId ||
+                    x.TaskShares.Any(s => s.SharedWithUserId == userId &&
+                        s.Permission >= TaskPermission.View && s.Permission <= TaskPermission.Manage))) ||
+                (x.WorkspaceId != null &&
+                    x.Workspace!.Members.Any(m => m.UserId == userId && m.IsActive)));
+    }
+
     public IQueryable<TaskRequest> ConsentedTasks(int? taskId = null, int[]? eventParticipants = null)
     {
         var tasks = context.TaskRequests.AsNoTracking().Where(x => x.Activity && x.MlConsentGranted &&

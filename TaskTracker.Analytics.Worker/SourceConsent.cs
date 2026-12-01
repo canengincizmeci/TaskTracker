@@ -40,6 +40,14 @@ public sealed class SourceConsent(WorkerConnections connections, IOptions<Worker
     {
         await using var context = CreateContext();
         await using var snapshot = await context.Database.BeginTransactionAsync(IsolationLevel.RepeatableRead, ct);
+        var results = await EvaluateBatchAsync(context, items, ct);
+        await snapshot.CommitAsync(ct);
+        return results;
+    }
+
+    internal async Task<ConsentEvaluation[]> EvaluateBatchAsync(TaskTrackerDbContext context,
+        IReadOnlyList<SafeEvent> items, CancellationToken ct)
+    {
         var taskId = items[0].TaskId;
         var task = await context.TaskRequests.SingleOrDefaultAsync(x => x.Id == taskId, ct)
             ?? throw new InvalidAnalyticsEventException("missing_provenance");
@@ -79,7 +87,6 @@ public sealed class SourceConsent(WorkerConnections connections, IOptions<Worker
                 if (results[i].Verdict == ConsentVerdict.AwaitingConsent)
                     results[i] = results[i] with { ObservedTransitions = transitions };
         }
-        await snapshot.CommitAsync(ct);
         return results;
     }
 

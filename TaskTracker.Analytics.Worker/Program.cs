@@ -8,6 +8,14 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
 using TaskTracker.Analytics.Worker;
 
+if (args is ["creation-delay", ..])
+{
+    using var cancellation = new CancellationTokenSource();
+    Console.CancelKeyPress += (_, signal) => { signal.Cancel = true; cancellation.Cancel(); };
+    Environment.ExitCode = await CreationDelayCommand.RunAsync(args, cancellation.Token);
+    return;
+}
+
 var builder = WebApplication.CreateBuilder(args);
 builder.WebHost.UseUrls(builder.Configuration["AnalyticsWorker:HealthUrl"] ?? "http://127.0.0.1:9187");
 builder.Services.AddOptions<WorkerOptions>().BindConfiguration("AnalyticsWorker").ValidateDataAnnotations()
