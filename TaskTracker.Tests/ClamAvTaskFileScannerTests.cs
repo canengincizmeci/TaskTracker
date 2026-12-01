@@ -528,31 +528,38 @@ public sealed class ClamAvTaskFileScannerTests
     }
 
     [Fact]
-    public async Task Live_ClamAV_daemon_scans_clean_and_EICAR_payloads_when_reachable()
+    public async Task Configured_live_ClamAV_daemon_accepts_clean_upload_and_rejects_EICAR_without_persisting_it()
     {
-        var host = Environment.GetEnvironmentVariable("CLAMAV_TEST_HOST") ?? "127.0.0.1";
-        var port = int.TryParse(Environment.GetEnvironmentVariable("CLAMAV_TEST_PORT"), out var parsed) ? parsed : 3310;
+        var testHost = Environment.GetEnvironmentVariable("CLAMAV_TEST_HOST");
+        var testPort = Environment.GetEnvironmentVariable("CLAMAV_TEST_PORT");
+        if (testHost is null && testPort is null) return;
+        var host = testHost ?? "127.0.0.1";
+        var port = testPort is null ? 3310 : int.Parse(testPort, System.Globalization.CultureInfo.InvariantCulture);
         var options = CreateOptions(port);
         options.Scanner.Host = host;
-        options.Scanner.ConnectTimeoutMs = 500;
+        options.Scanner.ConnectTimeoutMs = 3000;
         options.Scanner.ScanTimeoutMs = 10_000;
 
         using var scanner = new ClamAvTaskFileScanner(Options.Create(options));
-        if (!await scanner.PingAsync())
-        {
-            // Local ClamAV container is not running in this test process environment; protocol tests above cover FakeClamdServer.
-            return;
-        }
+        Assert.True(await scanner.PingAsync(), "The configured ClamAV test daemon must answer PING.");
 
-        await using var cleanStream = new MemoryStream("Harmless verification document"u8.ToArray());
-        Assert.Equal(TaskFileScanVerdict.Clean, await scanner.ScanAsync(cleanStream, "clean.txt", CancellationToken.None));
+        using var database = new TestDatabase();
+        await using var db = database.CreateContext();
+        await SeedPersonalAsync(db);
+        using var storage = new TempFileStore();
+        var controller = CreateController(db, 1, storage.Store, scanner, port, options);
+        Assert.IsType<CreatedAtActionResult>(await controller.UploadTask(1,
+            MakeTextFile("clean.txt", "Harmless verification document"), CancellationToken.None));
 
         // Assemble standard EICAR test string dynamically in memory so no literal antivirus trigger is stored on disk.
         var eicar = string.Concat(
             "X5O!P%@AP[4\\PZX54(P^)7CC)7}",
             "$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*");
-        await using var eicarStream = new MemoryStream(Encoding.ASCII.GetBytes(eicar));
-        Assert.Equal(TaskFileScanVerdict.Rejected, await scanner.ScanAsync(eicarStream, "eicar.txt", CancellationToken.None));
+        var rejection = Assert.IsType<BadRequestObjectResult>(await controller.UploadTask(1,
+            MakeTextFile("eicar.txt", eicar), CancellationToken.None));
+        Assert.Contains("rejected by the configured security scanner", Assert.IsType<string>(rejection.Value));
+        Assert.Equal("clean.txt", (await db.TaskAttachments.SingleAsync()).OriginalFileName);
+        Assert.Single(storage.DiskFiles());
     }
 
     private static async Task<SubTaskDto> SeedAllUploadContextsAsync(TaskTrackerDbContext db)
