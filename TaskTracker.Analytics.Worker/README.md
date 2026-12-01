@@ -81,3 +81,19 @@ Arguments are requester, task, and optional explicit workspace (`-` to omit). Re
 - Each request has a 10,000-event limit, a 30-second database operation budget and a two-second lock wait. Membership grows with the sum of events pinned across checkpoints. Restrict checkpoint metadata and exports to authorized consumers. Files already exported cannot be withdrawn by a database purge.
 
 To roll back, stop the prefix commands and apply [002_knowledge_checkpoints.down.sql](Sql/002_knowledge_checkpoints.down.sql) to the Analytics database. This removes observations, checkpoints and memberships. The original events, receipts, links and source data are retained. Reapplying `002` starts fresh observations and prior IDs remain invalid.
+
+## Task and subtask process projection
+
+`process_projection_v1` reduces the guarded point-in-time event prefix on demand. Use the standard source provenance permissions, a read-only Analytics credential, and the existing `002` checkpoint tables.
+
+```powershell
+dotnet run --no-build --project TaskTracker.Analytics.Worker -- event-prefix capture 1 42 -
+dotnet run --no-build --project TaskTracker.Analytics.Worker -- process-projection read 1 42 - CHECKPOINT_ID
+```
+
+The final optional argument is a UTC prediction time. By default the command uses the checkpoint cutoff. Record the checkpoint ID and prediction timestamp together to reproduce a prediction. A read uses membership, consent and scope validation on each call. An old projection that references a deleted subtask is rejected if its deletion is outside the verified prefix. A visible deletion excludes that subtask's episodes and marks it as deleted.
+
+- An episode starts at a verified creation or after a verified terminal-to-pending reopen. Completion and cancellation are terminal. Episode and stage IDs derive from the entering event and the projection version. Assignment epochs count responsibility changes for each subject and continue across reopens. Submissions retain their verified domain revision and are linked to review decisions via immutable source activity relationships for the pinned events. Identifiers in the output are lineage metadata. The output carries no user IDs or raw source payloads.
+- `unassigned_pending` and `awaiting_first_action` represent pending work with different responsibility. After work starts, personal work is `in_progress` and delegated work is `awaiting_submission`. Both lead to a single stage interval at a time. Delegated submissions enter `in_review` and changes requested enter `rework` until resubmission or another domain transition. Stage elapsed seconds use the observed exit or the prediction timestamp for a verified active stage. An indeterminate active stage has null activity and elapsed values.
+- The parent's `blocked_by_open_subtasks` is an observed condition on direct completion or approval at prediction time. It does not add a stage interval. An open, visible subtask establishes a blocker. A visible subtask with indeterminate history can make the result unknown. The accompanying `observed_subtasks_only` flag identifies the coverage limit, including subtasks with no visible events.
+- Correlated assignment activities produce one epoch and at most one stage change. The reducer checks creation witnesses, existing responsibility, reset transitions, subtask assignment plan revisions and submission/review links. A missing witness or unresolved order stops the affected timeline at its last verified boundary. Existing checkpoints have no durable manifest of every event in a source command. `command_atomicity_unverified` marks this limit even when the visible events form a valid transition. A visible workspace subtask unassignment whose cause cannot be proven from its members is marked `workspace_unassignment_cause_unverified`. Workspace member removal that changes the consent scope invalidates prior checkpoints.

@@ -22,6 +22,8 @@ public class PostgreSqlKnowledgeCheckpointTests(ITestOutputHelper output)
         var scope = await CreateTaskAsync(fixture, db);
         var store = new KnowledgeCheckpointStore(fixture.Connections);
         var initial = await store.CaptureAsync(scope);
+        var projections = new ProcessProjectionStore(store);
+        var initialProjection = await projections.ReadAsync(scope, initial.CheckpointId);
 
         await using var slower = fixture.Source.CreateContext();
         await using var uncommitted = await slower.Database.BeginTransactionAsync();
@@ -49,6 +51,9 @@ public class PostgreSqlKnowledgeCheckpointTests(ITestOutputHelper output)
         Assert.Contains(Events(latestPrefix), e => e.EventId == older.EventId && e.AvailableAtUtc > afterDelivery.KnowledgeCutoffUtc);
         Assert.Equal(observed.AvailableAtUtc, Assert.Single(Events(latestPrefix), e => e.EventId == newer.EventId).AvailableAtUtc);
         Assert.Equal(JsonSerializer.Serialize(online), JsonSerializer.Serialize(await store.ReadAsync(scope, afterDelivery.CheckpointId)));
+        Assert.Equal(JsonSerializer.Serialize(initialProjection),
+            JsonSerializer.Serialize(await projections.ReadAsync(scope, initial.CheckpointId)));
+        Assert.Single(initialProjection.Episodes);
         Assert.DoesNotContain(Events(await store.ReadAsync(scope, beforeDelivery.CheckpointId)), e => e.EventId == older.EventId || e.EventId == newer.EventId);
         await Assert.ThrowsAsync<ArgumentException>(() =>
             store.ReadAsync(scope, latest.CheckpointId, beforeDelivery.KnowledgeCutoffUtc));
@@ -167,6 +172,17 @@ public class PostgreSqlKnowledgeCheckpointTests(ITestOutputHelper output)
         Assert.Equal([child.Id], prefix.SubtasksWithMissingStart);
         Assert.DoesNotContain(Events(prefix), e => e.OccurredAtUtc == future);
         Assert.Contains(Events(await store.ReadAsync(scope, checkpoint.CheckpointId, future)), e => e.OccurredAtUtc == future);
+        await db.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO "TaskActivities" ("TaskRequestId", "ActorUserId", "CreatedAt", "ActivityType", "FromStatus", "ToStatus")
+            VALUES ({scope.TaskId}, 1, {future}, 'WorkStarted', 'Pending', 'InProgress')
+            """);
+        await fixture.DrainAsync();
+        var workflow = await store.CaptureAsync(scope);
+        var projections = new ProcessProjectionStore(store);
+        Assert.Equal("unassigned_pending", Assert.Single((await projections.ReadAsync(scope, workflow.CheckpointId)).Stages,
+            s => s.IsActive == true).StageType);
+        Assert.Equal("in_progress", Assert.Single((await projections.ReadAsync(scope, workflow.CheckpointId, future)).Stages,
+            s => s.IsActive == true).StageType);
 
         var legacy = TestDatabase.Task(0);
         legacy.MlConsentGranted = true;
@@ -201,10 +217,15 @@ public class PostgreSqlKnowledgeCheckpointTests(ITestOutputHelper output)
         var current = await store.CaptureAsync(scope);
         Assert.Single(Events(await store.ReadAsync(scope, current.CheckpointId)));
         Assert.Contains("missing_task_creation", (await store.ReadAsync(scope, current.CheckpointId)).HistoryFlags);
+        var projections = new ProcessProjectionStore(store);
+        var missing = await projections.ReadAsync(scope, current.CheckpointId);
+        Assert.Empty(missing.Episodes);
+        Assert.Contains("missing_verified_start", missing.Subjects[0].HistoryQuality);
 
         var deleted = await TaskCollaborationTestServices.TaskRequests(db).DeleteTask(scope.TaskId, 1);
         Assert.True(deleted.Success, deleted.Message);
         await Assert.ThrowsAsync<InvalidOperationException>(() => store.ReadAsync(scope, current.CheckpointId));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => projections.ReadAsync(scope, current.CheckpointId));
         await fixture.DrainAsync();
         Assert.Equal(0L, await fixture.CountAsync("event_availability"));
     }
@@ -241,10 +262,13 @@ public class PostgreSqlKnowledgeCheckpointTests(ITestOutputHelper output)
         Assert.True(checkpoint.EventCount > 0);
         var viewerScope = scope with { RequesterUserId = 3 };
         var viewerCheckpoint = await store.CaptureAsync(viewerScope);
+        var projections = new ProcessProjectionStore(store);
+        Assert.Single((await projections.ReadAsync(viewerScope, viewerCheckpoint.CheckpointId)).Episodes);
         var viewer = await db.WorkspaceMembers.AsNoTracking().SingleAsync(x => x.WorkspaceId == workspace.Id && x.UserId == 3);
         var workspaces = TaskCollaborationTestServices.Workspaces(db, 1);
         Assert.True((await workspaces.RemoveMemberAsync(workspace.Id, 3, new() { Version = viewer.Version })).Success);
         await Assert.ThrowsAsync<InvalidOperationException>(() => store.ReadAsync(viewerScope, viewerCheckpoint.CheckpointId));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => projections.ReadAsync(viewerScope, viewerCheckpoint.CheckpointId));
         await db.Database.ExecuteSqlInterpolatedAsync($"""
             UPDATE "WorkspaceMembers" SET "IsActive" = true, "RemovedAt" = NULL, "JoinedAt" = clock_timestamp()
             WHERE "Id" = {viewer.Id}
@@ -257,6 +281,7 @@ public class PostgreSqlKnowledgeCheckpointTests(ITestOutputHelper output)
             new() { Version = member.Version })).Success);
         Assert.Equal(checkpoint.EventCount * 3L, await fixture.CountAsync("knowledge_checkpoint_events"));
         await Assert.ThrowsAsync<InvalidOperationException>(() => store.ReadAsync(scope, checkpoint.CheckpointId));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => projections.ReadAsync(scope, checkpoint.CheckpointId));
         await fixture.DrainAsync();
         Assert.Equal(0L, await fixture.CountAsync("knowledge_checkpoint_events"));
     }
@@ -330,11 +355,224 @@ public class PostgreSqlKnowledgeCheckpointTests(ITestOutputHelper output)
         Assert.Equal(JsonSerializer.Serialize(prefix), JsonSerializer.Serialize(await store.ReadAsync(scope, checkpoint.CheckpointId)));
         Assert.All(Events(prefix).Where(e => e.EventType == "task.discussion.message_created"), e => Assert.True(e.OrderAmbiguous));
 
+        timer.Restart();
+        var projections = new ProcessProjectionStore(store);
+        var projection = await projections.ReadAsync(scope, checkpoint.CheckpointId);
+        var projectionMs = timer.ElapsedMilliseconds;
+        Assert.Single(projection.Episodes);
+        Assert.Equal("unassigned_pending", Assert.Single(projection.Stages).StageType);
+        Assert.Equal(JsonSerializer.Serialize(projection), JsonSerializer.Serialize(await projections.ReadAsync(scope, checkpoint.CheckpointId)));
+        output.WriteLine($"ProjectionEvents={checkpoint.EventCount} ProjectionReadMs={projectionMs}");
+
         await fixture.ExecuteTargetAsync(await MigrationAsync("002_knowledge_checkpoints.down.sql"));
         Assert.Equal(1028L, await fixture.CountTaskEventsAsync(scope.TaskId));
         await fixture.ExecuteTargetAsync(await MigrationAsync("002_knowledge_checkpoints.sql"));
         await Assert.ThrowsAsync<InvalidOperationException>(() => store.ReadAsync(scope, checkpoint.CheckpointId));
         Assert.Equal(checkpoint.EventSetSha256, (await store.CaptureAsync(scope)).EventSetSha256);
+    }
+
+    [PostgreSqlFact]
+    public async Task Process_projection_keeps_personal_episodes_and_subtask_completion_blocker_separate()
+    {
+        await using var fixture = await OpenAsync();
+        await using var db = fixture.Source.CreateContext();
+        var scope = await CreateTaskAsync(fixture, db);
+        var tasks = TaskCollaborationTestServices.TaskRequests(db);
+        var subTasks = TaskCollaborationTestServices.SubTasks(db);
+        var child = SubTaskWorkflowTests.Data(await subTasks.CreateAsync(scope.TaskId, SubTaskWorkflowTests.Details(), 1));
+        var checkpoints = new KnowledgeCheckpointStore(fixture.Connections);
+        var store = new ProcessProjectionStore(checkpoints);
+        await fixture.DrainAsync();
+        var blocked = await checkpoints.CaptureAsync(scope);
+        var before = await store.ReadAsync(scope, blocked.CheckpointId);
+        Assert.True(before.Subjects[0].BlockedByOpenSubtasks);
+        Assert.Equal(2, before.Episodes.Count);
+        Assert.False((await tasks.CompleteTaskAsync(scope.TaskId, new() { Version = await VersionAsync(db, scope.TaskId) }, 1)).Success);
+        Assert.True((await subTasks.CompleteAsync(scope.TaskId, child.Id, new() { Version = child.Version }, 1)).Success);
+
+        Assert.True((await tasks.CompleteTaskAsync(scope.TaskId, new() { Version = await VersionAsync(db, scope.TaskId) }, 1)).Success);
+        Assert.True((await tasks.ReopenTaskAsync(scope.TaskId, new() { Version = await VersionAsync(db, scope.TaskId) }, 1)).Success);
+        Assert.True((await tasks.StartTaskAsync(scope.TaskId, new() { Version = await VersionAsync(db, scope.TaskId) }, 1)).Success);
+        Assert.True((await tasks.CancelTaskAsync(scope.TaskId, new() { Version = await VersionAsync(db, scope.TaskId) }, 1)).Success);
+        Assert.True((await tasks.ReopenTaskAsync(scope.TaskId, new() { Version = await VersionAsync(db, scope.TaskId) }, 1)).Success);
+        Assert.True((await tasks.StartTaskAsync(scope.TaskId, new() { Version = await VersionAsync(db, scope.TaskId) }, 1)).Success);
+        Assert.True((await tasks.CompleteTaskAsync(scope.TaskId, new() { Version = await VersionAsync(db, scope.TaskId) }, 1)).Success);
+        await fixture.DrainAsync();
+        var complete = await checkpoints.CaptureAsync(scope);
+        var after = await store.ReadAsync(scope, complete.CheckpointId);
+        Assert.Equal(["completed", "cancelled", "completed"], after.Episodes.Where(e => e.SubjectType == "task").Select(e => e.EndReason));
+        Assert.Equal(["created", "reopened", "reopened"], after.Episodes.Where(e => e.SubjectType == "task").Select(e => e.StartReason));
+        Assert.Equal("direct", Assert.Single(after.Episodes, e => e.SubjectType == "subtask").CompletionKind);
+        Assert.Equal(2, after.Stages.Count(s => s.StageType == "in_progress"));
+        Assert.False(after.Subjects[0].BlockedByOpenSubtasks);
+        Assert.Equal(JsonSerializer.Serialize(before), JsonSerializer.Serialize(await store.ReadAsync(scope, blocked.CheckpointId)));
+
+        var childVersion = await db.SubTasks.Where(s => s.Id == child.Id).Select(s => s.Version).SingleAsync();
+        // Use a separate editable parent episode before deleting the completed child.
+        Assert.True((await tasks.ReopenTaskAsync(scope.TaskId, new() { Version = await VersionAsync(db, scope.TaskId) }, 1)).Success);
+        Assert.True((await subTasks.DeleteAsync(scope.TaskId, child.Id, new() { Version = childVersion }, 1)).Success);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => store.ReadAsync(scope, complete.CheckpointId));
+        await fixture.DrainAsync();
+        var deleted = await store.ReadAsync(scope, (await checkpoints.CaptureAsync(scope)).CheckpointId);
+        Assert.DoesNotContain(deleted.Episodes, e => e.SubjectType == "subtask");
+        Assert.Contains("subject_deleted", deleted.Subjects[1].HistoryQuality);
+    }
+
+    [PostgreSqlFact]
+    public async Task Process_projection_groups_reassignment_and_links_multiple_review_cycles_without_future_decisions()
+    {
+        await using var fixture = await OpenAsync();
+        await using var db = fixture.Source.CreateContext();
+        var workspace = new Workspace { Name = "Projection", Members =
+            [new() { UserId = 1, Role = WorkspaceRole.Owner }, new() { UserId = 2, Role = WorkspaceRole.Member }] };
+        db.Workspaces.Add(workspace);
+        await db.SaveChangesAsync();
+        var tasks = TaskCollaborationTestServices.TaskRequests(db);
+        var task = SubTaskWorkflowTests.Data(await tasks.AddWorkspaceTaskAsync(workspace.Id, new()
+            { Title = "Delegated task", Description = "Details", Category = "Tests", MlConsentGranted = true }, 1));
+        var taskId = task.Id!.Value;
+        var scope = new KnowledgeScope(1, taskId, workspace.Id);
+        Task<long> Version() => VersionAsync(db, taskId);
+        Assert.True((await tasks.AssignTaskAsync(taskId, new() { Version = await Version(), AssigneeUserId = 1 }, 1)).Success);
+        Assert.True((await tasks.StartTaskAsync(taskId, new() { Version = await Version() }, 1)).Success);
+        Assert.True((await tasks.AssignTaskAsync(taskId, new() { Version = await Version(), AssigneeUserId = 2 }, 1)).Success);
+        Assert.True((await tasks.StartTaskAsync(taskId, new() { Version = await Version() }, 2)).Success);
+        foreach (var actor in new[] { 1, 2 })
+            Assert.True((await tasks.UpdateCollaborativeMlConsentAsync(taskId,
+                new() { Version = await Version(), Granted = true, PolicyVersion = TaskCollaborativeMlConsentEvent.CurrentPolicyVersion },
+                actor)).Success);
+        async Task<int> Submit() => SubTaskWorkflowTests.Data(await tasks.SubmitAsync(taskId,
+            new() { Version = await Version(), Content = "Excluded submission text" }, 2)).Id;
+        async Task Review(int submission, TaskReviewDecision decision) =>
+            Assert.True((await tasks.ReviewAsync(taskId, submission, new()
+            { Version = await Version(), Decision = decision, Feedback = "Excluded review text" }, 1)).Success);
+
+        var first = await Submit();
+        await fixture.DrainAsync();
+        var checkpoints = new KnowledgeCheckpointStore(fixture.Connections);
+        var store = new ProcessProjectionStore(checkpoints);
+        var reviewing = await checkpoints.CaptureAsync(scope);
+        var before = await store.ReadAsync(scope, reviewing.CheckpointId);
+        Assert.Equal("in_review", Assert.Single(before.Stages, s => s.IsActive == true).StageType);
+        Assert.Null(Assert.Single(before.Submissions).Decision);
+        Assert.Equal(["initial_unassigned", "first_assignment", "reassigned"], before.Assignments.Select(a => a.Reason));
+        Assert.True(before.Assignments[^1].ResponsibilityReset);
+        Assert.Equal("owner_assigned", before.Assignments[1].Responsibility);
+
+        await Review(first, TaskReviewDecision.ChangesRequested);
+        await Review(await Submit(), TaskReviewDecision.ChangesRequested);
+        await Review(await Submit(), TaskReviewDecision.Approved);
+        Assert.True((await tasks.ReopenTaskAsync(taskId, new() { Version = await Version() }, 1)).Success);
+        Assert.True((await tasks.StartTaskAsync(taskId, new() { Version = await Version() }, 2)).Success);
+        await Submit();
+        Assert.True((await tasks.CancelTaskAsync(taskId, new() { Version = await Version() }, 1)).Success);
+        await fixture.DrainAsync();
+        var after = await store.ReadAsync(scope, (await checkpoints.CaptureAsync(scope)).CheckpointId);
+        Assert.Equal([1, 2, 3, 4], after.Submissions.Select(s => s.SubmissionRevision));
+        Assert.Equal(["changes_requested", "changes_requested", "approved", null], after.Submissions.Select(s => s.Decision));
+        Assert.Equal(["review_approved", null], after.Episodes.Select(e => e.CompletionKind));
+        Assert.Equal(2, after.Stages.Count(s => s.StageType == "rework"));
+        Assert.All(after.Stages.Zip(after.Stages.Skip(1)), pair => Assert.True(pair.First.ExitedAtUtc <= pair.Second.EnteredAtUtc));
+        Assert.DoesNotContain("Excluded", JsonSerializer.Serialize(after));
+        Assert.Equal(JsonSerializer.Serialize(before), JsonSerializer.Serialize(await store.ReadAsync(scope, reviewing.CheckpointId)));
+
+        await SetOwnerConsentAsync(db, taskId, false);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => store.ReadAsync(scope, reviewing.CheckpointId));
+        await SetOwnerConsentAsync(db, taskId, true);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => store.ReadAsync(scope, reviewing.CheckpointId));
+    }
+
+    [PostgreSqlFact]
+    public async Task Process_projection_links_subtask_reviews_and_rejects_workspace_member_removal_epoch()
+    {
+        await using var fixture = await OpenAsync();
+        await using var db = fixture.Source.CreateContext();
+        var workspace = new Workspace { Name = "Subtask projection", Members =
+            [new() { UserId = 1, Role = WorkspaceRole.Owner }, new() { UserId = 2, Role = WorkspaceRole.Member }] };
+        db.Workspaces.Add(workspace);
+        await db.SaveChangesAsync();
+        var tasks = TaskCollaborationTestServices.TaskRequests(db);
+        var subTasks = TaskCollaborationTestServices.SubTasks(db);
+        var task = SubTaskWorkflowTests.Data(await tasks.AddWorkspaceTaskAsync(workspace.Id, new()
+            { Title = "Subtask parent", Description = "Details", Category = "Tests", MlConsentGranted = true }, 1));
+        var taskId = task.Id!.Value;
+        var scope = new KnowledgeScope(1, taskId, workspace.Id);
+        var child = SubTaskWorkflowTests.Data(await subTasks.CreateAsync(taskId, SubTaskWorkflowTests.Details(), 1));
+        child = SubTaskWorkflowTests.Data(await subTasks.AssignAsync(taskId, child.Id,
+            new() { Version = child.Version, AssigneeUserId = 2 }, 1));
+        child = SubTaskWorkflowTests.Data(await subTasks.StartAsync(taskId, child.Id, new() { Version = child.Version }, 2));
+        foreach (var actor in new[] { 1, 2 })
+            Assert.True((await tasks.UpdateCollaborativeMlConsentAsync(taskId,
+                new() { Version = await VersionAsync(db, taskId), Granted = true,
+                    PolicyVersion = TaskCollaborativeMlConsentEvent.CurrentPolicyVersion }, actor)).Success);
+
+        child = SubTaskWorkflowTests.Data(await subTasks.SubmitAsync(taskId, child.Id,
+            new() { Version = child.Version, Content = "Version one" }, 2));
+        child = SubTaskWorkflowTests.Data(await subTasks.ReviewAsync(taskId, child.Id, child.CurrentSubmissionId!.Value,
+            new() { Version = child.Version, Decision = TaskReviewDecision.Approved }, 1));
+        child = SubTaskWorkflowTests.Data(await subTasks.ReopenAsync(taskId, child.Id, new() { Version = child.Version }, 1));
+        child = SubTaskWorkflowTests.Data(await subTasks.StartAsync(taskId, child.Id, new() { Version = child.Version }, 2));
+        await fixture.DrainAsync();
+        var checkpoints = new KnowledgeCheckpointStore(fixture.Connections);
+        var store = new ProcessProjectionStore(checkpoints);
+        var before = await checkpoints.CaptureAsync(scope);
+        var projection = await store.ReadAsync(scope, before.CheckpointId);
+        Assert.Equal("review_approved", projection.Episodes.Single(e => e.SubjectType == "subtask" && e.IsOpen == false).CompletionKind);
+        Assert.Equal("approved", Assert.Single(projection.Submissions).Decision);
+        Assert.Contains(projection.Stages, s => s.StageType == "awaiting_submission" && s.IsActive == true);
+
+        var member = await db.WorkspaceMembers.AsNoTracking().SingleAsync(m => m.WorkspaceId == workspace.Id && m.UserId == 2);
+        Assert.True((await TaskCollaborationTestServices.Workspaces(db, 1)
+            .RemoveMemberAsync(workspace.Id, 2, new() { Version = member.Version })).Success);
+        var childState = await db.SubTasks.AsNoTracking().SingleAsync(s => s.Id == child.Id);
+        Assert.Null(childState.AssigneeUserId);
+        Assert.Equal(TaskTracker.Core.Utilities.Enums.TaskStatus.Pending, childState.Status);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => store.ReadAsync(scope, before.CheckpointId));
+    }
+
+    [PostgreSqlFact]
+    public async Task Process_projection_marks_incomplete_commands_and_same_time_conflicts_without_guessing()
+    {
+        await using var fixture = await OpenAsync();
+        await using var db = fixture.Source.CreateContext();
+        var task = await CreateTaskAsync(fixture, db);
+        var child = SubTaskWorkflowTests.Data(await TaskCollaborationTestServices.SubTasks(db)
+            .CreateAsync(task.TaskId, SubTaskWorkflowTests.Details(), 1));
+        var claimed = await fixture.Outbox.ClaimAsync(Guid.NewGuid(), 10, default);
+        var create = Assert.Single(claimed, e => e.EventType == "subtask.activity.TaskCreated");
+        Assert.Equal(DeliveryOutcome.Delivered, await fixture.Delivery.ProcessAsync(create, default));
+        Assert.True(await fixture.Outbox.CompleteAsync(create, false, default));
+        var checkpoints = new KnowledgeCheckpointStore(fixture.Connections);
+        var store = new ProcessProjectionStore(checkpoints);
+        var partial = await checkpoints.CaptureAsync(task);
+        var before = await store.ReadAsync(task, partial.CheckpointId);
+        Assert.Contains("incomplete_creation_command", before.Subjects[1].HistoryQuality);
+        Assert.DoesNotContain(before.Episodes, e => e.SubjectType == "subtask");
+        Assert.Null(before.Subjects[0].BlockedByOpenSubtasks);
+        foreach (var item in claimed.Where(e => e != create))
+        {
+            Assert.Equal(DeliveryOutcome.Delivered, await fixture.Delivery.ProcessAsync(item, default));
+            Assert.True(await fixture.Outbox.CompleteAsync(item, false, default));
+        }
+        var healthy = await store.ReadAsync(task, (await checkpoints.CaptureAsync(task)).CheckpointId);
+        Assert.True(healthy.Subjects[0].BlockedByOpenSubtasks);
+        Assert.Single(healthy.Episodes, e => e.SubjectType == "subtask" && e.SubjectKey == child.Id);
+
+        var same = UtcNow();
+        foreach (var kind in new[] { "TaskCancelled", "TaskCompleted" })
+        {
+            var next = kind == "TaskCancelled" ? "Cancelled" : "Completed";
+            await db.Database.ExecuteSqlInterpolatedAsync($"""
+                INSERT INTO "TaskActivities" ("TaskRequestId", "ActorUserId", "CreatedAt", "ActivityType", "FromStatus", "ToStatus")
+                VALUES ({task.TaskId}, 1, {same}, {kind}, 'Pending', {next})
+                """);
+        }
+        await fixture.DrainAsync();
+        var ambiguous = await store.ReadAsync(task, (await checkpoints.CaptureAsync(task)).CheckpointId);
+        Assert.Contains("ambiguous_event_order", ambiguous.Subjects[0].HistoryQuality);
+        Assert.Null(Assert.Single(ambiguous.Episodes, e => e.SubjectType == "task").IsOpen);
+        Assert.Null(Assert.Single(ambiguous.Stages, s => s.StageType == "unassigned_pending" && s.IsActive == null).ElapsedSeconds);
+        Assert.Equal(JsonSerializer.Serialize(before), JsonSerializer.Serialize(await store.ReadAsync(task, partial.CheckpointId)));
     }
 
     private static IEnumerable<PrefixEvent> Events(EventPrefix prefix) => prefix.Transactions.SelectMany(t => t.Events);
