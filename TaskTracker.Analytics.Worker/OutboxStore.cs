@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Options;
 using Npgsql;
+using TaskTracker.Core.Entities.Concrete;
 
 namespace TaskTracker.Analytics.Worker;
 
@@ -53,11 +54,10 @@ public sealed class OutboxStore(WorkerConnections connections, IOptions<WorkerOp
 
     public async Task<IReadOnlyList<ClaimedEvent>> ClaimAsync(Guid owner, int batchSize, CancellationToken ct)
     {
-        await using var connection = await connections.Source.OpenConnectionAsync(ct);
-        await using var transaction = await connection.BeginTransactionAsync(ct);
         // A lost lease has an unknown delivery outcome, even on the last attempt. Reclaim it to check the receipt.
         // Rows in awaiting_consent become claimable immediately when woken to pending, or at their retention deadline.
-        await using var command = new NpgsqlCommand("""
+        // The lock and update run in the same implicit transaction.
+        await using var command = connections.Source.CreateCommand("""
             WITH candidates AS (
                 SELECT "SequenceNo" FROM public."AnalyticsOutboxMessages"
                 WHERE ("ProcessingStatus" IN ('pending', 'awaiting_consent') AND "NextAttemptAtUtc" <= CURRENT_TIMESTAMP) OR
@@ -73,7 +73,7 @@ public sealed class OutboxStore(WorkerConnections connections, IOptions<WorkerOp
             SELECT "SequenceNo", "EventId", "EventType", "SchemaVersion", "AggregateType", "AggregateId", "OccurredAtUtc",
                 "CorrelationId", "CausationId", "SourceType", "SourceKey", "Payload"::text, "LeaseOwner", "LeaseToken", "AttemptCount"
             FROM claimed ORDER BY ("EventType" = ANY(@revocations)) DESC, "IsPriority" DESC, "SequenceNo"
-            """, connection, transaction);
+            """);
         command.Parameters.AddWithValue("batch", batchSize);
         command.Parameters.AddWithValue("revocations", PriorityPurgeTypes);
         command.Parameters.AddWithValue("owner", owner);
@@ -86,12 +86,99 @@ public sealed class OutboxStore(WorkerConnections connections, IOptions<WorkerOp
                     rows.GetInt32(5), rows.GetDateTime(6), rows.GetGuid(7), rows.GetGuid(8), rows.GetString(9), rows.GetString(10),
                     rows.GetString(11), rows.GetGuid(12), rows.GetGuid(13), rows.GetInt32(14)));
         }
-        await transaction.CommitAsync(ct);
         return claimed;
     }
 
     public Task<bool> CompleteAsync(ClaimedEvent item, bool suppressed, CancellationToken ct) =>
         SettleAsync(item, suppressed ? "suppressed" : "delivered", null, TimeSpan.Zero, ct);
+
+    internal async Task<HashSet<Guid>> RenewAsync(IReadOnlyList<ClaimedEvent> items, CancellationToken ct)
+    {
+        await using var command = connections.Source.CreateCommand("""
+            UPDATE public."AnalyticsOutboxMessages" AS o
+            SET "LeaseExpiresAtUtc" = clock_timestamp() + @lease
+            FROM unnest(@ids, @tokens) AS batch(id, token)
+            WHERE o."EventId" = batch.id AND o."LeaseToken" = batch.token AND o."LeaseOwner" = @owner
+              AND o."ProcessingStatus" = 'processing' AND o."LeaseExpiresAtUtc" > clock_timestamp()
+            RETURNING o."EventId"
+            """);
+        AddLeaseParameters(command, items);
+        command.Parameters.AddWithValue("lease", TimeSpan.FromSeconds(options.LeaseSeconds));
+        return await ReadIdsAsync(command, ct);
+    }
+
+    internal async Task<HashSet<Guid>> CompleteBatchAsync(IReadOnlyList<ClaimedEvent> items, bool[] suppressed, CancellationToken ct)
+    {
+        await using var command = connections.Source.CreateCommand("""
+            UPDATE public."AnalyticsOutboxMessages" AS o
+            SET "ProcessingStatus" = CASE WHEN batch.suppressed THEN 'suppressed' ELSE 'delivered' END,
+                "LeaseOwner" = NULL, "LeaseToken" = NULL, "LeaseExpiresAtUtc" = NULL,
+                "ProcessedAtUtc" = CURRENT_TIMESTAMP, "LastErrorCode" = NULL
+            FROM unnest(@ids, @tokens, @suppressed) AS batch(id, token, suppressed)
+            WHERE o."EventId" = batch.id AND o."LeaseToken" = batch.token AND o."LeaseOwner" = @owner
+              AND o."ProcessingStatus" = 'processing'
+            RETURNING o."EventId"
+            """);
+        AddLeaseParameters(command, items);
+        command.Parameters.AddWithValue("suppressed", suppressed);
+        return await ReadIdsAsync(command, ct);
+    }
+
+    internal async Task DeferAsync(IReadOnlyList<ClaimedEvent> items, string code, CancellationToken ct)
+    {
+        await using var command = connections.Source.CreateCommand("""
+            UPDATE public."AnalyticsOutboxMessages" AS o
+            SET "ProcessingStatus" = 'pending', "AttemptCount" = GREATEST(0, o."AttemptCount" - 1),
+                "LeaseOwner" = NULL, "LeaseToken" = NULL, "LeaseExpiresAtUtc" = NULL,
+                "NextAttemptAtUtc" = CURRENT_TIMESTAMP + @delay, "ProcessedAtUtc" = NULL, "LastErrorCode" = @code
+            FROM unnest(@ids, @tokens) AS batch(id, token)
+            WHERE o."EventId" = batch.id AND o."LeaseToken" = batch.token AND o."LeaseOwner" = @owner
+              AND o."ProcessingStatus" = 'processing'
+            """);
+        AddLeaseParameters(command, items);
+        command.Parameters.AddWithValue("delay", TimeSpan.FromSeconds(options.RecoveryIntervalSeconds));
+        command.Parameters.AddWithValue("code", code);
+        await command.ExecuteNonQueryAsync(ct);
+    }
+
+    private static void AddLeaseParameters(NpgsqlCommand command, IReadOnlyList<ClaimedEvent> items)
+    {
+        command.Parameters.AddWithValue("ids", items.Select(x => x.EventId).ToArray());
+        command.Parameters.AddWithValue("tokens", items.Select(x => x.LeaseToken).ToArray());
+        command.Parameters.AddWithValue("owner", items[0].LeaseOwner);
+    }
+
+    private static async Task<HashSet<Guid>> ReadIdsAsync(NpgsqlCommand command, CancellationToken ct)
+    {
+        var ids = new HashSet<Guid>();
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct)) ids.Add(reader.GetGuid(0));
+        return ids;
+    }
+
+    public async Task<int> CleanupAsync(CancellationToken ct)
+    {
+        if (options.DeliveredRetentionDays == 0 && options.SuppressedRetentionDays == 0) return 0;
+        await using var command = connections.Source.CreateCommand($"""
+            WITH expired AS (
+                SELECT o."SequenceNo" FROM public."AnalyticsOutboxMessages" AS o
+                WHERE {AnalyticsOutboxMessage.RetentionCandidatePredicate}
+                  AND EXISTS (SELECT 1 FROM public."AnalyticsOutboxIdentities" AS i WHERE i."EventId" = o."EventId")
+                  AND "ProcessedAtUtc" < GREATEST(@delivered, @suppressed)
+                  AND (("ProcessingStatus" = 'delivered' AND "ProcessedAtUtc" < @delivered)
+                    OR ("ProcessingStatus" = 'suppressed' AND "ProcessedAtUtc" < @suppressed))
+                ORDER BY "ProcessedAtUtc", "SequenceNo"
+                LIMIT @batch FOR UPDATE OF o SKIP LOCKED
+            )
+            DELETE FROM public."AnalyticsOutboxMessages" AS o USING expired
+            WHERE o."SequenceNo" = expired."SequenceNo"
+            """);
+        var now = DateTime.UtcNow;
+        command.Parameters.AddWithValue("delivered", options.DeliveredRetentionDays == 0 ? DateTime.MinValue : now.AddDays(-options.DeliveredRetentionDays));
+        command.Parameters.AddWithValue("suppressed", options.SuppressedRetentionDays == 0 ? DateTime.MinValue : now.AddDays(-options.SuppressedRetentionDays));
+        command.Parameters.AddWithValue("batch", options.CleanupBatchSize);
+        return await command.ExecuteNonQueryAsync(ct);
+    }
 
     public async Task<bool> HoldForConsentAsync(ClaimedEvent item, int taskId, long observedTransitions,
         DateTime expiresAtUtc, CancellationToken ct)

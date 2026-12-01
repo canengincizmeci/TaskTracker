@@ -2,6 +2,15 @@ namespace TaskTracker.Analytics.Worker;
 
 public sealed class EventDelivery(SourceConsent consent, AnalyticsStore analytics)
 {
+    internal Task CheckTargetAsync(CancellationToken ct) => analytics.CheckAsync(ct);
+
+    internal async Task<DeliveryResult[]> ProcessBatchAsync(IReadOnlyList<ClaimedEvent> items, CancellationToken ct)
+    {
+        if (items.Count == 1) return [await ProcessDetailedAsync(items[0], ct)];
+        var safe = items.Select(SafeEvent.Parse).ToArray();
+        return await analytics.DeliverBatchAsync(safe, token => consent.EvaluateBatchAsync(safe, token), ct);
+    }
+
     public async Task<DeliveryOutcome> ProcessAsync(ClaimedEvent item, CancellationToken ct) =>
         (await ProcessDetailedAsync(item, ct)).Outcome;
 

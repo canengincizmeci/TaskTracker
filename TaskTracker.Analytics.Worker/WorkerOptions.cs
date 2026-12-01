@@ -15,6 +15,14 @@ public sealed class WorkerOptions
     [Range(100, 60000)] public int PollMilliseconds { get; init; } = 1000;
     [Range(1, 300)] public int MetricsIntervalSeconds { get; init; } = 15;
     [Range(1, 720)] public int ConsentWaitHours { get; init; } = 168;
+    [Range(1, 300)] public int RecoveryIntervalSeconds { get; init; } = 5;
+    [Range(1, 300)] public int ShutdownGraceSeconds { get; init; } = 20;
+    [Range(0, 3650)] public int DeliveredRetentionDays { get; init; } = 30;
+    [Range(0, 3650)] public int SuppressedRetentionDays { get; init; } = 30;
+    [Range(1, 1000)] public int CleanupBatchSize { get; init; } = 250;
+    [Range(1, 3600)] public int CleanupIntervalSeconds { get; init; } = 60;
+    [Range(4, 256)] public int SourcePoolSize { get; init; } = 12;
+    [Range(4, 256)] public int TargetPoolSize { get; init; } = 12;
 
     public TimeSpan ConsentRetentionWindow => TimeSpan.FromHours(ConsentWaitHours);
 
@@ -30,7 +38,7 @@ public sealed class WorkerConnections : IDisposable, IAsyncDisposable
     public NpgsqlDataSource Source { get; }
     public NpgsqlDataSource Target { get; }
 
-    public WorkerConnections(string source, string target)
+    public WorkerConnections(string source, string target, WorkerOptions? options = null)
     {
         var sourceSettings = Parse(source);
         var targetSettings = Parse(target);
@@ -38,6 +46,11 @@ public sealed class WorkerConnections : IDisposable, IAsyncDisposable
             sourceSettings.Port == targetSettings.Port && sourceSettings.Database == targetSettings.Database)
             throw new InvalidOperationException("The analytics destination must be a separate database.");
 
+        if (options is not null)
+        {
+            sourceSettings.MaxPoolSize = options.SourcePoolSize;
+            targetSettings.MaxPoolSize = options.TargetPoolSize;
+        }
         Source = NpgsqlDataSource.Create(sourceSettings.ConnectionString);
         Target = NpgsqlDataSource.Create(targetSettings.ConnectionString);
     }

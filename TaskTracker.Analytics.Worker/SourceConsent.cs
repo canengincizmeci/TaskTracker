@@ -33,53 +33,62 @@ public sealed class SourceConsent(WorkerConnections connections, IOptions<Worker
     public async Task<bool> CanDeliverAsync(SafeEvent item, CancellationToken ct) =>
         (await EvaluateAsync(item, ct)).Verdict == ConsentVerdict.Authorized;
 
-    public async Task<ConsentEvaluation> EvaluateAsync(SafeEvent item, CancellationToken ct)
+    public async Task<ConsentEvaluation> EvaluateAsync(SafeEvent item, CancellationToken ct) =>
+        (await EvaluateBatchAsync([item], ct))[0];
+
+    internal async Task<ConsentEvaluation[]> EvaluateBatchAsync(IReadOnlyList<SafeEvent> items, CancellationToken ct)
     {
         await using var context = CreateContext();
         await using var snapshot = await context.Database.BeginTransactionAsync(IsolationLevel.RepeatableRead, ct);
-        var people = await ReadParticipantsAsync(context, item, ct);
-        if (people is null) throw new InvalidAnalyticsEventException("missing_provenance");
-        var eventUserIds = people.OfType<int>().Distinct().ToArray();
-
-        var transitions = await context.AnalyticsOutboxMessages.LongCountAsync(x =>
-            x.AggregateType == "task" && x.AggregateId == item.TaskId && OutboxStore.ConsentWakeTypes.Contains(x.EventType), ct);
-        var task = await context.TaskRequests.SingleOrDefaultAsync(x => x.Id == item.TaskId, ct);
-        if (task is null) throw new InvalidAnalyticsEventException("missing_provenance");
-
-        // 1. Task-wide baseline: soft-deleted tasks or tasks without active owner 1.0 consent invalidate the task scope.
-        if (!task.Activity || task.DeletedAt.HasValue || !task.MlConsentGranted ||
-            task.MlConsentGrantedAt is null || task.MlConsentRevokedAt.HasValue ||
-            task.MlConsentPolicyVersion != TaskMlConsentEvent.CurrentPolicyVersion)
-        {
-            await snapshot.CommitAsync(ct);
-            return new(ConsentVerdict.InvalidateTask, transitions);
-        }
-
-        if (task.WorkspaceId is int wsId && !await context.WorkspaceMembers
-                .AnyAsync(m => m.WorkspaceId == wsId && m.UserId == task.OwnerId && m.IsActive, ct))
-        {
-            await snapshot.CommitAsync(ct);
-            return new(ConsentVerdict.InvalidateTask, transitions);
-        }
-
+        var taskId = items[0].TaskId;
+        var task = await context.TaskRequests.SingleOrDefaultAsync(x => x.Id == taskId, ct)
+            ?? throw new InvalidAnalyticsEventException("missing_provenance");
         var dal = new EfTaskMlDatasetDal(context);
-        if (!await dal.HasValidDelegatedSnapshotAuditAsync(task.Id, ct))
+        var taskEligible = task.Activity && !task.DeletedAt.HasValue && task.MlConsentGranted &&
+            task.MlConsentGrantedAt.HasValue && !task.MlConsentRevokedAt.HasValue &&
+            task.MlConsentPolicyVersion == TaskMlConsentEvent.CurrentPolicyVersion &&
+            (task.WorkspaceId is not int workspaceId || await context.WorkspaceMembers
+                .AnyAsync(m => m.WorkspaceId == workspaceId && m.UserId == task.OwnerId && m.IsActive, ct)) &&
+            await dal.HasValidDelegatedSnapshotAuditAsync(taskId, ct);
+
+        var contributorIds = taskEligible ? await dal.GetTaskContributors(taskId, task.OwnerId).ToArrayAsync(ct) : [];
+        var accessMap = taskEligible ? await ReadActiveAccessMapAsync(context, task, ct) : [];
+        var history = taskEligible ? await context.TaskCollaborativeMlConsentEvents
+            .Where(x => x.TaskRequestId == taskId).OrderBy(x => x.Id).ToListAsync(ct) : [];
+        var latestByUser = history.GroupBy(x => x.ActorUserId).ToDictionary(g => g.Key, g => g.Last());
+
+        Task<ConsentEpoch>? epoch = null;
+        Task<ConsentEpoch> ReadEpoch() =>
+            epoch ??= ReadEpochAsync(context, task, contributorIds, accessMap, history, ct);
+
+        var results = new ConsentEvaluation[items.Count];
+        for (var i = 0; i < items.Count; i++)
         {
-            await snapshot.CommitAsync(ct);
-            return new(ConsentVerdict.InvalidateTask, transitions);
+            var people = await ReadParticipantsAsync(context, items[i], ct);
+            if (people is null) throw new InvalidAnalyticsEventException("missing_provenance");
+            results[i] = new(taskEligible
+                ? await EvaluateItemAsync(context, task, items[i], people, contributorIds, accessMap, latestByUser, ReadEpoch, ct)
+                : ConsentVerdict.InvalidateTask);
         }
 
-        // 2. Actual task contributors (invitations and view-only access are NOT contributions).
-        var contributorIds = await dal.GetTaskContributors(task.Id, task.OwnerId).ToArrayAsync(ct);
-        var accessMap = await ReadActiveAccessMapAsync(context, task, ct);
-        var collaborativeHistory = await context.TaskCollaborativeMlConsentEvents
-            .Where(x => x.TaskRequestId == task.Id)
-            .OrderBy(x => x.Id)
-            .ToListAsync(ct);
-        var latestCollaborativeByUser = collaborativeHistory
-            .GroupBy(x => x.ActorUserId)
-            .ToDictionary(g => g.Key, g => g.Last());
+        if (results.Any(x => x.Verdict == ConsentVerdict.AwaitingConsent))
+        {
+            var transitions = await context.AnalyticsOutboxMessages.LongCountAsync(x =>
+                x.AggregateType == "task" && x.AggregateId == taskId && OutboxStore.ConsentWakeTypes.Contains(x.EventType), ct);
+            for (var i = 0; i < results.Length; i++)
+                if (results[i].Verdict == ConsentVerdict.AwaitingConsent)
+                    results[i] = results[i] with { ObservedTransitions = transitions };
+        }
+        await snapshot.CommitAsync(ct);
+        return results;
+    }
 
+    private async Task<ConsentVerdict> EvaluateItemAsync(TaskTrackerDbContext context, TaskRequest task, SafeEvent item,
+        int?[] people, int[] contributorIds, Dictionary<int, DateTime> accessMap,
+        Dictionary<int, TaskCollaborativeMlConsentEvent> latestCollaborativeByUser,
+        Func<Task<ConsentEpoch>> readEpoch, CancellationToken ct)
+    {
+        var eventUserIds = people.OfType<int>().Distinct().ToArray();
         var nowUtc = DateTime.UtcNow;
         var retentionExpired = nowUtc >= item.Envelope.OccurredAtUtc.Add(options.ConsentRetentionWindow);
 
@@ -94,8 +103,7 @@ public sealed class SourceConsent(WorkerConnections connections, IOptions<Worker
             {
                 if (!accessMap.TryGetValue(userId, out var accessSince))
                 {
-                    await snapshot.CommitAsync(ct);
-                    return new(ConsentVerdict.InvalidateTask, transitions);
+                    return ConsentVerdict.InvalidateTask;
                 }
 
                 latestCollaborativeByUser.TryGetValue(userId, out var latest);
@@ -105,8 +113,7 @@ public sealed class SourceConsent(WorkerConnections connections, IOptions<Worker
                 // Explicit refusal for the current access epoch invalidates collaborative eligibility immediately.
                 if (latest is { Granted: false } && SameMicroseconds(latest.AccessStartedAtUtc, accessSince))
                 {
-                    await snapshot.CommitAsync(ct);
-                    return new(ConsentVerdict.InvalidateTask, transitions);
+                    return ConsentVerdict.InvalidateTask;
                 }
 
                 allGranted = false;
@@ -114,8 +121,7 @@ public sealed class SourceConsent(WorkerConnections connections, IOptions<Worker
 
             if (!allGranted)
             {
-                await snapshot.CommitAsync(ct);
-                return new(retentionExpired ? ConsentVerdict.InvalidateTask : ConsentVerdict.AwaitingConsent, transitions);
+                return retentionExpired ? ConsentVerdict.InvalidateTask : ConsentVerdict.AwaitingConsent;
             }
         }
 
@@ -143,21 +149,18 @@ public sealed class SourceConsent(WorkerConnections connections, IOptions<Worker
                     await CanEventUsersStillGrantAsync(context, task, requiredEventUsers, accessMap,
                         latestCollaborativeByUser, nowUtc, ct);
 
-                await snapshot.CommitAsync(ct);
                 // Never wipe valid task history when a non-contributing invitee declines or an invitation is cancelled.
-                return new(canStillComplete ? ConsentVerdict.AwaitingConsent : ConsentVerdict.SuppressEventOnly, transitions);
+                return canStillComplete ? ConsentVerdict.AwaitingConsent : ConsentVerdict.SuppressEventOnly;
             }
         }
 
         // 4. Epoch & ABA race protection: never deliver an event from before a revocation or from a revoked window.
-        if (await IsFromRevokedOrPreConsentEpochAsync(context, task, item, contributorIds, accessMap, collaborativeHistory, ct))
+        if ((await readEpoch()).Excludes(item.Envelope))
         {
-            await snapshot.CommitAsync(ct);
-            return new(ConsentVerdict.SuppressEventOnly, transitions);
+            return ConsentVerdict.SuppressEventOnly;
         }
 
-        await snapshot.CommitAsync(ct);
-        return new(ConsentVerdict.Authorized, transitions);
+        return ConsentVerdict.Authorized;
     }
 
     public async Task VerifyRevocationAsync(SafeEvent item, CancellationToken ct)
@@ -226,70 +229,59 @@ public sealed class SourceConsent(WorkerConnections connections, IOptions<Worker
         return true;
     }
 
-    private static async Task<bool> IsFromRevokedOrPreConsentEpochAsync(TaskTrackerDbContext context,
-        TaskRequest task, SafeEvent item, int[] contributorIds, Dictionary<int, DateTime> accessMap,
+    private sealed record ConsentEpoch(long MinimumSequence, long MinimumOccurredUs, long OwnerGrantSequence,
+        Guid? InitialGrantCorrelation, bool MissingRestoringGrant)
+    {
+        public bool Excludes(ClaimedEvent item) => MissingRestoringGrant || item.SequenceNo < MinimumSequence ||
+            Microseconds(item.OccurredAtUtc) < MinimumOccurredUs ||
+            (item.SequenceNo < OwnerGrantSequence && item.CorrelationId != InitialGrantCorrelation);
+    }
+
+    private static async Task<ConsentEpoch> ReadEpochAsync(TaskTrackerDbContext context, TaskRequest task,
+        int[] contributorIds, Dictionary<int, DateTime> accessMap,
         List<TaskCollaborativeMlConsentEvent> collaborativeHistory, CancellationToken ct)
     {
-        var seq = item.Envelope.SequenceNo;
-        var occurredUs = Microseconds(item.Envelope.OccurredAtUtc);
-
-        // 4a. Event occurred before the current active owner 1.0 grant timestamp.
-        var ownerGrantUs = Microseconds(task.MlConsentGrantedAt!.Value);
-        if (occurredUs < ownerGrantUs)
-            return true;
-
+        var minimumOccurred = Microseconds(task.MlConsentGrantedAt!.Value);
+        var transitions = await context.AnalyticsOutboxMessages
+            .Where(o => o.AggregateType == "task" && o.AggregateId == task.Id &&
+                (TaskEpochResetTypes.Contains(o.EventType) || o.EventType == ClaimedEvent.OwnerGranted ||
+                    o.EventType == ClaimedEvent.CollaborativeGranted))
+            .Select(o => new { o.SourceKey, o.EventType, o.SequenceNo, o.CorrelationId }).ToListAsync(ct);
+        var minimumSequence = transitions.Where(x => TaskEpochResetTypes.Contains(x.EventType))
+            .Select(x => x.SequenceNo).DefaultIfEmpty().Max();
         var latestOwnerGrant = await context.TaskMlConsentEvents
             .Where(e => e.TaskRequestId == task.Id && e.Granted)
             .OrderByDescending(e => e.Id)
             .Select(e => new { e.Id, IsInitial = !context.TaskMlConsentEvents.Any(prior =>
                 prior.TaskRequestId == e.TaskRequestId && prior.Id < e.Id) })
             .FirstOrDefaultAsync(ct);
+        var ownerKey = latestOwnerGrant?.Id.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        var ownerGrantOutbox = transitions.SingleOrDefault(o => o.EventType == ClaimedEvent.OwnerGranted && o.SourceKey == ownerKey);
 
-        if (latestOwnerGrant is not null)
-        {
-            var grantKey = latestOwnerGrant.Id.ToString(System.Globalization.CultureInfo.InvariantCulture);
-            var ownerGrantOutbox = await context.AnalyticsOutboxMessages
-                .Where(o => o.SourceType == "TaskMlConsentEvents" && o.SourceKey == grantKey &&
-                    o.EventType == ClaimedEvent.OwnerGranted)
-                .Select(o => new { o.SequenceNo, o.CorrelationId })
-                .SingleOrDefaultAsync(ct);
-
-            if (ownerGrantOutbox is not null && seq < ownerGrantOutbox.SequenceNo &&
-                (!latestOwnerGrant.IsInitial || item.Envelope.CorrelationId != ownerGrantOutbox.CorrelationId))
-                return true;
-        }
-
-        // 4b. Any task-level revocation, scope invalidation, or task deletion after this event's sequence invalidates its epoch.
-        var hasLaterReset = await context.AnalyticsOutboxMessages.AnyAsync(o =>
-            o.AggregateType == "task" && o.AggregateId == task.Id &&
-            o.SequenceNo > seq && TaskEpochResetTypes.Contains(o.EventType), ct);
-        if (hasLaterReset)
-            return true;
-
-        // An access change ends the prior epoch even if the worker first observes it after the user rejoins.
-        var memberRemovals = await (
+        // An access change ends the previous epoch even if first observed after the member rejoins.
+        var memberRemovals = task.WorkspaceId is null ? [] : await (
             from o in context.AnalyticsOutboxMessages
             from m in context.WorkspaceMembers
             where o.AggregateType == "task" && o.AggregateId == task.Id &&
                   o.EventType == ClaimedEvent.ScopeInvalidated && m.WorkspaceId == task.WorkspaceId &&
                   o.SourceKey.StartsWith(m.Id.ToString() + ":")
             select new { m.UserId, o.SequenceNo, o.OccurredAtUtc }).ToListAsync(ct);
-        var participantRemovals = await (
+        var participantRemovals = contributorIds.Length == 0 ? [] : await (
             from o in context.AnalyticsOutboxMessages
             join a in context.TaskActivities on o.AggregateId equals a.TaskRequestId
             where o.AggregateType == "task" && o.AggregateId == task.Id &&
                   o.EventType == ClaimedEvent.ParticipantRemoved &&
                   o.SourceKey == a.Id.ToString() && a.TargetUserId != null && contributorIds.Contains(a.TargetUserId.Value)
             select new { UserId = a.TargetUserId!.Value, o.SequenceNo, o.OccurredAtUtc }).ToListAsync(ct);
+        var missingRestoringGrant = false;
         foreach (var removal in memberRemovals.Concat(participantRemovals).GroupBy(r => r.UserId)
                      .Select(g => g.MaxBy(r => r.SequenceNo)!))
         {
-            if (seq <= removal.SequenceNo || occurredUs <= Microseconds(removal.OccurredAtUtc))
-                return true;
+            minimumSequence = Math.Max(minimumSequence, removal.SequenceNo + 1);
+            minimumOccurred = Math.Max(minimumOccurred, Microseconds(removal.OccurredAtUtc) + 1);
             if (!accessMap.TryGetValue(removal.UserId, out var accessSince))
                 continue;
-            if (occurredUs < Microseconds(accessSince))
-                return true;
+            minimumOccurred = Math.Max(minimumOccurred, Microseconds(accessSince));
 
             if (contributorIds.Length > 0 &&
                 (removal.UserId == task.OwnerId || contributorIds.Contains(removal.UserId)))
@@ -297,8 +289,10 @@ public sealed class SourceConsent(WorkerConnections connections, IOptions<Worker
                 var restoringGrant = collaborativeHistory.FirstOrDefault(e => e.ActorUserId == removal.UserId &&
                     IsCollaborativeGrantActive(e, accessSince) &&
                     Microseconds(e.OccurredAtUtc) >= Microseconds(accessSince));
-                if (restoringGrant is null || occurredUs < Microseconds(restoringGrant.OccurredAtUtc))
-                    return true;
+                if (restoringGrant is null)
+                    missingRestoringGrant = true;
+                else
+                    minimumOccurred = Math.Max(minimumOccurred, Microseconds(restoringGrant.OccurredAtUtc));
             }
         }
 
@@ -323,22 +317,16 @@ public sealed class SourceConsent(WorkerConnections connections, IOptions<Worker
 
             if (hasPriorRevocation && restoringGrant is not null)
             {
-                if (occurredUs < Microseconds(restoringGrant.OccurredAtUtc))
-                    return true;
-
+                minimumOccurred = Math.Max(minimumOccurred, Microseconds(restoringGrant.OccurredAtUtc));
                 var restoreKey = restoringGrant.Id.ToString(System.Globalization.CultureInfo.InvariantCulture);
-                var restoreSequence = await context.AnalyticsOutboxMessages
-                    .Where(o => o.SourceType == "TaskCollaborativeMlConsentEvents" && o.SourceKey == restoreKey &&
-                        o.EventType == ClaimedEvent.CollaborativeGranted)
-                    .Select(o => (long?)o.SequenceNo)
-                    .SingleOrDefaultAsync(ct);
-
-                if (seq < restoreSequence)
-                    return true;
+                var restoreSequence = transitions.SingleOrDefault(o =>
+                    o.EventType == ClaimedEvent.CollaborativeGranted && o.SourceKey == restoreKey)?.SequenceNo ?? 0;
+                minimumSequence = Math.Max(minimumSequence, restoreSequence);
             }
         }
 
-        return false;
+        return new(minimumSequence, minimumOccurred, ownerGrantOutbox?.SequenceNo ?? 0,
+            latestOwnerGrant?.IsInitial == true ? ownerGrantOutbox?.CorrelationId : null, missingRestoringGrant);
     }
 
     private static bool IsCollaborativeGrantActive(TaskCollaborativeMlConsentEvent? decision, DateTime accessSince) =>
