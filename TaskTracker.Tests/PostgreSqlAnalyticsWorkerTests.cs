@@ -1074,11 +1074,11 @@ public class PostgreSqlAnalyticsWorkerTests
         UPDATE "AnalyticsOutboxMessages" SET "NextAttemptAtUtc" = CURRENT_TIMESTAMP WHERE "EventId" = {eventId}
         """);
 
-    private sealed class Fixture : IAsyncDisposable
+    internal sealed class Fixture : IAsyncDisposable
     {
         internal PostgreSqlTestDatabase Source { get; }
         internal PostgreSqlTestDatabase Target { get; }
-        private WorkerConnections Connections { get; }
+        internal WorkerConnections Connections { get; }
         internal IOptions<WorkerOptions> Options { get; }
         internal OutboxStore Outbox { get; }
         internal SourceConsent Consent { get; }
