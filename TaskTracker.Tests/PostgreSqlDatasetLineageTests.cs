@@ -166,6 +166,8 @@ public class PostgreSqlDatasetLineageTests(ITestOutputHelper output)
         var verifyA = await store.VerifyAsync(scopeA, buildA.DatasetBuildId);
         Assert.Equal(DatasetVerificationStatus.ContentMismatch, verifyA.VerificationStatus);
         Assert.Equal("event_membership_mismatch", verifyA.InvalidationReason);
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            store.BuildCreationDelayAsync(scopeA, cutoff, buildA.KnowledgeCheckpointId));
         Assert.False(verifyA.Checks.SourceEventMembershipValid);
         Assert.False(verifyA.Checks.EventMembershipHashValid);
         await Assert.ThrowsAsync<DatasetLineageException>(() => store.ReadCreationDelayAsync(scopeA, buildA.DatasetBuildId));
@@ -527,11 +529,27 @@ public class PostgreSqlDatasetLineageTests(ITestOutputHelper output)
         Assert.Equal("dataset_content_hash_mismatch", hashMismatch.InvalidationReason);
         Assert.False(hashMismatch.Checks.DatasetContentHashValid);
 
+        var differentManifest = await store.VerifyAsync(scope,
+            providedEnvelope: Resign(valid.Manifest with { CreatedAtUtc = valid.Manifest.CreatedAtUtc.AddSeconds(1) }));
+        Assert.False(differentManifest.IsVerified);
+        Assert.Equal("manifest_tampered", differentManifest.InvalidationReason);
+
         // Unsigned metadata tampering on provided envelope -> invalidated (manifest_tampered).
         var unsignedTampered = valid with { Manifest = valid.Manifest with { CreatedAtUtc = valid.Manifest.CreatedAtUtc.AddSeconds(5) } };
         var tamperedEnvResult = await store.VerifyAsync(scope, providedEnvelope: unsignedTampered);
         Assert.Equal(DatasetVerificationStatus.Invalidated, tamperedEnvResult.VerificationStatus);
         Assert.Equal("manifest_tampered", tamperedEnvResult.InvalidationReason);
+
+        await using (var row = fixture.Connections.Target.CreateCommand("""
+            UPDATE analytics.dataset_lineage_rows SET source_task_id = source_task_id + 1 WHERE dataset_build_id = @id
+            """))
+        {
+            row.Parameters.AddWithValue("id", valid.DatasetBuildId);
+            await row.ExecuteNonQueryAsync();
+        }
+        var wrongRowScope = await store.VerifyAsync(scope, valid.DatasetBuildId);
+        Assert.Equal(DatasetVerificationStatus.ContentMismatch, wrongRowScope.VerificationStatus);
+        Assert.Equal("row_provenance_mismatch", wrongRowScope.InvalidationReason);
 
         // Direct SQL metadata tampering on analytics.dataset_lineage_builds -> invalidated (manifest_tampered).
         await using (var tamperDb = fixture.Connections.Target.CreateCommand("""
@@ -841,6 +859,123 @@ public class PostgreSqlDatasetLineageTests(ITestOutputHelper output)
         var rebuilt = await store.BuildCreationDelayAsync(scope, cutoff);
         Assert.Equal(built.DatasetContentHash, rebuilt.DatasetContentHash);
         Assert.True((await store.VerifyAsync(scope, rebuilt.DatasetBuildId)).IsVerified);
+    }
+
+    [PostgreSqlFact]
+    public async Task Revoked_task_verify_and_read_fail_without_dataset_evidence_even_when_builder_is_unsupported()
+    {
+        await using var fixture = await OpenAsync();
+        await using var source = fixture.Source.CreateContext();
+        var task = await SeedTaskAsync(source, 0, 10);
+        await fixture.DrainAsync();
+        var scope = new CreationDelayScope(1, TaskId: task.Task.Id);
+        var store = new DatasetLineageStore(fixture.Connections, Key, GitSha);
+        var cutoff = Cutoff();
+        var build = await store.BuildCreationDelayAsync(scope, cutoff);
+        var concurrentVerify = store.VerifyAsync(scope, build.DatasetBuildId);
+        var concurrentRead = store.ReadCreationDelayAsync(scope, build.DatasetBuildId);
+        var concurrentBuild = store.BuildCreationDelayAsync(scope, cutoff);
+        await Task.WhenAll(concurrentVerify, concurrentRead, concurrentBuild);
+        Assert.True((await concurrentVerify).IsVerified);
+        Assert.Equal(build.DatasetContentHash, (await concurrentRead).DatasetContentHash);
+        Assert.Equal(build.DatasetContentHash, (await concurrentBuild).DatasetContentHash);
+        await SetOwnerConsentAsync(source, task.Task.Id, false);
+        var otherBuilder = new DatasetLineageStore(fixture.Connections, Key, OtherGitSha);
+        var verify = await otherBuilder.VerifyAsync(scope, build.DatasetBuildId);
+        Assert.False(verify.IsVerified);
+        Assert.Null(verify.DatasetContentHash);
+        Assert.Null(verify.KnowledgeCheckpointId);
+        Assert.Null(verify.RowCount);
+        var denied = await Assert.ThrowsAsync<DatasetLineageException>(() => otherBuilder.ReadCreationDelayAsync(scope, build.DatasetBuildId));
+        Assert.Null(denied.Verification.KnowledgeCheckpointId);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => store.BuildCreationDelayAsync(scope, Cutoff()));
+    }
+
+    [PostgreSqlFact]
+    public async Task Build_and_verify_wait_for_source_consent_writer_and_fail_closed_after_commit()
+    {
+        await using var fixture = await OpenAsync();
+        await using var source = fixture.Source.CreateContext();
+        var task = await SeedTaskAsync(source, 0, 10);
+        await fixture.DrainAsync();
+        var scope = new CreationDelayScope(1, TaskId: task.Task.Id);
+        var store = new DatasetLineageStore(fixture.Connections, Key, GitSha);
+        var initial = await store.BuildCreationDelayAsync(scope, Cutoff());
+        var initialCount = await fixture.CountAsync("knowledge_checkpoints");
+
+        await using var writer = fixture.Source.CreateContext();
+        await using var tx = await writer.Database.BeginTransactionAsync();
+        await writer.Database.ExecuteSqlInterpolatedAsync($"""
+            UPDATE "TaskRequests" SET "MlConsentGranted" = false, "MlConsentRevokedAt" = clock_timestamp()
+            WHERE "Id" = {task.Task.Id}
+            """);
+        var build = store.BuildCreationDelayAsync(scope, Cutoff());
+        var verify = store.VerifyAsync(scope, initial.DatasetBuildId);
+        await using var observer = fixture.Source.CreateContext();
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        while (!await observer.Database.SqlQueryRaw<bool>("""
+            SELECT count(*) >= 2 AS "Value" FROM pg_stat_activity
+            WHERE datname = current_database() AND pid <> pg_backend_pid()
+              AND wait_event_type = 'Lock' AND query LIKE '%FOR NO KEY UPDATE%'
+            """).SingleAsync(deadline.Token))
+        {
+            Assert.False(build.IsCompleted);
+            Assert.False(verify.IsCompleted);
+            await Task.Delay(25, deadline.Token);
+        }
+        await tx.CommitAsync();
+        await Assert.ThrowsAsync<InvalidOperationException>(() => build);
+        Assert.Equal("consent_revoked", (await verify).InvalidationReason);
+        Assert.Equal(1L, await fixture.CountAsync("dataset_lineage_builds"));
+        Assert.Equal(initialCount, await fixture.CountAsync("knowledge_checkpoints"));
+    }
+
+    [PostgreSqlFact]
+    public async Task Older_purge_delivery_does_not_invalidate_new_consent_epoch()
+    {
+        await using var fixture = await OpenAsync();
+        await using var source = fixture.Source.CreateContext();
+        var task = await SeedTaskAsync(source, 0, 10);
+        var scope = new CreationDelayScope(1, TaskId: task.Task.Id);
+        var store = new DatasetLineageStore(fixture.Connections, Key, GitSha);
+        await SetOwnerConsentAsync(source, task.Task.Id, false);
+        await SetOwnerConsentAsync(source, task.Task.Id, true);
+        await source.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO "TaskMessages" ("TaskRequestId", "SenderUserId", "Content")
+            VALUES ({task.Task.Id}, 1, 'new consent period')
+            """);
+        var items = await fixture.Outbox.ClaimAsync(Guid.NewGuid(), 100, default);
+        var oldPurge = Assert.Single(items, e => e.EventType == ClaimedEvent.OwnerRevoked);
+        var current = Assert.Single(items, e => e.EventType == "task.discussion.message_created");
+        Assert.Equal(DeliveryOutcome.Delivered, await fixture.Delivery.ProcessAsync(current, default));
+        var build = await store.BuildCreationDelayAsync(scope, Cutoff());
+        Assert.Equal(1, build.Manifest.SourceEventCount);
+        Assert.True((await store.VerifyAsync(scope, build.DatasetBuildId)).IsVerified);
+        Assert.Equal(DeliveryOutcome.Revoked, await fixture.Delivery.ProcessAsync(oldPurge, default));
+        Assert.True((await store.VerifyAsync(scope, build.DatasetBuildId)).IsVerified);
+        Assert.Equal(build.DatasetContentHash, (await store.ReadCreationDelayAsync(scope, build.DatasetBuildId)).DatasetContentHash);
+    }
+
+    [PostgreSqlFact]
+    public async Task Lineage_commit_failure_rolls_back_build_and_its_new_checkpoints()
+    {
+        await using var fixture = await OpenAsync();
+        await using var source = fixture.Source.CreateContext();
+        var task = await SeedTaskAsync(source, 0, 10);
+        await fixture.DrainAsync();
+        await fixture.ExecuteTargetAsync("""
+            CREATE FUNCTION analytics.reject_test_lineage_commit() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN RAISE EXCEPTION 'test commit failure'; END $$;
+            CREATE CONSTRAINT TRIGGER reject_test_lineage_commit AFTER INSERT ON analytics.dataset_lineage_builds
+            DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION analytics.reject_test_lineage_commit();
+            """);
+        var scope = new CreationDelayScope(1, TaskId: task.Task.Id);
+        var store = new DatasetLineageStore(fixture.Connections, Key, GitSha);
+        await Assert.ThrowsAsync<PostgresException>(() => store.BuildCreationDelayAsync(scope, Cutoff()));
+        Assert.Equal(0L, await fixture.CountAsync("dataset_lineage_builds"));
+        Assert.Equal(0L, await fixture.CountAsync("dataset_lineage_rows"));
+        Assert.Equal(0L, await fixture.CountAsync("knowledge_checkpoints"));
+        Assert.Equal(0L, await fixture.CountAsync("event_availability"));
     }
 
     private static async Task<(int ExitCode, string Stdout, string Stderr)> RunCliAsync(
