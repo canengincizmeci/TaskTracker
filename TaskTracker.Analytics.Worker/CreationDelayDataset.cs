@@ -14,8 +14,8 @@ namespace TaskTracker.Analytics.Worker;
 
 public sealed class CreationDelayDataset
 {
-    private const int MaxTasks = 250;
-    private const int MaxEvents = 50_000;
+    internal const int MaxTasks = 250;
+    internal const int MaxEvents = 50_000;
     private readonly WorkerConnections connections;
     private readonly SourceConsent consent;
     private readonly byte[] key;
@@ -130,13 +130,13 @@ public sealed class CreationDelayDataset
         return new(examples, exclusions);
     }
 
-    private static IQueryable<TaskRequest> AuthorizedTasks(TaskTrackerDbContext source, CreationDelayScope scope)
+    internal static IQueryable<TaskRequest> AuthorizedTasks(TaskTrackerDbContext source, CreationDelayScope scope)
     {
         var query = new EfTaskMlDatasetDal(source).AuthorizedTasks(scope.RequesterUserId, scope.WorkspaceId);
         return scope.TaskId is int taskId ? query.Where(t => t.Id == taskId) : query;
     }
 
-    private static async Task<ILookup<int, CreationDelayActivity>> ReadSourceHistoryAsync(TaskTrackerDbContext source,
+    internal static async Task<ILookup<int, CreationDelayActivity>> ReadSourceHistoryAsync(TaskTrackerDbContext source,
         int[] taskIds, DateTime cutoff, CancellationToken ct)
     {
         var rows = await source.TaskActivities.Where(a => taskIds.Contains(a.TaskRequestId) && a.CreatedAt <= cutoff &&

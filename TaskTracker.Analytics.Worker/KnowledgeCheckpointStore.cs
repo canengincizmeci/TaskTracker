@@ -8,12 +8,12 @@ namespace TaskTracker.Analytics.Worker;
 
 public sealed class KnowledgeCheckpointStore(WorkerConnections connections)
 {
-    private const int MaxEvents = 10_000;
-    private const int EventSchemaVersion = 1;
-    private const int ProjectionVersion = 1;
+    internal const int MaxEvents = 10_000;
+    internal const int EventSchemaVersion = 1;
+    internal const int ProjectionVersion = 1;
     private readonly SourceConsent consent = new(connections);
 
-    private static readonly string[] ControlSources =
+    internal static readonly string[] ControlSources =
     [
         "TaskMlConsentEvents", "TaskCollaborativeMlConsentEvents", "WorkspaceActivities", "WorkspaceMembers"
     ];
@@ -89,6 +89,15 @@ public sealed class KnowledgeCheckpointStore(WorkerConnections connections)
         await source.Database.ExecuteSqlRawAsync("SET LOCAL lock_timeout = '2s'", token);
         await DatasetSourceAccess.LockSourceScopeAsync(source, access, [scope.TaskId], token);
         await DatasetSourceAccess.VerifyRequesterAsync(source, access, token);
+        var auth = await TryReadScopeEpochAsync(source, scope, token) ?? throw Unavailable();
+        var result = await action(source, auth.Epoch, auth.HasSnapshot, token);
+        await tx.CommitAsync(token);
+        return result;
+    }
+
+    internal static async Task<(string Epoch, bool HasSnapshot)?> TryReadScopeEpochAsync(
+        TaskTrackerDbContext source, KnowledgeScope scope, CancellationToken ct)
+    {
         var task = await new EfTaskMlDatasetDal(source).AuthorizedTasks(scope.RequesterUserId, scope.WorkspaceId)
             .Where(t => t.Id == scope.TaskId && t.DeletedAt == null)
             .Select(t => new
@@ -102,15 +111,72 @@ public sealed class KnowledgeCheckpointStore(WorkerConnections connections)
                     .Select(s => new { s.Id, s.SharedAt }).SingleOrDefault(),
                 HasSnapshot = source.TaskPlanningSnapshots.Any(s => s.TaskRequestId == t.Id)
             })
-            .SingleOrDefaultAsync(token);
+            .SingleOrDefaultAsync(ct);
         if (task?.MlConsentGrantedAt is not DateTime grant)
-            throw Unavailable();
-        var taskEpoch = await DatasetSourceAccess.ReadConsentEpochAsync(source, scope.TaskId, grant, token);
+            return null;
+        var taskEpoch = await DatasetSourceAccess.ReadConsentEpochAsync(source, scope.TaskId, grant, ct);
         var epoch = CreationDelayJson.Digest(new { taskEpoch, task.WorkspaceId, task.OwnerId, task.Member, task.Share });
-        var result = await action(source, epoch, task.HasSnapshot, token);
-        await tx.CommitAsync(token);
-        return result;
+        return (epoch, task.HasSnapshot);
     }
+
+    internal async Task<CheckpointEvent[]> SelectAuthorizedEventsAsync(TaskTrackerDbContext source,
+        CheckpointEvent[] events, CancellationToken ct) =>
+        await SelectAuthorizedAsync(source, events, ct);
+
+    internal static async Task<(DateTime CutoffUtc, ILookup<int, CheckpointEvent> EventsByTask)> ObserveTasksInTransactionAsync(
+        NpgsqlTransaction tx, int[] taskIds, int maxTotalEvents, CancellationToken ct)
+    {
+        if (taskIds.Length == 0)
+            return (DateTime.UtcNow, Array.Empty<(int TaskId, CheckpointEvent Item)>().ToLookup(x => x.TaskId, x => x.Item));
+
+        await using var command = new NpgsqlCommand($"""
+            WITH observation AS MATERIALIZED (SELECT clock_timestamp() AS cutoff)
+            SELECT observation.cutoff, seen.*
+            FROM observation LEFT JOIN LATERAL (
+                SELECT e.source_task_id, {EvidenceColumns}
+                FROM analytics.events e JOIN analytics.event_receipts r USING (event_id)
+                LEFT JOIN analytics.event_availability availability USING (event_id)
+                WHERE e.source_task_id = ANY(@tasks) AND e.source_type <> ALL(@control)
+                  AND e.event_type NOT IN ('task.activity.TaskDeleted', 'task.activity.ParticipantRemoved')
+                LIMIT @limit
+            ) seen ON TRUE
+            """, tx.Connection, tx);
+        command.Parameters.AddWithValue("tasks", taskIds);
+        command.Parameters.AddWithValue("control", ControlSources);
+        command.Parameters.AddWithValue("limit", maxTotalEvents + 1);
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        var rows = new List<(int TaskId, CheckpointEvent Item)>();
+        DateTime cutoff = default;
+        while (await reader.ReadAsync(ct))
+        {
+            cutoff = reader.GetDateTime(0);
+            if (!await reader.IsDBNullAsync(1, ct))
+            {
+                var taskId = reader.GetInt32(1);
+                rows.Add((taskId, ReadEvidence(reader, taskId, cutoff, 2)));
+            }
+        }
+        if (rows.Count > maxTotalEvents)
+            throw new InvalidOperationException("Dataset Analytics history exceeded its event limit.");
+        foreach (var group in rows.GroupBy(x => x.TaskId))
+            _ = ValidateEventSet(group.Select(x => x.Item).ToList());
+        return (cutoff, rows.ToLookup(x => x.TaskId, x => x.Item));
+    }
+
+    internal static Task InsertAvailabilityBatchAsync(NpgsqlTransaction tx, Guid[] ids, DateTime cutoff, CancellationToken ct) =>
+        InsertAvailabilityAsync(tx, ids, cutoff, ct);
+
+    internal static Task<KnowledgeCheckpoint> InsertCheckpointInTransactionAsync(NpgsqlTransaction tx,
+        KnowledgeCheckpoint checkpoint, Guid[] ids, CancellationToken ct) =>
+        InsertCheckpointAsync(tx, checkpoint, ids, ct);
+
+    internal static Task<KnowledgeCheckpoint?> ReadCheckpointInTransactionAsync(NpgsqlTransaction tx,
+        KnowledgeScope scope, Guid id, CancellationToken ct) =>
+        ReadCheckpointAsync(tx, scope, id, ct);
+
+    internal static Guid[] SortedEventIds(CheckpointEvent[] events) => EventIds(events);
+
+    internal static string ComputeCheckpointContentDigest(CheckpointEvent[] events) => ContentDigest(events);
 
     private async Task<CheckpointEvent[]> SelectAuthorizedAsync(TaskTrackerDbContext source,
         CheckpointEvent[] events, CancellationToken ct)
