@@ -258,6 +258,7 @@ The backend uses a layered structure to separate HTTP concerns, business logic, 
 ```
 
 The public site and API are served through separate Nginx server blocks, with the API reverse-proxied to the ASP.NET Core process.
+The systemd API needs a local ClamAV daemon and explicit scanner configuration to accept task attachments. See [production file scanning](deploy/file-scanning.md).
 
 ---
 
@@ -310,11 +311,12 @@ docker compose up -d --build
 Docker Compose starts:
 
 - PostgreSQL
+- ClamAV
 - EF Core migration runner
 - ASP.NET Core API
 - React frontend served by Nginx
 
-The migration container waits for PostgreSQL to become healthy, applies the EF Core migration bundle, and exits successfully before the API starts.
+The migration container waits for PostgreSQL to become healthy, applies the EF Core migration bundle, and exits successfully before the API starts. The API also waits for ClamAV health. In an existing local `.env`, set `CLAMAV_ENABLED=true` if it still contains the previous explicit value of `false`.
 
 The application is then available at:
 
@@ -334,6 +336,7 @@ Expected state:
 
 ```text
 db       healthy
+clamav   healthy
 migrate  Exited (0)
 api      healthy
 client   healthy

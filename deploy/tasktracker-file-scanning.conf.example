@@ -1,0 +1,11 @@
+# systemd drop-in for the TaskTracker API on an Ubuntu host running ClamAV locally.
+# Enable TCP on loopback only in clamd.conf before applying this drop-in.
+[Unit]
+Wants=clamav-daemon.service
+After=clamav-daemon.service
+
+[Service]
+Environment="TaskFiles__RequireCleanScan=true"
+Environment="TaskFiles__Scanner__Enabled=true"
+Environment="TaskFiles__Scanner__Host=127.0.0.1"
+Environment="TaskFiles__Scanner__Port=3310"
