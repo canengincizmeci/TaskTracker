@@ -24,6 +24,8 @@ public class PostgreSqlKnowledgeCheckpointTests(ITestOutputHelper output)
         var initial = await store.CaptureAsync(scope);
         var projections = new ProcessProjectionStore(store);
         var initialProjection = await projections.ReadAsync(scope, initial.CheckpointId);
+        var temporal = new TemporalFeatureStore(store);
+        var initialFeatures = JsonSerializer.Serialize(await temporal.ReadAsync(scope, initial.CheckpointId));
 
         await using var slower = fixture.Source.CreateContext();
         await using var uncommitted = await slower.Database.BeginTransactionAsync();
@@ -53,6 +55,7 @@ public class PostgreSqlKnowledgeCheckpointTests(ITestOutputHelper output)
         Assert.Equal(JsonSerializer.Serialize(online), JsonSerializer.Serialize(await store.ReadAsync(scope, afterDelivery.CheckpointId)));
         Assert.Equal(JsonSerializer.Serialize(initialProjection),
             JsonSerializer.Serialize(await projections.ReadAsync(scope, initial.CheckpointId)));
+        Assert.Equal(initialFeatures, JsonSerializer.Serialize(await temporal.ReadAsync(scope, initial.CheckpointId)));
         Assert.Single(initialProjection.Episodes);
         Assert.DoesNotContain(Events(await store.ReadAsync(scope, beforeDelivery.CheckpointId)), e => e.EventId == older.EventId || e.EventId == newer.EventId);
         await Assert.ThrowsAsync<ArgumentException>(() =>
@@ -221,11 +224,18 @@ public class PostgreSqlKnowledgeCheckpointTests(ITestOutputHelper output)
         var missing = await projections.ReadAsync(scope, current.CheckpointId);
         Assert.Empty(missing.Episodes);
         Assert.Contains("missing_verified_start", missing.Subjects[0].HistoryQuality);
+        var features = new TemporalFeatureStore(store);
+        var unknown = Assert.Single((await features.ReadAsync(scope, current.CheckpointId)).Rows);
+        Assert.Null(unknown.Deadline.HasOriginalDeadline);
+        Assert.Null(unknown.Workflow.TotalElapsedWorkflowSeconds);
+        Assert.False(unknown.ModelBEligibility.Eligible);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => features.ReadAsync(scope, old.CheckpointId));
 
         var deleted = await TaskCollaborationTestServices.TaskRequests(db).DeleteTask(scope.TaskId, 1);
         Assert.True(deleted.Success, deleted.Message);
         await Assert.ThrowsAsync<InvalidOperationException>(() => store.ReadAsync(scope, current.CheckpointId));
         await Assert.ThrowsAsync<InvalidOperationException>(() => projections.ReadAsync(scope, current.CheckpointId));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => features.ReadAsync(scope, current.CheckpointId));
         await fixture.DrainAsync();
         Assert.Equal(0L, await fixture.CountAsync("event_availability"));
     }
@@ -269,6 +279,8 @@ public class PostgreSqlKnowledgeCheckpointTests(ITestOutputHelper output)
         Assert.True((await workspaces.RemoveMemberAsync(workspace.Id, 3, new() { Version = viewer.Version })).Success);
         await Assert.ThrowsAsync<InvalidOperationException>(() => store.ReadAsync(viewerScope, viewerCheckpoint.CheckpointId));
         await Assert.ThrowsAsync<InvalidOperationException>(() => projections.ReadAsync(viewerScope, viewerCheckpoint.CheckpointId));
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            new TemporalFeatureStore(store).ReadAsync(viewerScope, viewerCheckpoint.CheckpointId));
         await db.Database.ExecuteSqlInterpolatedAsync($"""
             UPDATE "WorkspaceMembers" SET "IsActive" = true, "RemovedAt" = NULL, "JoinedAt" = clock_timestamp()
             WHERE "Id" = {viewer.Id}
@@ -364,6 +376,23 @@ public class PostgreSqlKnowledgeCheckpointTests(ITestOutputHelper output)
         Assert.Equal(JsonSerializer.Serialize(projection), JsonSerializer.Serialize(await projections.ReadAsync(scope, checkpoint.CheckpointId)));
         output.WriteLine($"ProjectionEvents={checkpoint.EventCount} ProjectionReadMs={projectionMs}");
 
+        var timings = new Dictionary<string, TimeSpan>(StringComparer.Ordinal);
+        using (var listener = new ActivityListener
+        {
+            ShouldListenTo = source => source.Name == "TaskTracker.Analytics.TemporalFeatures",
+            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllData,
+            ActivityStopped = activity => timings[activity.OperationName] = activity.Duration
+        })
+        {
+            ActivitySource.AddActivityListener(listener);
+            var features = new TemporalFeatureStore(store);
+            var result = await features.ReadAsync(scope, checkpoint.CheckpointId);
+            Assert.Equal(0, Assert.Single(result.Rows).Deadline.DueRevisionCount);
+            Assert.Equal(JsonSerializer.Serialize(result), JsonSerializer.Serialize(await features.ReadAsync(scope, checkpoint.CheckpointId)));
+        }
+        output.WriteLine($"TemporalEvents={checkpoint.EventCount} CheckpointVerificationMs={timings["checkpoint_verification"].TotalMilliseconds:F3} " +
+            $"ProcessReducerMs={timings["process_projection"].TotalMilliseconds:F3} FeatureExtractionMs={timings["temporal_feature_extraction"].TotalMilliseconds:F3}");
+
         await fixture.ExecuteTargetAsync(await MigrationAsync("002_knowledge_checkpoints.down.sql"));
         Assert.Equal(1028L, await fixture.CountTaskEventsAsync(scope.TaskId));
         await fixture.ExecuteTargetAsync(await MigrationAsync("002_knowledge_checkpoints.sql"));
@@ -406,6 +435,19 @@ public class PostgreSqlKnowledgeCheckpointTests(ITestOutputHelper output)
         Assert.Equal(2, after.Stages.Count(s => s.StageType == "in_progress"));
         Assert.False(after.Subjects[0].BlockedByOpenSubtasks);
         Assert.Equal(JsonSerializer.Serialize(before), JsonSerializer.Serialize(await store.ReadAsync(scope, blocked.CheckpointId)));
+        var temporal = new TemporalFeatureStore(checkpoints);
+        var early = (await temporal.ReadAsync(scope, blocked.CheckpointId)).Rows;
+        Assert.Equal(2, early.Count);
+        Assert.True(early[0].Workflow.IsBlockedBySubtasks);
+        Assert.Null(early[1].Workflow.IsBlockedBySubtasks);
+        Assert.True(early[0].ModelBEligibility.Eligible);
+        Assert.Equal(0, early[0].Workflow.CompletedEpisodeCount);
+        var late = (await temporal.ReadAsync(scope, complete.CheckpointId)).Rows[0];
+        Assert.Equal(2, late.Workflow.CompletedEpisodeCount);
+        Assert.Equal(2, late.Workflow.ReopenCount);
+        Assert.True(late.Workflow.TimeInProgressSeconds > 0);
+        Assert.Null(late.Workflow.CurrentStageAgeSeconds);
+        Assert.False(late.ModelCEligibility.Eligible);
 
         var childVersion = await db.SubTasks.Where(s => s.Id == child.Id).Select(s => s.Version).SingleAsync();
         // Use a separate editable parent episode before deleting the completed child.
@@ -475,6 +517,21 @@ public class PostgreSqlKnowledgeCheckpointTests(ITestOutputHelper output)
         Assert.All(after.Stages.Zip(after.Stages.Skip(1)), pair => Assert.True(pair.First.ExitedAtUtc <= pair.Second.EnteredAtUtc));
         Assert.DoesNotContain("Excluded", JsonSerializer.Serialize(after));
         Assert.Equal(JsonSerializer.Serialize(before), JsonSerializer.Serialize(await store.ReadAsync(scope, reviewing.CheckpointId)));
+        var temporal = new TemporalFeatureStore(checkpoints);
+        var early = Assert.Single((await temporal.ReadAsync(scope, reviewing.CheckpointId)).Rows);
+        var late = Assert.Single((await temporal.ReadAsync(scope, after.KnowledgeCheckpointId)).Rows);
+        Assert.Equal(1, early.Workflow.ReviewCycleCount);
+        Assert.Equal(0, early.Workflow.ReworkCycleCount);
+        Assert.True(early.Workflow.CurrentStageAgeSeconds >= 0);
+        Assert.True(early.ModelCEligibility.Eligible);
+        Assert.Equal(4, late.Workflow.ReviewCycleCount);
+        Assert.Equal(2, late.Workflow.ReworkCycleCount);
+        Assert.Equal(2, late.Workflow.AssignmentChangeCount);
+        Assert.True(late.Workflow.TimeInReviewSeconds > 0);
+        Assert.True(late.Workflow.TimeInReworkSeconds > 0);
+        Assert.True(late.Workflow.TimeAwaitingSubmissionSeconds > 0);
+        Assert.True(late.Workflow.TotalElapsedWorkflowSeconds >= late.Workflow.TimeInReviewSeconds +
+            late.Workflow.TimeInReworkSeconds + late.Workflow.TimeAwaitingSubmissionSeconds);
 
         await SetOwnerConsentAsync(db, taskId, false);
         await Assert.ThrowsAsync<InvalidOperationException>(() => store.ReadAsync(scope, reviewing.CheckpointId));
@@ -575,6 +632,143 @@ public class PostgreSqlKnowledgeCheckpointTests(ITestOutputHelper output)
         Assert.Equal(JsonSerializer.Serialize(before), JsonSerializer.Serialize(await store.ReadAsync(task, partial.CheckpointId)));
     }
 
+    [PostgreSqlFact]
+    public async Task Temporal_features_distinguish_fixed_revised_removed_and_restored_deadlines()
+    {
+        await using var fixture = await OpenAsync();
+        await using var db = fixture.Source.CreateContext();
+        var initialDate = DateOnly.FromDateTime(DateTime.UtcNow).AddDays(30);
+        const int originalOffset = 180;
+        var scope = await CreateTaskAsync(fixture, db, initialDate, originalOffset);
+        var checkpoints = new KnowledgeCheckpointStore(fixture.Connections);
+        var features = new TemporalFeatureStore(checkpoints);
+        var initial = await checkpoints.CaptureAsync(scope);
+        var fixedDue = Assert.Single((await features.ReadAsync(scope, initial.CheckpointId)).Rows);
+        var expectedInstant = TaskPlanningSnapshot.ComputeOriginalDueAtUtc(initialDate, originalOffset);
+        Assert.Equal(expectedInstant, fixedDue.Deadline.OriginalDueAtUtc);
+        Assert.Equal(expectedInstant, fixedDue.Deadline.CurrentDueAtPredictionUtc);
+        Assert.Equal(0, fixedDue.Deadline.DueRevisionCount);
+        Assert.Equal(0m, fixedDue.Deadline.DueExtensionSeconds);
+        Assert.True(fixedDue.Deadline.DeadlineSlackSeconds > 0m);
+        Assert.False(fixedDue.Deadline.IsOverdueAtPrediction);
+        Assert.True(fixedDue.ModelBEligibility.Eligible);
+        Assert.True(fixedDue.ModelCEligibility.Eligible);
+        var pastDue = await features.ReadAsync(scope, initial.CheckpointId, expectedInstant.AddMicroseconds(1));
+        Assert.True(Assert.Single(pastDue.Rows).Deadline.IsOverdueAtPrediction);
+
+        async Task<TemporalFeatureRow> Edit(DateOnly? date, string title, int count)
+        {
+            Assert.True((await TaskCollaborationTestServices.TaskRequests(db).UpdateTask(new()
+            {
+                Id = scope.TaskId, Version = await VersionAsync(db, scope.TaskId), Title = title, Description = "Details",
+                Category = "Tests", DueDate = date, UtcOffsetMinutes = -240
+            }, 1)).Success);
+            await fixture.DrainAsync();
+            var current = await checkpoints.CaptureAsync(scope);
+            var row = Assert.Single((await features.ReadAsync(scope, current.CheckpointId)).Rows);
+            Assert.Equal(date, row.Deadline.CurrentDueDateAtPrediction);
+            Assert.Equal(count, row.Deadline.DueRevisionCount);
+            Assert.Equal(expectedInstant, row.Deadline.OriginalDueAtUtc);
+            return row;
+        }
+
+        var extended = await Edit(initialDate.AddDays(8), "Deadline extended", 1);
+        Assert.Null(extended.Deadline.CurrentDueAtPredictionUtc);
+        Assert.Null(extended.Deadline.DueExtensionSeconds);
+        Assert.Null(extended.Deadline.DeadlineSlackSeconds);
+        Assert.Equal("calendar_date_only", extended.FeatureQuality.CurrentDeadlineAvailability);
+        Assert.NotNull(extended.Deadline.LastDueRevisionAtUtc);
+        var wording = await Edit(initialDate.AddDays(8), "Only wording changed", 1);
+        Assert.Equal(extended.Deadline.LastDueRevisionAtUtc, wording.Deadline.LastDueRevisionAtUtc);
+        await Edit(initialDate.AddDays(-3), "Deadline moved earlier", 2);
+        var removed = await Edit(null, "Deadline removed", 3);
+        Assert.False(removed.Deadline.HasDeadlineAtPrediction);
+        Assert.Null(removed.Deadline.IsOverdueAtPrediction);
+        Assert.Equal("no_deadline", removed.FeatureQuality.CurrentDeadlineAvailability);
+        var restored = await Edit(initialDate, "Deadline restored", 4);
+        Assert.Null(restored.Deadline.CurrentDueAtPredictionUtc);
+        Assert.Equal(JsonSerializer.Serialize(fixedDue), JsonSerializer.Serialize(Assert.Single(
+            (await features.ReadAsync(scope, initial.CheckpointId)).Rows)));
+    }
+
+    [PostgreSqlFact]
+    public async Task Temporal_features_keep_subtask_deadline_scope_and_refuse_missing_membership()
+    {
+        await using var fixture = await OpenAsync();
+        await using var db = fixture.Source.CreateContext();
+        var scope = await CreateTaskAsync(fixture, db);
+        var original = DateOnly.FromDateTime(DateTime.UtcNow).AddDays(10);
+        var childService = TaskCollaborationTestServices.SubTasks(db);
+        var child = SubTaskWorkflowTests.Data(await childService.CreateAsync(scope.TaskId,
+            SubTaskWorkflowTests.Details() with { DueDate = original, UtcOffsetMinutes = 120 }, 1));
+        child = SubTaskWorkflowTests.Data(await childService.UpdateAsync(scope.TaskId, child.Id, new()
+        {
+            Version = child.Version, Title = child.Title, Description = child.Description, Priority = child.Priority,
+            DueDate = original.AddDays(2)
+        }, 1));
+        await fixture.DrainAsync();
+        var checkpoints = new KnowledgeCheckpointStore(fixture.Connections);
+        var features = new TemporalFeatureStore(checkpoints);
+        var checkpoint = await checkpoints.CaptureAsync(scope);
+        var result = await features.ReadAsync(scope, checkpoint.CheckpointId);
+        Assert.False(result.Rows[0].Deadline.HasOriginalDeadline);
+        Assert.False(result.Rows[0].Deadline.HasDeadlineAtPrediction);
+        Assert.Null(result.Rows[0].Deadline.OriginalDueAtUtc);
+        Assert.Equal("no_deadline", result.Rows[0].FeatureQuality.CurrentDeadlineAvailability);
+        Assert.Equal(original, result.Rows[1].Deadline.OriginalDueDate);
+        Assert.Null(result.Rows[1].Deadline.OriginalDueAtUtc);
+        Assert.Equal(original.AddDays(2), result.Rows[1].Deadline.CurrentDueDateAtPrediction);
+        Assert.Equal(1, result.Rows[1].Deadline.DueRevisionCount);
+        Assert.Contains("original_due_unverifiable", result.Rows[1].FeatureQuality.Flags);
+
+        await fixture.ExecuteTargetAsync("DELETE FROM analytics.events WHERE event_type = 'subtask.plan.snapshot'");
+        await Assert.ThrowsAsync<InvalidOperationException>(() => features.ReadAsync(scope, checkpoint.CheckpointId));
+        var missing = (await features.ReadAsync(scope, (await checkpoints.CaptureAsync(scope)).CheckpointId)).Rows[1];
+        Assert.Null(missing.Deadline.HasOriginalDeadline);
+        Assert.Null(missing.Deadline.OriginalDueDate);
+        Assert.Null(missing.Deadline.DueRevisionCount);
+        Assert.Equal(original.AddDays(2), missing.Deadline.CurrentDueDateAtPrediction);
+        Assert.Contains("deadline_history_incomplete", missing.FeatureQuality.Flags);
+        Assert.False(missing.ModelCEligibility.Eligible);
+    }
+
+    [PostgreSqlFact]
+    public async Task Temporal_features_filter_future_revisions_and_flag_unordered_partial_updates()
+    {
+        await using var fixture = await OpenAsync();
+        await using var db = fixture.Source.CreateContext();
+        var scope = await CreateTaskAsync(fixture, db);
+        var future = UtcNow().AddHours(1);
+        var date = DateOnly.FromDateTime(future).AddDays(10);
+        await db.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO "TaskPlanningRevisions" ("TaskRequestId", "RevisionNumber", "ChangedByUserId", "ChangedAt",
+                "Title", "Description", "Category", "Priority", "DueDate")
+            VALUES ({scope.TaskId}, 2, 1, {future}, 'Task', 'Test', 'Test', 'Low', {date})
+            """);
+        await fixture.DrainAsync();
+        var checkpoints = new KnowledgeCheckpointStore(fixture.Connections);
+        var features = new TemporalFeatureStore(checkpoints);
+        var checkpoint = await checkpoints.CaptureAsync(scope);
+        var early = Assert.Single((await features.ReadAsync(scope, checkpoint.CheckpointId)).Rows);
+        Assert.False(early.Deadline.HasDeadlineAtPrediction);
+        Assert.Equal(0, early.Deadline.DueRevisionCount);
+        var later = Assert.Single((await features.ReadAsync(scope, checkpoint.CheckpointId, future)).Rows);
+        Assert.Equal(date, later.Deadline.CurrentDueDateAtPrediction);
+        Assert.Equal(1, later.Deadline.DueRevisionCount);
+        await db.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO "TaskActivities" ("TaskRequestId", "ActorUserId", "CreatedAt", "ActivityType")
+            VALUES ({scope.TaskId}, 1, {future}, 'TaskDetailsUpdated')
+            """);
+        await fixture.DrainAsync();
+        var ambiguous = Assert.Single((await features.ReadAsync(scope, (await checkpoints.CaptureAsync(scope)).CheckpointId, future)).Rows);
+        Assert.Null(ambiguous.Deadline.HasDeadlineAtPrediction);
+        Assert.Null(ambiguous.Deadline.DueRevisionCount);
+        Assert.Contains("order_ambiguous", ambiguous.FeatureQuality.Flags);
+        Assert.True(ambiguous.ModelBEligibility.Eligible);
+        Assert.Equal(JsonSerializer.Serialize(later), JsonSerializer.Serialize(Assert.Single(
+            (await features.ReadAsync(scope, checkpoint.CheckpointId, future)).Rows)));
+    }
+
     private static IEnumerable<PrefixEvent> Events(EventPrefix prefix) => prefix.Transactions.SelectMany(t => t.Events);
 
     private static DateTime UtcNow()
@@ -598,10 +792,12 @@ public class PostgreSqlKnowledgeCheckpointTests(ITestOutputHelper output)
         return await reader.ReadToEndAsync();
     }
 
-    private static async Task<KnowledgeScope> CreateTaskAsync(Fixture fixture, TaskTrackerDbContext db)
+    private static async Task<KnowledgeScope> CreateTaskAsync(Fixture fixture, TaskTrackerDbContext db,
+        DateOnly? dueDate = null, int utcOffsetMinutes = 0)
     {
         var created = await TaskCollaborationTestServices.TaskRequests(db).AddTaskRequestAsync(new TaskRequestCreateDto
-            { Title = "Checkpoint fixture", Description = "Details", Category = "Tests", MlConsentGranted = true }, 1);
+            { Title = "Checkpoint fixture", Description = "Details", Category = "Tests", MlConsentGranted = true,
+                DueDate = dueDate, UtcOffsetMinutes = utcOffsetMinutes }, 1);
         Assert.True(created.Success, created.Message);
         var id = await db.TaskRequests.Select(t => t.Id).SingleAsync();
         await fixture.DrainAsync();
