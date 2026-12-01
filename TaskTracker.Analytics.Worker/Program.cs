@@ -8,7 +8,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
 using TaskTracker.Analytics.Worker;
 
-if (args is ["creation-delay" or "event-prefix", ..])
+if (args is ["creation-delay" or "event-prefix" or "process-projection", ..])
 {
     using var cancellation = new CancellationTokenSource();
     Console.CancelKeyPress += (_, signal) => { signal.Cancel = true; cancellation.Cancel(); };

@@ -9,17 +9,24 @@ internal static class EventPrefixCommand
     {
         try
         {
+            var projection = args[0] == "process-projection";
             if (args.Length is < 5 or > 7)
-                throw new ArgumentException("Use event-prefix capture <user-id> <task-id> <workspace-id|-> or event-prefix read <user-id> <task-id> <workspace-id|-> <checkpoint-id> [UTC-prediction-time].");
+                throw new ArgumentException("Use event-prefix capture <user-id> <task-id> <workspace-id|-> or event-prefix/process-projection read <user-id> <task-id> <workspace-id|-> <checkpoint-id> [UTC-prediction-time].");
             var scope = new KnowledgeScope(ParseId(args[2]), ParseId(args[3]), args[4] == "-" ? null : ParseId(args[4]));
             await using var connections = new WorkerConnections(Required("ConnectionStrings__AnalyticsSource"),
                 Required("ConnectionStrings__AnalyticsTarget"));
             var store = new KnowledgeCheckpointStore(connections);
             object result;
-            if (args[1] == "capture" && args.Length == 5)
+            if (!projection && args[1] == "capture" && args.Length == 5)
                 result = await store.CaptureAsync(scope, ct);
             else if (args[1] == "read" && args.Length is 6 or 7)
-                result = await store.ReadAsync(scope, Guid.Parse(args[5]), args.Length == 7 ? ParseUtc(args[6]) : null, ct);
+            {
+                var checkpointId = Guid.Parse(args[5]);
+                DateTime? prediction = args.Length == 7 ? ParseUtc(args[6]) : null;
+                result = projection
+                    ? await new ProcessProjectionStore(store).ReadAsync(scope, checkpointId, prediction, ct)
+                    : await store.ReadAsync(scope, checkpointId, prediction, ct);
+            }
             else
                 throw new ArgumentException("Provide the required event-prefix capture or read arguments.");
             await JsonSerializer.SerializeAsync(Console.OpenStandardOutput(), result, CreationDelayJson.Options, ct);

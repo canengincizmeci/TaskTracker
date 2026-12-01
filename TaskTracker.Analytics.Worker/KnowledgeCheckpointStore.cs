@@ -39,14 +39,19 @@ public sealed class KnowledgeCheckpointStore(WorkerConnections connections)
         }, ct);
 
     public async Task<EventPrefix> ReadAsync(KnowledgeScope scope, Guid checkpointId,
-        DateTime? predictionAtUtc = null, CancellationToken ct = default)
+        DateTime? predictionAtUtc = null, CancellationToken ct = default) =>
+        (await ReadVerifiedAsync<object?>(scope, checkpointId, predictionAtUtc, (_, _, _) => Task.FromResult<object?>(null), ct)).Prefix;
+
+    internal async Task<(EventPrefix Prefix, T Evidence)> ReadVerifiedAsync<T>(KnowledgeScope scope, Guid checkpointId,
+        DateTime? predictionAtUtc, Func<TaskTrackerDbContext, EventPrefix, CancellationToken, Task<T>> readEvidence,
+        CancellationToken ct)
     {
         if (checkpointId == Guid.Empty || (predictionAtUtc.HasValue &&
             (predictionAtUtc.Value.Kind != DateTimeKind.Utc ||
                 predictionAtUtc.Value.Ticks % TimeSpan.TicksPerMicrosecond != 0)))
             throw new ArgumentException("A checkpoint ID and a UTC prediction timestamp at microsecond precision are required.");
 
-        var (checkpoint, prediction, events) = await WithSourceAccessAsync(scope, async (source, epoch, _, token) =>
+        return await WithSourceAccessAsync(scope, async (source, epoch, _, token) =>
         {
             await using var connection = await connections.Target.OpenConnectionAsync(token);
             await using var tx = await connection.BeginTransactionAsync(IsolationLevel.RepeatableRead, token);
@@ -65,9 +70,9 @@ public sealed class KnowledgeCheckpointStore(WorkerConnections connections)
                 (await SelectAuthorizedAsync(source, events, token)).Length != events.Length)
                 throw Unavailable();
             await tx.CommitAsync(token);
-            return (checkpoint, prediction, events);
+            var prefix = EventPrefixOrdering.Build(checkpoint, prediction, events);
+            return (prefix, await readEvidence(source, prefix, token));
         }, ct);
-        return EventPrefixOrdering.Build(checkpoint, prediction, events);
     }
 
     private async Task<T> WithSourceAccessAsync<T>(KnowledgeScope scope,
