@@ -14,7 +14,7 @@ public sealed class ProcessProjectionStore(KnowledgeCheckpointStore checkpoints)
         return ProcessProjectionReducer.Build(prefix, evidence);
     }
 
-    private static async Task<Dictionary<(string Subject, int Activity), ProcessActivityEvidence>> ReadActivityEvidenceAsync(
+    internal static async Task<Dictionary<(string Subject, int Activity), ProcessActivityEvidence>> ReadActivityEvidenceAsync(
         TaskTrackerDbContext source, EventPrefix prefix, CancellationToken ct)
     {
         var taskId = prefix.Checkpoint.Scope.TaskId;
