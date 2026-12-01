@@ -1,5 +1,6 @@
 using System.Buffers;
 using System.Globalization;
+using System.Numerics;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Encodings.Web;
@@ -273,10 +274,8 @@ public static class DatasetCanonicalHash
             case JsonValueKind.Number:
                 if (element.TryGetInt64(out var integer))
                     writer.WriteNumberValue(integer);
-                else if (element.TryGetDecimal(out var dec))
-                    writer.WriteNumberValue(dec / 1.000000000000000000000000000000000m);
                 else
-                    writer.WriteNumberValue(element.GetDouble());
+                    writer.WriteRawValue(CanonicalNumber(element.GetRawText()));
                 break;
             case JsonValueKind.True:
                 writer.WriteBooleanValue(true);
@@ -290,6 +289,37 @@ public static class DatasetCanonicalHash
             default:
                 throw new InvalidOperationException($"Unsupported JSON value kind: {element.ValueKind}.");
         }
+    }
+
+    private static string CanonicalNumber(string raw)
+    {
+        var value = raw.AsSpan();
+        var sign = value[0] == '-' ? "-" : "";
+        value = value[sign.Length..];
+        var exponentAt = value.IndexOfAny('e', 'E');
+        var exponent = exponentAt < 0 ? BigInteger.Zero :
+            BigInteger.Parse(value[(exponentAt + 1)..], NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture);
+        if (exponentAt >= 0) value = value[..exponentAt];
+        var dot = value.IndexOf('.');
+        var coefficient = dot < 0 ? value.ToString() : string.Concat(value[..dot], value[(dot + 1)..]);
+        var significant = coefficient.AsSpan().TrimStart('0');
+        if (significant.IsEmpty) return "0";
+        var decimalPosition = exponent + (dot < 0 ? coefficient.Length : dot) - (coefficient.Length - significant.Length);
+        significant = significant.TrimEnd('0');
+
+        // Keep ordinary dataset numbers in decimal notation. Normalize extreme exponents
+        // without allocating an exponent-sized buffer or rounding through double/decimal.
+        if (decimalPosition > -64 && decimalPosition <= 64)
+        {
+            var position = (int)decimalPosition;
+            if (position <= 0) return sign + "0." + new string('0', -position) + significant.ToString();
+            if (position >= significant.Length)
+                return sign + significant.ToString() + new string('0', position - significant.Length);
+            return sign + string.Concat(significant[..position], ".", significant[position..]);
+        }
+
+        var mantissa = significant.Length == 1 ? significant.ToString() : string.Concat(significant[..1], ".", significant[1..]);
+        return sign + mantissa + "e" + (decimalPosition - 1).ToString(CultureInfo.InvariantCulture);
     }
 
     private static void WriteNullableString(Utf8JsonWriter writer, string name, string? value)
@@ -384,6 +414,6 @@ public static class DatasetCanonicalHash
             reader.GetDecimal();
 
         public override void Write(Utf8JsonWriter writer, decimal value, JsonSerializerOptions options) =>
-            writer.WriteNumberValue(value / 1.000000000000000000000000000000000m);
+            writer.WriteNumberValue(value);
     }
 }

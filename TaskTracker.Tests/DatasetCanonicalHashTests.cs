@@ -65,6 +65,18 @@ public class DatasetCanonicalHashTests
     }
 
     [Fact]
+    public void Canonical_numbers_keep_exact_precision_and_arrays_keep_order()
+    {
+        static byte[] Canonical(string json) => DatasetCanonicalHash.SerializeCanonicalJson(json);
+
+        Assert.Equal(Canonical("[1,0,0.1,1e1000]"), Canonical("[1.000,-0.0,10e-2,100e998]"));
+        Assert.NotEqual(Canonical("[1,2]"), Canonical("[2,1]"));
+        Assert.NotEqual(Canonical("0.000000000000000000000000000001"), Canonical("0"));
+        Assert.NotEqual(Canonical("1.234567890123456789012345678901"), Canonical("1.234567890123456789012345678902"));
+        Assert.NotEqual(Canonical("1e1000"), Canonical("2e1000"));
+    }
+
+    [Fact]
     public void Row_permutations_produce_identical_dataset_content_hash_and_content_mutations_change_hash()
     {
         var cutoff = new DateTime(2026, 11, 30, 12, 0, 0, DateTimeKind.Utc);
