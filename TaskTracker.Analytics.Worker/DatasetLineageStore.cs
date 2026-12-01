@@ -92,6 +92,9 @@ public sealed class DatasetLineageStore
         await source.Database.ExecuteSqlRawAsync("SET LOCAL lock_timeout = '2s'", token);
         await DatasetSourceAccess.LockSourceScopeAsync(source, scope, initialTaskIds, token);
         await DatasetSourceAccess.VerifyRequesterAsync(source, scope, token);
+        if (scope.TaskId is int explicitTaskId &&
+            (await InspectTaskAuthorizationStateAsync(source, scope, explicitTaskId, token)).Status != DatasetVerificationStatus.Verified)
+            throw new InvalidOperationException("The dataset task is unavailable in this scope.");
 
         await using var targetConn = await connections.Target.OpenConnectionAsync(token);
         await using var targetTx = await targetConn.BeginTransactionAsync(IsolationLevel.ReadCommitted, token);
@@ -122,14 +125,10 @@ public sealed class DatasetLineageStore
         {
             effectiveTimestampUtc = timestampUtc!.Value;
             var candidateIds = await adapter.DiscoverCandidateTasksAsync(source, scope, effectiveTimestampUtc, token);
-            var extraIds = candidateIds.Except(initialTaskIds).Order().ToArray();
-            if (extraIds.Length > 0)
-            {
-                await source.Database.ExecuteSqlInterpolatedAsync($"""
-                    SELECT "Id" FROM "TaskRequests" WHERE "Id" = ANY({extraIds}) ORDER BY "Id" FOR NO KEY UPDATE
-                    """, token);
-                candidateIds = await adapter.DiscoverCandidateTasksAsync(source, scope, effectiveTimestampUtc, token);
-            }
+            // A new candidate may belong to a workspace we never locked. Retry with a
+            // fresh discovery rather than widening the source lock set after task locks.
+            if (candidateIds.Except(initialTaskIds).Any())
+                throw new InvalidOperationException("The dataset scope changed during build. Retry the build.");
 
             await LockTargetTasksAsync(targetTx, candidateIds, token);
             checkpointsByTask = await CaptureCheckpointsForTasksAsync(source, targetTx, scope, candidateIds, token);
@@ -145,9 +144,10 @@ public sealed class DatasetLineageStore
                 effectiveTimestampUtc,
                 checkpointsByTask,
                 key,
-                restrictToCheckpointEvents: existingCheckpointId.HasValue,
                 token);
         }
+        if (evaluation.HasUnpinnedTargetEvidence)
+            throw new InvalidOperationException("The dataset has unpinned evidence. Capture a fresh checkpoint and retry.");
 
         var orderedCheckpoints = checkpointsByTask.Values
             .OrderBy(c => c.TaskKey, StringComparer.Ordinal)
@@ -314,14 +314,14 @@ public sealed class DatasetLineageStore
              providedEnvelope.DatasetBuildId != providedEnvelope.Manifest.DatasetBuildId ||
              providedEnvelope.DatasetBuildId != resolvedId))
         {
-            return FailResult(resolvedId, providedEnvelope.DatasetContractVersion, providedEnvelope.KnowledgeCheckpointId,
+            return FailResult(resolvedId, null, null,
                 null, null, DatasetVerificationStatus.Invalidated, "manifest_tampered",
                 new(null, null, null, null, null, null, null, null, null, null));
         }
 
         var outcome = await ExecuteVerificationAndReconstructionAsync<CreationDelayRow>(
             scope, resolvedId, providedEnvelope, includeRows: false, ct);
-        return outcome.Verification;
+        return WithoutUnverifiedEvidence(outcome.Verification);
     }
 
     public async Task<DatasetLineageReadResult<CreationDelayRow>> ReadCreationDelayAsync(
@@ -341,7 +341,7 @@ public sealed class DatasetLineageStore
              providedEnvelope.DatasetBuildId != providedEnvelope.Manifest.DatasetBuildId ||
              providedEnvelope.DatasetBuildId != resolvedId))
         {
-            var invalid = FailResult(resolvedId, providedEnvelope.DatasetContractVersion, providedEnvelope.KnowledgeCheckpointId,
+            var invalid = FailResult(resolvedId, null, null,
                 null, null, DatasetVerificationStatus.Invalidated, "manifest_tampered",
                 new(null, null, null, null, null, null, null, null, null, null));
             throw new DatasetLineageException(invalid, "The dataset lineage manifest is invalid or tampered.");
@@ -353,7 +353,7 @@ public sealed class DatasetLineageStore
         if (!outcome.Verification.IsVerified || outcome.Manifest is null || outcome.Rows is null)
         {
             throw new DatasetLineageException(
-                outcome.Verification,
+                WithoutUnverifiedEvidence(outcome.Verification),
                 $"Dataset build {resolvedId} cannot be read ({outcome.Verification.VerificationStatus}: {outcome.Verification.InvalidationReason}).");
         }
 
@@ -550,6 +550,15 @@ public sealed class DatasetLineageStore
                         SummariesValid: null)), null, null);
             }
 
+            var linksById = persisted.LinkedCheckpoints.ToDictionary(c => c.CheckpointId);
+            if (persisted.LinkedCheckpoints.Any(c => c.TaskKey != DatasetCanonicalHash.SignId(key, "task", c.SourceTaskId)) ||
+                persisted.Rows.Any(r => !linksById.TryGetValue(r.Provenance.KnowledgeCheckpointId, out var link) ||
+                    r.SourceTaskId != link.SourceTaskId))
+            {
+                return (FailResult(datasetBuildId, null, null, null, null, DatasetVerificationStatus.ContentMismatch,
+                    "row_provenance_mismatch", new(true, false, null, null, null, null, true, null, null, null)), null, null);
+            }
+
             if (providedEnvelope is not null)
             {
                 if (!DatasetCanonicalHash.VerifyManifestSignature(key, providedEnvelope.Manifest, providedEnvelope.Signature) ||
@@ -593,8 +602,18 @@ public sealed class DatasetLineageStore
                         new(true, null, ConsentAndScopeValid: false, null, null, null, true, null, null, null)), null, null);
                 }
 
-                // Evaluate reproducibility against the validly signed envelope claims while keeping persisted checkpoints/anchors.
-                manifest = providedEnvelope.Manifest;
+                // A valid HMAC authenticates the supplied claims, but the persisted build ID
+                // binds exactly one manifest. Recompute that manifest, never a hybrid.
+                if (!string.Equals(persisted.Signature, providedEnvelope.Signature, StringComparison.OrdinalIgnoreCase))
+                {
+                    var countChanged = providedEnvelope.Manifest.RowCount != manifest.RowCount;
+                    var hashChanged = providedEnvelope.Manifest.DatasetContentHash != manifest.DatasetContentHash;
+                    return (FailResult(datasetBuildId, null, null, null, null,
+                        countChanged || hashChanged ? DatasetVerificationStatus.ContentMismatch : DatasetVerificationStatus.Invalidated,
+                        countChanged ? "row_count_mismatch" : hashChanged ? "dataset_content_hash_mismatch" : "manifest_tampered",
+                        new(true, null, null, null, null, null, true, hashChanged ? false : null,
+                            countChanged ? false : null, null)), null, null);
+                }
             }
 
             if (!adapters.TryGetValue(manifest.DatasetContractVersion, out var boxedAdapter) ||
@@ -800,21 +819,11 @@ public sealed class DatasetLineageStore
                         new(true, CheckpointValid: false, ConsentAndScopeValid: true, null, null, null, true, null, null, null)), null, null);
                 }
 
-                var rawMembers = (cpRow.HasRevokedTaskReceipt, Items: rawMembersByCpId[linked.CheckpointId].ToArray());
-                if (rawMembers.HasRevokedTaskReceipt)
-                {
-                    return (FailResult(
-                        datasetBuildId,
-                        manifest.DatasetContractVersion,
-                        manifest.KnowledgeCheckpointId,
-                        null,
-                        null,
-                        DatasetVerificationStatus.Invalidated,
-                        "consent_revoked",
-                        new(true, false, ConsentAndScopeValid: false, false, false, null, true, null, null, null)), null, null);
-                }
+                // Purge receipt time is delivery time. The source epoch and surviving
+                // membership are the evidence for this particular checkpoint.
+                var rawMembers = rawMembersByCpId[linked.CheckpointId].ToArray();
 
-                if (rawMembers.Items.Length < linked.PinnedEventCount)
+                if (rawMembers.Length < linked.PinnedEventCount)
                 {
                     return (FailResult(
                         datasetBuildId,
@@ -827,7 +836,7 @@ public sealed class DatasetLineageStore
                         new(true, false, true, SourceEventMembershipValid: false, EventMembershipHashValid: false, null, true, null, null, null)), null, null);
                 }
 
-                if (rawMembers.Items.Length > linked.PinnedEventCount)
+                if (rawMembers.Length > linked.PinnedEventCount)
                 {
                     return (FailResult(
                         datasetBuildId,
@@ -840,7 +849,7 @@ public sealed class DatasetLineageStore
                         new(true, false, true, SourceEventMembershipValid: false, EventMembershipHashValid: false, null, true, null, null, null)), null, null);
                 }
 
-                if (rawMembers.Items.Any(m => m.SchemaVersion != DatasetLineageVersions.EventSchemaVersion))
+                if (rawMembers.Any(m => m.SchemaVersion != DatasetLineageVersions.EventSchemaVersion))
                 {
                     return (FailResult(
                         datasetBuildId,
@@ -853,7 +862,7 @@ public sealed class DatasetLineageStore
                         new(false, false, true, true, null, null, true, null, null, null)), null, null);
                 }
 
-                var memberIds = rawMembers.Items.Select(m => m.EventId).Order().ToArray();
+                var memberIds = rawMembers.Select(m => m.EventId).Order().ToArray();
                 var memberSetHash = DatasetCanonicalHash.ComputeEventMembershipHash(memberIds);
                 if (memberSetHash != linked.PinnedEventSetSha256)
                 {
@@ -872,7 +881,7 @@ public sealed class DatasetLineageStore
                 string checkpointPayloadHash;
                 try
                 {
-                    canonicalEvents = rawMembers.Items
+                    canonicalEvents = rawMembers
                         .Select(m => new DatasetCanonicalHash.CanonicalSourceEvent(
                             m.EventId, m.EventType, m.SchemaVersion, m.AggregateType,
                             m.OccurredAtUtc, m.CorrelationId, m.CausationId, m.PayloadJson))
@@ -905,7 +914,7 @@ public sealed class DatasetLineageStore
                         new(true, true, true, true, true, SourcePayloadHashValid: false, true, null, null, null)), null, null);
                 }
 
-                if (rawMembers.Items.Any(m => !m.HasValidReceipt || !m.HasValidScope || m.AvailableAtUtc > liveCheckpoint.KnowledgeCutoffUtc))
+                if (rawMembers.Any(m => !m.HasValidReceipt || !m.HasValidScope || m.AvailableAtUtc > liveCheckpoint.KnowledgeCutoffUtc))
                 {
                     return (FailResult(
                         datasetBuildId,
@@ -921,7 +930,7 @@ public sealed class DatasetLineageStore
                 CheckpointEvent[] parsedEvents;
                 try
                 {
-                    parsedEvents = rawMembers.Items
+                    parsedEvents = rawMembers
                         .Select(m =>
                         {
                             var env = new ClaimedEvent(
@@ -1039,7 +1048,6 @@ public sealed class DatasetLineageStore
                     effectiveTimestampUtc,
                     verifiedCheckpointsByTask,
                     key,
-                    restrictToCheckpointEvents: false,
                     token);
             }
 
@@ -1202,6 +1210,11 @@ public sealed class DatasetLineageStore
                 "unsupported_event_schema_version",
                 new(false, null, null, null, null, null, false, null, null, null)), null, null);
         }
+        catch (JsonException)
+        {
+            return (FailResult(datasetBuildId, null, null, null, null, DatasetVerificationStatus.ContentMismatch,
+                "manifest_tampered", new(null, null, null, null, null, null, null, null, null, null)), null, null);
+        }
         catch (PostgresException ex) when (ex.SqlState is "42P01" or "3F000" or "42703")
         {
             return (FailResult(
@@ -1289,14 +1302,13 @@ public sealed class DatasetLineageStore
         }
 
         var rawMembers = await ReadRawCheckpointMembersAsync(targetTx, checkpoint, ct);
-        if (rawMembers.HasRevokedTaskReceipt ||
-            rawMembers.Items.Length != checkpoint.EventCount ||
-            rawMembers.Items.Any(m => !m.HasValidReceipt || !m.HasValidScope || m.AvailableAtUtc > checkpoint.KnowledgeCutoffUtc))
+        if (rawMembers.Length != checkpoint.EventCount ||
+            rawMembers.Any(m => !m.HasValidReceipt || !m.HasValidScope || m.AvailableAtUtc > checkpoint.KnowledgeCutoffUtc))
         {
             throw new InvalidOperationException("The knowledge checkpoint or its event evidence is unavailable in this scope.");
         }
 
-        var parsed = rawMembers.Items
+        var parsed = rawMembers
             .Select(m =>
             {
                 var env = new ClaimedEvent(
@@ -1316,7 +1328,7 @@ public sealed class DatasetLineageStore
             throw new InvalidOperationException("The knowledge checkpoint or its event evidence is unavailable in this scope.");
         }
 
-        var canonicalEvents = rawMembers.Items
+        var canonicalEvents = rawMembers
             .Select(m => new DatasetCanonicalHash.CanonicalSourceEvent(
                 m.EventId, m.EventType, m.SchemaVersion, m.AggregateType,
                 m.OccurredAtUtc, m.CorrelationId, m.CausationId, m.PayloadJson))
@@ -1853,21 +1865,11 @@ public sealed class DatasetLineageStore
         bool HasValidReceipt,
         bool HasValidScope);
 
-    private static async Task<(bool HasRevokedTaskReceipt, RawCheckpointMember[] Items)> ReadRawCheckpointMembersAsync(
+    private static async Task<RawCheckpointMember[]> ReadRawCheckpointMembersAsync(
         NpgsqlTransaction tx,
         KnowledgeCheckpoint checkpoint,
         CancellationToken ct)
     {
-        await using var revokedCmd = new NpgsqlCommand("""
-            SELECT EXISTS (
-                SELECT 1 FROM analytics.event_receipts
-                WHERE disposition = 'revoked' AND revoked_task_id = @task AND recorded_at_utc >= @created_at
-            )
-            """, tx.Connection, tx);
-        revokedCmd.Parameters.AddWithValue("task", checkpoint.Scope.TaskId);
-        revokedCmd.Parameters.AddWithValue("created_at", checkpoint.CreatedAtUtc);
-        var hasRevoked = (bool)(await revokedCmd.ExecuteScalarAsync(ct))!;
-
         await using var cmd = new NpgsqlCommand("""
             SELECT e.event_id, e.event_type, e.schema_version, e.aggregate_type, e.aggregate_id,
                 e.occurred_at_utc, e.correlation_id, e.causation_id, e.source_sequence_no,
@@ -1909,14 +1911,13 @@ public sealed class DatasetLineageStore
                 reader.GetBoolean(13),
                 reader.GetBoolean(14)));
         }
-        return (hasRevoked, items.ToArray());
+        return items.ToArray();
     }
 
     private sealed record BatchCheckpointRow(
         int RequesterUserId,
         int SourceTaskId,
         int? WorkspaceId,
-        bool HasRevokedTaskReceipt,
         KnowledgeCheckpoint Checkpoint);
 
     private static async Task<(Dictionary<Guid, BatchCheckpointRow> Checkpoints, ILookup<Guid, RawCheckpointMember> Members)>
@@ -1937,12 +1938,7 @@ public sealed class DatasetLineageStore
             SELECT kc.checkpoint_id, kc.requester_user_id, kc.source_task_id, kc.workspace_id,
                 kc.created_at_utc, kc.knowledge_cutoff_utc, kc.consent_epoch_sha256,
                 kc.event_set_sha256, kc.content_sha256, kc.event_count,
-                kc.event_schema_version, kc.projection_version, kc.has_source_task_snapshot,
-                EXISTS (
-                    SELECT 1 FROM analytics.event_receipts r
-                    WHERE r.disposition = 'revoked' AND r.revoked_task_id = kc.source_task_id
-                      AND r.recorded_at_utc >= kc.created_at_utc
-                )
+                kc.event_schema_version, kc.projection_version, kc.has_source_task_snapshot
             FROM analytics.knowledge_checkpoints kc
             WHERE kc.checkpoint_id = ANY(@ids)
             """, tx.Connection, tx))
@@ -1967,7 +1963,7 @@ public sealed class DatasetLineageStore
                     reader.GetInt32(10),
                     reader.GetInt32(11),
                     reader.GetBoolean(12));
-                checkpoints[id] = new BatchCheckpointRow(reqUser, srcTask, ws, reader.GetBoolean(13), cp);
+                checkpoints[id] = new BatchCheckpointRow(reqUser, srcTask, ws, cp);
             }
         }
 
@@ -2060,6 +2056,17 @@ public sealed class DatasetLineageStore
             VerificationStatus: status,
             InvalidationReason: reason,
             Checks: checks);
+
+    private static DatasetLineageVerificationResult WithoutUnverifiedEvidence(DatasetLineageVerificationResult result) =>
+        result.IsVerified ? result : result with
+        {
+            DatasetContractVersion = null,
+            KnowledgeCheckpointId = null,
+            DatasetContentHash = null,
+            RecomputedContentHash = null,
+            RowCount = null,
+            RecomputedRowCount = null
+        };
 
     private static void ValidateScopeFormat(CreationDelayScope scope)
     {

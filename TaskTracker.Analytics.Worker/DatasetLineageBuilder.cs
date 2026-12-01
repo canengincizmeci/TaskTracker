@@ -66,7 +66,6 @@ internal interface IDatasetLineageAdapter<TRow>
         DateTime timestampUtc,
         IReadOnlyDictionary<int, VerifiedTaskCheckpoint> checkpointsByTask,
         ReadOnlyMemory<byte> key,
-        bool restrictToCheckpointEvents,
         CancellationToken ct);
 }
 
@@ -122,7 +121,6 @@ internal sealed class CreationDelayLineageAdapter(WorkerConnections connections)
         DateTime cutoffUtc,
         IReadOnlyDictionary<int, VerifiedTaskCheckpoint> checkpointsByTask,
         ReadOnlyMemory<byte> key,
-        bool restrictToCheckpointEvents,
         CancellationToken ct)
     {
         var candidateTasks = await CreationDelayDataset.AuthorizedTasks(source, scope)
@@ -174,15 +172,10 @@ internal sealed class CreationDelayLineageAdapter(WorkerConnections connections)
                 .ToHashSet();
 
             var liveTaskEvidence = liveTarget[task.Id].ToArray();
-            if (!restrictToCheckpointEvents &&
-                liveTaskEvidence.Any(e => e.HasTaskScope && e.HasMatchingReceipt && !pinnedIds.Contains(e.Event.EventId)))
+            if (liveTaskEvidence.Any(e => e.HasTaskScope && e.HasMatchingReceipt && !pinnedIds.Contains(e.Event.EventId)))
             {
                 hasUnpinnedTargetEvidence = true;
             }
-
-            var effectiveEvidence = restrictToCheckpointEvents
-                ? liveTaskEvidence.Where(e => pinnedIds.Contains(e.Event.EventId)).ToArray()
-                : liveTaskEvidence;
 
             var taskKey = DatasetCanonicalHash.SignId(key.Span, "task", task.Id);
             var evaluation = CreationDelayLabels.Evaluate(
@@ -192,7 +185,7 @@ internal sealed class CreationDelayLineageAdapter(WorkerConnections connections)
                 cutoffUtc,
                 snapshots.GetValueOrDefault(task.Id),
                 history[task.Id].ToArray(),
-                effectiveEvidence);
+                liveTaskEvidence);
 
             if (evaluation.Example is not { } example)
             {
