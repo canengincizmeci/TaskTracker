@@ -43,5 +43,12 @@ public sealed class AnalyticsOutboxMessageConfiguration : IEntityTypeConfigurati
             .HasFilter("\"ProcessingStatus\" = 'processing'").HasDatabaseName("IX_AnalyticsOutboxMessages_Processing");
         builder.HasIndex(x => x.SequenceNo)
             .HasFilter("\"ProcessingStatus\" = 'failed'").HasDatabaseName("IX_AnalyticsOutboxMessages_Failed");
+        builder.HasIndex(x => new { x.ProcessedAtUtc, x.SequenceNo })
+            .HasFilter(AnalyticsOutboxMessage.RetentionCandidatePredicate)
+            .HasDatabaseName("IX_AnalyticsOutboxMessages_Retention");
+        builder.HasIndex(x => new { x.ProcessingStatus, x.OccurredAtUtc })
+            .IncludeProperties(x => x.EventType)
+            .HasFilter("\"ProcessingStatus\" IN ('pending', 'processing', 'awaiting_consent', 'failed')")
+            .HasDatabaseName("IX_AnalyticsOutboxMessages_Backlog");
     }
 }

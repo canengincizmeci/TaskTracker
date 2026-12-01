@@ -3,6 +3,13 @@ namespace TaskTracker.Core.Entities.Concrete;
 /// <summary>A persisted domain event. SequenceNo is allocated before commit and is not a commit cursor.</summary>
 public sealed class AnalyticsOutboxMessage : IEntity
 {
+    // Retain every transition used by the consent epoch or awaiting-consent wake-up logic.
+    public const string RetentionCandidatePredicate = """
+        "ProcessingStatus" IN ('delivered', 'suppressed') AND "ProcessedAtUtc" IS NOT NULL
+        AND "SourceType" NOT IN ('TaskMlConsentEvents', 'TaskCollaborativeMlConsentEvents', 'WorkspaceMembers')
+        AND "EventType" NOT IN ('task.activity.TaskDeleted', 'task.activity.ParticipantRemoved', 'task.activity.InvitationAccepted', 'task.activity.InvitationRejected', 'task.activity.InvitationCancelled', 'task.ml_consent.granted', 'task.ml_consent.revoked', 'task.collaborative_ml_consent.granted', 'task.collaborative_ml_consent.revoked', 'task.consent_scope.invalidated')
+        """;
+
     public long SequenceNo { get; init; }
     public Guid EventId { get; init; }
     public required string EventType { get; init; }

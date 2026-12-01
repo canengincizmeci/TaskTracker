@@ -129,6 +129,16 @@ namespace TaskTracker.Core.Migrations
                         .HasDatabaseName("IX_AnalyticsOutboxMessages_Pending")
                         .HasFilter("\"ProcessingStatus\" = 'pending'");
 
+                    b.HasIndex("ProcessedAtUtc", "SequenceNo")
+                        .HasDatabaseName("IX_AnalyticsOutboxMessages_Retention")
+                        .HasFilter("\"ProcessingStatus\" IN ('delivered', 'suppressed') AND \"ProcessedAtUtc\" IS NOT NULL\nAND \"SourceType\" NOT IN ('TaskMlConsentEvents', 'TaskCollaborativeMlConsentEvents', 'WorkspaceMembers')\nAND \"EventType\" NOT IN ('task.activity.TaskDeleted', 'task.activity.ParticipantRemoved', 'task.activity.InvitationAccepted', 'task.activity.InvitationRejected', 'task.activity.InvitationCancelled', 'task.ml_consent.granted', 'task.ml_consent.revoked', 'task.collaborative_ml_consent.granted', 'task.collaborative_ml_consent.revoked', 'task.consent_scope.invalidated')");
+
+                    b.HasIndex("ProcessingStatus", "OccurredAtUtc")
+                        .HasDatabaseName("IX_AnalyticsOutboxMessages_Backlog")
+                        .HasFilter("\"ProcessingStatus\" IN ('pending', 'processing', 'awaiting_consent', 'failed')");
+
+                    NpgsqlIndexBuilderExtensions.IncludeProperties(b.HasIndex("ProcessingStatus", "OccurredAtUtc"), new[] { "EventType" });
+
                     b.HasIndex("AggregateType", "AggregateId", "SequenceNo")
                         .HasDatabaseName("IX_AnalyticsOutboxMessages_Aggregate_SequenceNo");
 
