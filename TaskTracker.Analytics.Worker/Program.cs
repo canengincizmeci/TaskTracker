@@ -8,13 +8,16 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
 using TaskTracker.Analytics.Worker;
 
-if (args is ["creation-delay" or "event-prefix" or "process-projection" or "temporal-features", ..])
+if (args is ["creation-delay" or "dataset-lineage" or "event-prefix" or "process-projection" or "temporal-features", ..])
 {
     using var cancellation = new CancellationTokenSource();
     Console.CancelKeyPress += (_, signal) => { signal.Cancel = true; cancellation.Cancel(); };
-    Environment.ExitCode = args[0] == "creation-delay"
-        ? await CreationDelayCommand.RunAsync(args, cancellation.Token)
-        : await EventPrefixCommand.RunAsync(args, cancellation.Token);
+    Environment.ExitCode = args[0] switch
+    {
+        "creation-delay" => await CreationDelayCommand.RunAsync(args, cancellation.Token),
+        "dataset-lineage" => await DatasetLineageCommand.RunAsync(args, cancellation.Token),
+        _ => await EventPrefixCommand.RunAsync(args, cancellation.Token)
+    };
     return;
 }
 
