@@ -38,10 +38,20 @@ RUN dotnet ef migrations bundle \
         --target-runtime linux-x64 \
         --output /app/efbundle
 
-FROM ${DOTNET_RUNTIME_IMAGE} AS migrations
+FROM ${DOTNET_RUNTIME_IMAGE} AS runtime-base
 
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends libgssapi-krb5-2 \
+# Use HTTPS for the official Ubuntu Deb822 sources while preserving suites and signing keys.
+RUN if [ -f /etc/apt/sources.list.d/ubuntu.sources ]; then \
+        sed -Ei 's#^(URIs:[[:blank:]]+)http://((archive|security|ports)\.ubuntu\.com/)#\1https://\2#' \
+            /etc/apt/sources.list.d/ubuntu.sources; \
+    fi
+
+FROM runtime-base AS migrations
+
+RUN apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15 \
+        update --error-on=any \
+    && apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15 \
+        install -y --no-install-recommends libgssapi-krb5-2 \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
@@ -53,10 +63,12 @@ USER $APP_UID
 
 ENTRYPOINT ["./efbundle"]
 
-FROM ${DOTNET_RUNTIME_IMAGE} AS runtime
+FROM runtime-base AS runtime
 
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends curl \
+RUN apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15 \
+        update --error-on=any \
+    && apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15 \
+        install -y --no-install-recommends curl \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
