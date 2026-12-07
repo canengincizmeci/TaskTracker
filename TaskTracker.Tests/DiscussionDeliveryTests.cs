@@ -23,6 +23,34 @@ namespace TaskTracker.Tests;
 
 public class DiscussionDeliveryTests
 {
+    [Fact]
+    public async Task Fresh_atomic_delivery_rejects_limits_and_unrelated_actor_before_opening_content()
+    {
+        using var database = new TestDatabase();
+        await using var db = database.CreateContext();
+        await SeedPersonalAsync(db, null);
+        var store = new RecordingStore();
+        var request = Form(null, Guid.NewGuid(), new UnopenedFile());
+        Assert.Equal(413, Status(await Controller(db, 1, store, options: new() { MaxFileSizeBytes = 4 })
+            .DeliverDiscussionMessage(1, request, default)));
+        Assert.IsType<ForbidResult>(await Controller(db, 3, store).DeliverDiscussionMessage(1, request, default));
+        Assert.Empty(store.Files);
+        Assert.Empty(await db.TaskAttachments.ToListAsync());
+        Assert.Empty(await db.TaskMessages.ToListAsync());
+    }
+
+    private sealed class UnopenedFile : IFormFile
+    {
+        public string ContentType => "text/plain";
+        public string ContentDisposition => "form-data";
+        public IHeaderDictionary Headers { get; } = new HeaderDictionary();
+        public long Length => 5;
+        public string Name => "files";
+        public string FileName => "fixture.txt";
+        public Stream OpenReadStream() => throw new InvalidOperationException("A rejected file must not be opened.");
+        public void CopyTo(Stream target) => throw new InvalidOperationException();
+        public Task CopyToAsync(Stream target, CancellationToken cancellationToken = default) => throw new InvalidOperationException();
+    }
     [Theory]
     [InlineData("Message text", 0)]
     [InlineData(null, 1)]

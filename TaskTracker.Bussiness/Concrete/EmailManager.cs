@@ -1,10 +1,11 @@
-﻿using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Configuration;
 using System;
 using System.Collections.Generic;
 using System.Net;
 using System.Net.Mail;
 using System.Text;
 using TaskTracker.Bussiness.Abstract;
+using TaskTracker.Core.Localization;
 
 namespace TaskTracker.Bussiness.Concrete
 {
@@ -25,14 +26,20 @@ namespace TaskTracker.Bussiness.Concrete
             _fromEmail = configuration["Smtp:FromEmail"]!;
         }
 
-        public async Task SendTaskShareInvitationEmailAsync(string email, string taskTitle, string inviterUsername, string invitationUrl)
+        public Task SendTaskShareInvitationEmailAsync(string email, string taskTitle, string inviterUsername, string invitationUrl) =>
+            SendTaskShareInvitationEmailAsync(email, taskTitle, inviterUsername, invitationUrl, CancellationToken.None);
+
+        public async Task SendTaskShareInvitationEmailAsync(string email, string taskTitle, string inviterUsername,
+            string invitationUrl, CancellationToken cancellationToken, string? language = null)
         {
             using var client = CreateClient();
 
             using var message = new MailMessage(_fromEmail, email)
             {
-                Subject = "TaskTracker - New Task Invitation",
-                Body = $@"
+                Subject = ApplicationLanguage.IsTurkish(language) ? "TaskTracker - Yeni görev daveti" : "TaskTracker - New Task Invitation",
+                Body = ApplicationLanguage.IsTurkish(language)
+                    ? $"Merhaba,\n\n{inviterUsername} sizi bir görevde iş birliği yapmaya davet etti.\n\nGörev: {taskTitle}\n\nDaveti inceleyin: {invitationUrl}\n\nBu davetin süresi dolabilir.\n\nTaskTracker"
+                    : $@"
                         Hello,
 
                         {inviterUsername} invited you to collaborate on a task.
@@ -48,38 +55,50 @@ namespace TaskTracker.Bussiness.Concrete
 
                         TaskTracker
                         ",
+                SubjectEncoding = Encoding.UTF8,
+                BodyEncoding = Encoding.UTF8,
+                IsBodyHtml = false
+            };
+
+            await client.SendMailAsync(message, cancellationToken);
+        }
+
+        public Task SendVerificationCodeAsync(string email, string code) => SendVerificationCodeAsync(email, code, null);
+
+        public async Task SendVerificationCodeAsync(string email, string code, string? language)
+        {
+            using var client = CreateClient();
+
+            using var message = new MailMessage(_fromEmail, email)
+            {
+                Subject = ApplicationLanguage.IsTurkish(language) ? "Doğrulama kodunuz" : "Your verification code",
+                Body = ApplicationLanguage.IsTurkish(language) ? $"Doğrulama kodunuz: {code}" : $"Your verification code is: {code}",
+                SubjectEncoding = Encoding.UTF8,
+                BodyEncoding = Encoding.UTF8,
                 IsBodyHtml = false
             };
 
             await client.SendMailAsync(message);
         }
 
-        public async Task SendVerificationCodeAsync(string email, string code)
+        public Task SendPasswordResetCodeAsync(string email, string code) => SendPasswordResetCodeAsync(email, code, null);
+
+        public async Task SendPasswordResetCodeAsync(string email, string code, string? language)
         {
             using var client = CreateClient();
 
             using var message = new MailMessage(_fromEmail, email)
             {
-                Subject = "Your verification code",
-                Body = $"Your verification code is: {code}",
-                IsBodyHtml = false
-            };
-
-            await client.SendMailAsync(message);
-        }
-
-        public async Task SendPasswordResetCodeAsync(string email, string code)
-        {
-            using var client = CreateClient();
-
-            using var message = new MailMessage(_fromEmail, email)
-            {
-                Subject = "TaskTracker - Password reset code",
-                Body = $@"Your password reset code is: {code}
+                Subject = ApplicationLanguage.IsTurkish(language) ? "TaskTracker - Parola sıfırlama kodu" : "TaskTracker - Password reset code",
+                Body = ApplicationLanguage.IsTurkish(language)
+                    ? $"Parola sıfırlama kodunuz: {code}\n\nBu kodun geçerlilik süresi 10 dakikadır.\n\nParola sıfırlama isteğinde bulunmadıysanız bu e-postayı yok sayabilirsiniz."
+                    : $@"Your password reset code is: {code}
 
 This code expires in 10 minutes.
 
 If you did not request a password reset, you can ignore this email.",
+                SubjectEncoding = Encoding.UTF8,
+                BodyEncoding = Encoding.UTF8,
                 IsBodyHtml = false
             };
 
