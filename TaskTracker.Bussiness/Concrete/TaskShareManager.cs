@@ -1,9 +1,9 @@
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using Microsoft.EntityFrameworkCore.Storage;
 using TaskTracker.Bussiness.Abstract;
 using TaskTracker.Bussiness.Constanst;
+using TaskTracker.Bussiness.ValidationRules.FluentValidation;
 using TaskTracker.Core.DataAccess.EfCore.UnitOfWork;
 using TaskTracker.Core.Entities.Concrete;
 using TaskTracker.Core.Utilities.Enums;
@@ -15,10 +15,11 @@ using TaskStatus = TaskTracker.Core.Utilities.Enums.TaskStatus;
 namespace TaskTracker.Bussiness.Concrete;
 
 public class TaskShareManager(IUnitOfWork unitOfWork, ITaskShareDal taskShareDal,
-    ICurrentUserService currentUserService, IEmailService emailService,
-    INotificationService notificationService, IConfiguration configuration,
+    ICurrentUserService currentUserService, ITaskInvitationOutbox invitationOutbox,
+    INotificationService notificationService,
     ILogger<TaskShareManager> logger, ITaskActivityWriter activityWriter,
-    ITaskCollaborationService collaborationService, IIdentityNormalizer identityNormalizer, ISubTaskDal subTaskDal)
+    ITaskCollaborationService collaborationService, IIdentityNormalizer identityNormalizer, ISubTaskDal subTaskDal,
+    IProductAnalyticsService? productAnalytics = null)
     : ITaskShareService
 {
     private const string TaskUnavailable = "This task is inactive or completed/cancelled and cannot receive participants.";
@@ -43,9 +44,10 @@ public class TaskShareManager(IUnitOfWork unitOfWork, ITaskShareDal taskShareDal
     private async Task<IResult> RespondAsync(int invitationId, bool accept, string? responseMessage,
         string? collaborativeMlConsentPolicyVersion = null)
     {
+        var validation = InputValidators.InvitationResponse.Validate(new() { Accept = accept, ResponseMessage = responseMessage });
+        if (!validation.IsValid) return new InputValidationResult(validation,
+            $"A response may contain at most {TaskShareInvitation.MaxMessageLength} characters.");
         responseMessage = responseMessage?.Trim();
-        if (responseMessage?.Length > TaskShareInvitation.MaxMessageLength)
-            return new ErrorResult($"A response may contain at most {TaskShareInvitation.MaxMessageLength} characters.");
         var invitation = await unitOfWork.GetRepository<TaskShareInvitation>().GetByIdAsync(invitationId);
         if (invitation is null) return new ErrorResult(Messages.InvitationNotFound);
         if (invitation.InvitedUserId != currentUserService.UserId) return new ErrorResult(Messages.AuthorizationDenied);
@@ -77,6 +79,10 @@ public class TaskShareManager(IUnitOfWork unitOfWork, ITaskShareDal taskShareDal
             });
             if (collaborativeMlConsentPolicyVersion is not null)
                 await TaskCollaborativeMlConsentHistory.AddAsync(unitOfWork, task, currentUserService.UserId, true, now, now);
+            if (invitation.Permission >= TaskPermission.Edit)
+                await WorkingAccessEpochWriter.RecordTransitionAsync(unitOfWork, subTaskDal, task,
+                    invitation.InvitedUserId, TaskWorkingAccessEpoch.InvitationAccepted, now, closesEpoch: false,
+                    "TaskShareInvitations", invitation.Id);
         }
         invitation.Status = target;
         invitation.RespondedAt = now;
@@ -91,7 +97,24 @@ public class TaskShareManager(IUnitOfWork unitOfWork, ITaskShareDal taskShareDal
             await collaborationService.PublishTaskChangedAsync(task.Id);
             if (task.OwnerId != currentUserService.UserId)
                 await TryTaskNotification(task.OwnerId, accept ? "Invitation accepted" : "Invitation rejected",
-                    $"A collaborator {(accept ? "accepted" : "rejected")} the invitation to '{task.Title}'.", task.Id);
+                    $"A collaborator {(accept ? "accepted" : "rejected")} the invitation to '{task.Title}'.", task,
+                    accept ? "task_invitation_accepted_v1" : "task_invitation_rejected_v1");
+            if (productAnalytics is not null)
+            {
+                await productAnalytics.EmitAuthoritativeAsync(
+                    accept ? "invitation_accepted" : "invitation_rejected",
+                    currentUserService.UserId,
+                    null,
+                    new Dictionary<string, string?> { ["taskId"] = task.Id.ToString(), ["invitationId"] = invitation.Id.ToString() });
+                if (accept)
+                {
+                    await productAnalytics.EmitAuthoritativeAsync(
+                        "participant_added",
+                        currentUserService.UserId,
+                        null,
+                        new Dictionary<string, string?> { ["taskId"] = task.Id.ToString() });
+                }
+            }
         }
         return result;
     }
@@ -227,17 +250,19 @@ public class TaskShareManager(IUnitOfWork unitOfWork, ITaskShareDal taskShareDal
 
     public async Task<IResult> InviteUserToTask(InviteUserToTaskDto dto)
     {
-        dto.Message = dto.Message?.Trim();
-        if (dto.Message?.Length > TaskShareInvitation.MaxMessageLength)
-            return new ErrorResult($"An invitation message may contain at most {TaskShareInvitation.MaxMessageLength} characters.");
         var task = await unitOfWork.GetRepository<TaskRequest>().GetByIdAsync(dto.TaskRequestId);
         if (task is null) return new ErrorResult(Messages.DataNotFound);
         if (task.OwnerId != currentUserService.UserId) return new ErrorResult(Messages.AuthorizationDenied);
         if (task.WorkspaceId.HasValue) return new ConflictResult(WorkspaceTaskSharingUnavailable);
         if (!CanJoin(task)) return new ErrorResult(TaskUnavailable);
-        if (dto.Permission is not (TaskPermission.View or TaskPermission.Edit))
-            return new ErrorResult("Choose View or Edit access.");
-        if (string.IsNullOrWhiteSpace(dto.Username)) return new ErrorResult("Username is required.");
+        var validation = InputValidators.TaskInvitation.Validate(dto);
+        if (!validation.IsValid) return new InputValidationResult(validation, validation.Errors[0].PropertyName switch
+        {
+            nameof(dto.Permission) => "Choose View or Edit access.",
+            nameof(dto.Username) => "Username is required.",
+            _ => $"An invitation message may contain at most {TaskShareInvitation.MaxMessageLength} characters."
+        });
+        var message = dto.Message?.Trim();
         var users = unitOfWork.GetRepository<User>();
         var normalizedUserName = identityNormalizer.NormalizeUserName(dto.Username);
         var user = await users.GetAsync(x => x.NormalizedUserName == normalizedUserName);
@@ -257,15 +282,25 @@ public class TaskShareManager(IUnitOfWork unitOfWork, ITaskShareDal taskShareDal
             TaskRequestId = task.Id, InvitedUserId = user.Id, InvitedByUserId = inviter.Id,
             Permission = dto.Permission, Status = TaskShareInvitationStatus.Pending,
             CreatedAt = now, ExpiresAt = now.AddDays(7),
-            Message = string.IsNullOrWhiteSpace(dto.Message) ? null : dto.Message
+            Message = string.IsNullOrEmpty(message) ? null : message
         };
         await invitations.AddAsync(invitation);
         var activity = await activityWriter.WriteAsync(task, currentUserService.UserId,
             TaskActivityType.UserInvited, user.Id, invitation);
+        var eventId = await invitationOutbox.EnqueueAsync(invitation);
         var result = await SaveInvitationChange(task, Messages.TaskShareInvitationSent);
         if (!result.Success) return result;
+        logger.LogInformation("Invitation {InvitationId} committed with event {EventId}", invitation.Id, eventId);
         await collaborationService.PublishActivityAsync(activity);
         await collaborationService.PublishTaskChangedAsync(task.Id);
+        if (productAnalytics is not null)
+        {
+            await productAnalytics.EmitAuthoritativeAsync(
+                "invitation_sent",
+                currentUserService.UserId,
+                null,
+                new Dictionary<string, string?> { ["taskId"] = task.Id.ToString(), ["invitationId"] = invitation.Id.ToString() });
+        }
         // Delivery is best effort after commit; it cannot turn a persisted invitation into a failed request.
         try
         {
@@ -275,17 +310,6 @@ public class TaskShareManager(IUnitOfWork unitOfWork, ITaskShareDal taskShareDal
         {
             logger.LogWarning("Notification delivery failed for a persisted invitation.");
         }
-        try
-        {
-            var clientUrl = configuration["ClientApp:BaseUrl"];
-            if (string.IsNullOrWhiteSpace(clientUrl)) clientUrl = "http://localhost:5173";
-            await emailService.SendTaskShareInvitationEmailAsync(user.Email, task.Title, inviter.UserName,
-                $"{clientUrl.TrimEnd('/')}/tasks/invitations/{invitation.Id}");
-        }
-        catch (Exception)
-        {
-            logger.LogWarning("Email delivery failed for a persisted invitation.");
-        }
         return result;
     }
 
@@ -294,6 +318,7 @@ public class TaskShareManager(IUnitOfWork unitOfWork, ITaskShareDal taskShareDal
         var task = await unitOfWork.GetRepository<TaskRequest>().GetByIdAsync(taskId);
         if (task is null || !task.Activity) return new ErrorDataResult<List<OutgoingTaskInvitationDto>>(Messages.DataNotFound);
         if (task.OwnerId != currentUserService.UserId) return new ErrorDataResult<List<OutgoingTaskInvitationDto>>(Messages.AuthorizationDenied);
+        if (task.WorkspaceId.HasValue) return new ConflictDataResult<List<OutgoingTaskInvitationDto>>(WorkspaceTaskSharingUnavailable);
         var invitations = await unitOfWork.GetRepository<TaskShareInvitation>().GetAllAsync(x =>
             x.TaskRequestId == taskId,
             q => q.Include(x => x.InvitedUser));
@@ -347,8 +372,8 @@ public class TaskShareManager(IUnitOfWork unitOfWork, ITaskShareDal taskShareDal
         if (task.WorkspaceId.HasValue) return new ConflictResult(WorkspaceTaskSharingUnavailable);
         if (userId == task.OwnerId) return new ErrorResult("The owner is not a removable participant.");
         if (task.Version != dto.Version) return new ConflictResult(ConcurrentChange);
-        if (dto.Permission is not (TaskPermission.View or TaskPermission.Edit))
-            return new ErrorResult("Choose View or Edit access.");
+        var validation = InputValidators.ParticipantPermission.Validate(dto);
+        if (!validation.IsValid) return new InputValidationResult(validation, "Choose View or Edit access.");
         var share = await taskShareDal.GetAsync(x => x.TaskRequestId == taskId && x.SharedWithUserId == userId);
         if (share is null) return new ErrorResult("Participant not found.");
         if (share.Permission == dto.Permission) return new SuccessResult("Permission is already set.");
@@ -358,12 +383,21 @@ public class TaskShareManager(IUnitOfWork unitOfWork, ITaskShareDal taskShareDal
         if (dto.Permission < TaskPermission.Edit)
         {
             var assignments = await subTaskDal.GetOpenTaskAssignmentsAsync(taskId, userId);
-            if (assignments.Any(x => x.Status == TaskStatus.InReview))
+            if (assignments.Any(x => x.HasPendingReviewFrom(userId)))
                 return new ConflictResult("Working access cannot be reduced while an assigned subtask is under review.");
-            await ReleaseSubTaskResponsibilitiesAsync(assignments);
+            await ReleaseSubTaskResponsibilitiesAsync(assignments, userId);
         }
+        var previousPermission = share.Permission;
         share.Permission = dto.Permission;
         var activityTime = DateTime.UtcNow;
+        if (previousPermission >= TaskPermission.Edit && dto.Permission < TaskPermission.Edit)
+            await WorkingAccessEpochWriter.RecordTransitionAsync(unitOfWork, subTaskDal, task, userId,
+                TaskWorkingAccessEpoch.PermissionDowngraded, activityTime, closesEpoch: true,
+                "TaskShares", share.Id);
+        else if (previousPermission < TaskPermission.Edit && dto.Permission >= TaskPermission.Edit)
+            await WorkingAccessEpochWriter.RecordTransitionAsync(unitOfWork, subTaskDal, task, userId,
+                TaskWorkingAccessEpoch.PermissionUpgraded, activityTime, closesEpoch: false,
+                "TaskShares", share.Id);
         TaskActivity? unassigned = null;
         TaskActivity? resetActivity = null;
         if (task.AssigneeUserId == userId && dto.Permission < TaskPermission.Edit)
@@ -387,7 +421,12 @@ public class TaskShareManager(IUnitOfWork unitOfWork, ITaskShareDal taskShareDal
         await collaborationService.PublishActivityAsync(activity);
         await collaborationService.PublishTaskChangedAsync(task.Id);
         await TryTaskNotification(userId, "Task access changed",
-            $"Your access to '{task.Title}' is now {dto.Permission}.", task.Id);
+            $"Your access to '{task.Title}' is now {dto.Permission}.", task, dto.Permission switch
+            {
+                TaskPermission.View => "task_access_view_v1",
+                TaskPermission.Edit => "task_access_edit_v1",
+                _ => "task_access_manage_v1"
+            });
         return result;
     }
 
@@ -402,13 +441,13 @@ public class TaskShareManager(IUnitOfWork unitOfWork, ITaskShareDal taskShareDal
         if (userId == task.OwnerId) return new ErrorResult("The task owner cannot be removed.");
         if (task.Version != version) return new ConflictResult(ConcurrentChange);
         var assignments = await subTaskDal.GetOpenTaskAssignmentsAsync(taskId, userId);
-        if (assignments.Any(x => x.Status == TaskStatus.InReview))
+        if (assignments.Any(x => x.HasPendingReviewFrom(userId)))
             return new ConflictResult("Access cannot be removed while an assigned subtask is under review.");
         if (task.Status == TaskStatus.InReview)
             return new ErrorResult("Participants cannot be removed while a task is under review.");
         var share = await taskShareDal.GetAsync(x => x.TaskRequestId == taskId && x.SharedWithUserId == userId);
         if (share is null) return new ErrorResult("Participant not found.");
-        await ReleaseSubTaskResponsibilitiesAsync(assignments);
+        await ReleaseSubTaskResponsibilitiesAsync(assignments, userId);
         var activityTime = DateTime.UtcNow;
         TaskActivity? unassigned = null;
         TaskActivity? resetActivity = null;
@@ -425,6 +464,9 @@ public class TaskShareManager(IUnitOfWork unitOfWork, ITaskShareDal taskShareDal
                     toStatus: TaskStatus.Pending, createdAt: activityTime);
         }
         taskShareDal.Delete(share);
+        await WorkingAccessEpochWriter.RecordTransitionAsync(unitOfWork, subTaskDal, task, userId,
+            TaskWorkingAccessEpoch.ParticipantRemoved, activityTime, closesEpoch: true,
+            "TaskShares", share.Id);
         var activity = await activityWriter.WriteAsync(task, currentUserService.UserId,
             TaskActivityType.ParticipantRemoved, userId, createdAt: activityTime);
         var result = await SaveInvitationChange(task, "Participant removed.", transaction);
@@ -436,23 +478,31 @@ public class TaskShareManager(IUnitOfWork unitOfWork, ITaskShareDal taskShareDal
         await collaborationService.PublishActivityAsync(activity);
         await collaborationService.PublishTaskChangedAsync(task.Id);
         await TryTaskNotification(userId, "Removed from task", $"You no longer have access to '{task.Title}'.",
-            task.Id, "/tasks/shared-tasks");
+            task, "task_access_removed_v1", "/tasks/shared-tasks");
+        if (productAnalytics is not null)
+        {
+            await productAnalytics.EmitAuthoritativeAsync(
+                "participant_removed",
+                currentUserService.UserId,
+                null,
+                new Dictionary<string, string?> { ["taskId"] = task.Id.ToString() });
+        }
         return result;
     }
 
-    private async Task ReleaseSubTaskResponsibilitiesAsync(IEnumerable<SubTask> assignments)
+    private async Task ReleaseSubTaskResponsibilitiesAsync(IEnumerable<SubTask> assignments, int userId)
     {
         foreach (var subTask in assignments)
-            await SubTaskActivityWriter.SetAssigneeAsync(unitOfWork, subTask, currentUserService.UserId, null);
+            await SubTaskActivityWriter.ReleaseParticipantAsync(unitOfWork, subTask, currentUserService.UserId, userId);
     }
 
-    private async Task TryTaskNotification(int userId, string title, string message, int taskId,
-        string? redirectUrl = null)
+    private async Task TryTaskNotification(int userId, string title, string message, TaskRequest task,
+        string templateKey, string? redirectUrl = null)
     {
         try
         {
-            await notificationService.CreateTaskNotificationAsync(userId, NotificationType.TaskAccessChanged,
-                title, message, taskId, redirectUrl);
+            await notificationService.CreateTemplatedTaskNotificationAsync(userId, NotificationType.TaskAccessChanged,
+                title, message, task.Id, templateKey, task.Title, redirectUrl: redirectUrl);
         }
         catch (Exception) { logger.LogWarning("Task notification delivery failed."); }
     }

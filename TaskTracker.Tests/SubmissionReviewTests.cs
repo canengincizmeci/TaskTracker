@@ -239,7 +239,7 @@ public class SubmissionReviewTests
         var first = await manager.SubmitAsync(1, new() { Version = 0, Content = "Approved once" }, 2);
         await manager.ReviewAsync(1, first.Data.Id,
             new() { Version = 1, Decision = TaskReviewDecision.Approved }, 1);
-        Assert.True((await manager.ReopenTaskAsync(1, new() { Version = 2 }, 1)).Success);
+        Assert.True((await manager.ReopenTaskAsync(1, new() { Version = 2, Reason = "New cycle" }, 1)).Success);
         Assert.True((await manager.StartTaskAsync(1, new() { Version = 3 }, 2)).Success);
         var second = await manager.SubmitAsync(1, new() { Version = 4, Content = "New cycle" }, 2);
         Assert.Equal(2, second.Data.RevisionNumber);

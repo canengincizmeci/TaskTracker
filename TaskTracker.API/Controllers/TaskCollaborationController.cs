@@ -3,6 +3,8 @@ using Microsoft.AspNetCore.Mvc;
 using TaskTracker.Bussiness.Abstract;
 using TaskTracker.Bussiness.Constanst;
 using TaskTracker.Entities.DTOs;
+using TaskTracker.API.Services;
+using TaskTracker.Core.Utilities.Results;
 
 namespace TaskTracker.API.Controllers
 {
@@ -38,6 +40,7 @@ namespace TaskTracker.API.Controllers
         public async Task<IActionResult> SendMessage(int taskId, CreateTaskMessageDto dto)
         {
             var result = await _collaboration.SendMessageAsync(taskId, _currentUser.UserId, dto.Content);
+            if (result is IInputValidationResult validation) return ValidationResponse.BadRequest(HttpContext, validation.Failures);
             if (result.Success) return Ok(result.Data);
             return result.Message == Messages.AuthorizationDenied
                 ? StatusCode(403, result.Message) : BadRequest(result.Message);

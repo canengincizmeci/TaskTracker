@@ -1,7 +1,6 @@
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
-using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 using TaskTracker.Bussiness.Abstract;
 using TaskTracker.Bussiness.Concrete;
@@ -28,12 +27,6 @@ public class InvitationTests
         }
     }
     private sealed class CurrentUser(int id) : ICurrentUserService { public int UserId => id; }
-    private sealed class Email : IEmailService
-    {
-        public Task SendVerificationCodeAsync(string email, string code) => Task.CompletedTask;
-        public Task SendPasswordResetCodeAsync(string email, string code) => Task.CompletedTask;
-        public Task SendTaskShareInvitationEmailAsync(string email, string title, string user, string url) => Task.CompletedTask;
-    }
     private sealed class Realtime(bool fail) : IRealtimeNotificationService
     {
         public Task SendNotificationAsync(int id, NotificationDto dto) => fail
@@ -43,9 +36,9 @@ public class InvitationTests
     {
         var uow = new UnitOfWork(context);
         var user = new CurrentUser(userId);
-        return new TaskShareManager(uow, new EfTaskShareDal(context), user, new Email(),
+        return new TaskShareManager(uow, new EfTaskShareDal(context), user, new TaskInvitationOutbox(uow),
             new NotificationManager(uow, user, new Realtime(failRealtime), NullLogger<NotificationManager>.Instance),
-            new ConfigurationBuilder().Build(), NullLogger<TaskShareManager>.Instance,
+            NullLogger<TaskShareManager>.Instance,
             new TaskActivityWriter(uow), TaskCollaborationTestServices.Create(context), new IdentityNormalizer(),
             new EfSubTaskDal(context));
     }
@@ -166,6 +159,19 @@ public class InvitationTests
         Assert.Single((await recipient.GetMyPendingInvitationsAsync()).Data);
         Assert.Equal(TaskShareInvitationStatus.Pending, (await context.TaskShareInvitations.FindAsync(1))!.Status);
         Assert.Null((await context.TaskShareInvitations.FindAsync(1))!.RespondedAt);
+    }
+
+    [Fact]
+    public async Task Workspace_owner_cannot_read_legacy_direct_invitation_history()
+    {
+        using var db = new TestDatabase();
+        using var context = db.CreateContext();
+        await Seed(context);
+        var task = await context.TaskRequests.SingleAsync();
+        task.Workspace = new Workspace { Name = "Legacy workspace" };
+        await context.SaveChangesAsync();
+
+        Assert.False((await Manager(context, 1).GetOutgoingInvitationsAsync(task.Id)).Success);
     }
 
     [Fact]
@@ -394,5 +400,80 @@ public class InvitationTests
         Assert.False((await Manager(context).GetParticipantsAsync(1)).Success);
         Assert.Null(Assert.Single((await Manager(context, 1).GetParticipantsAsync(1)).Data).Permission);
         Assert.Empty((await Manager(context).GetMySharedTasksAsync()).Data);
+    }
+
+    [Fact]
+    public void TaskShareController_allows_both_User_and_Admin_roles_on_invitation_and_sharing_endpoints()
+    {
+        var controller = typeof(TaskTracker.API.Controllers.TaskShareController);
+        var methods = new[]
+        {
+            nameof(TaskTracker.API.Controllers.TaskShareController.InviteUserToTask),
+            nameof(TaskTracker.API.Controllers.TaskShareController.AcceptTaskInvitation),
+            nameof(TaskTracker.API.Controllers.TaskShareController.RejectTaskInvitation),
+            nameof(TaskTracker.API.Controllers.TaskShareController.RespondToInvitation),
+            nameof(TaskTracker.API.Controllers.TaskShareController.GetMyPendingInvitationsAsync),
+            nameof(TaskTracker.API.Controllers.TaskShareController.GetInvitation),
+            nameof(TaskTracker.API.Controllers.TaskShareController.GetParticipants),
+            nameof(TaskTracker.API.Controllers.TaskShareController.GetMySharedTasksAsync),
+            nameof(TaskTracker.API.Controllers.TaskShareController.GetSharedTaskDetailsAsync),
+            nameof(TaskTracker.API.Controllers.TaskShareController.GetOutgoingInvitations),
+            nameof(TaskTracker.API.Controllers.TaskShareController.CancelInvitation),
+            nameof(TaskTracker.API.Controllers.TaskShareController.UpdatePermission),
+            nameof(TaskTracker.API.Controllers.TaskShareController.RemoveParticipant)
+        };
+
+        foreach (var methodName in methods)
+        {
+            var method = controller.GetMethod(methodName);
+            Assert.NotNull(method);
+            var attr = Assert.IsType<Microsoft.AspNetCore.Authorization.AuthorizeAttribute>(
+                Attribute.GetCustomAttribute(method!, typeof(Microsoft.AspNetCore.Authorization.AuthorizeAttribute)));
+            var roles = (attr.Roles ?? string.Empty).Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+            Assert.Contains("User", roles);
+            Assert.Contains("Admin", roles);
+        }
+    }
+
+    [Fact]
+    public async Task Recipient_can_view_invitation_before_acceptance_and_unrelated_users_are_blocked()
+    {
+        using var db = new TestDatabase();
+        using var context = db.CreateContext();
+        context.TaskRequests.Add(TestDatabase.Task());
+        await context.SaveChangesAsync();
+
+        // Owner (1) invites recipient (2)
+        var inviteResult = await Manager(context, 1).InviteUserToTask(new()
+        {
+            TaskRequestId = 1,
+            Username = "user2",
+            Permission = TaskPermission.Edit
+        });
+        Assert.True(inviteResult.Success);
+
+        var invitation = await context.TaskShareInvitations.SingleAsync();
+        var outbox = await context.BusinessOutboxMessages.SingleAsync();
+        Assert.Equal(invitation.Id, outbox.InvitationId);
+        Assert.Equal(InvitationEmailDeliveryStatus.Pending, outbox.DeliveryStatus);
+
+        // Recipient (2) can view invitation details BEFORE accepting (no existing task membership required)
+        var recipientDetail = await Manager(context, 2).GetInvitationAsync(invitation.Id);
+        Assert.True(recipientDetail.Success);
+        Assert.Equal(invitation.Id, recipientDetail.Data.Id);
+        Assert.Equal(1, recipientDetail.Data.TaskRequestId);
+        Assert.True(recipientDetail.Data.CanAccept);
+
+        // Unrelated user (3) cannot view or respond to the invitation
+        var unrelatedDetail = await Manager(context, 3).GetInvitationAsync(invitation.Id);
+        Assert.False(unrelatedDetail.Success);
+        var unrelatedRespond = await Manager(context, 3).RespondToInvitationAsync(invitation.Id, true, null);
+        Assert.False(unrelatedRespond.Success);
+
+        // Recipient (2) accepts and gains task access
+        var acceptResult = await Manager(context, 2).RespondToInvitationAsync(invitation.Id, true, null);
+        Assert.True(acceptResult.Success);
+        var taskResult = await TaskCollaborationTestServices.TaskRequests(context).GetTaskById(1, 2);
+        Assert.True(taskResult.Success);
     }
 }

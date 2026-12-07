@@ -7,7 +7,6 @@ using TaskTracker.DataAccess.Concrete.EfCore;
 using TaskTracker.Entities.DTOs;
 using TaskTracker.Core.Utilities.Enums;
 using TaskTracker.Core.Utilities.Results;
-using Microsoft.Extensions.Configuration;
 
 namespace TaskTracker.Tests;
 
@@ -36,12 +35,6 @@ internal static class TaskCollaborationTestServices
     }
 
     private sealed class CurrentUser(int id) : ICurrentUserService { public int UserId => id; }
-    private sealed class Email : IEmailService
-    {
-        public Task SendVerificationCodeAsync(string email, string code) => Task.CompletedTask;
-        public Task SendPasswordResetCodeAsync(string email, string code) => Task.CompletedTask;
-        public Task SendTaskShareInvitationEmailAsync(string email, string title, string user, string url) => Task.CompletedTask;
-    }
 
     public static TaskCollaborationManager Create(TaskTrackerDbContext context, bool failRealtime = false) =>
         new(new UnitOfWork(context), new EfTaskCollaborationDal(context), new Realtime(failRealtime),
@@ -61,8 +54,8 @@ internal static class TaskCollaborationTestServices
         ITaskCollaborationService? collaboration = null)
     {
         var uow = new UnitOfWork(context);
-        return new TaskShareManager(uow, new EfTaskShareDal(context), new CurrentUser(userId), new Email(),
-            new Notifications(), new ConfigurationBuilder().Build(), NullLogger<TaskShareManager>.Instance,
+        return new TaskShareManager(uow, new EfTaskShareDal(context), new CurrentUser(userId), new TaskInvitationOutbox(uow),
+            new Notifications(), NullLogger<TaskShareManager>.Instance,
             new TaskActivityWriter(uow), collaboration ?? Create(context), new IdentityNormalizer(), new EfSubTaskDal(context));
     }
 

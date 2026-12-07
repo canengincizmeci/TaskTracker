@@ -4,7 +4,8 @@ namespace TaskTracker.Entities.DTOs;
 
 public class ReviewTaskSubmissionDto
 {
-    public long Version { get; set; }
+    [ExpectedVersion]
+    public long Version { get; set; } = ExpectedVersionAttribute.Missing;
     public TaskReviewDecision Decision { get; set; }
     public string? Feedback { get; set; }
 }

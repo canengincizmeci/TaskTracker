@@ -2,6 +2,7 @@ namespace TaskTracker.Entities.DTOs;
 
 public class CreateTaskSubmissionDto
 {
-    public long Version { get; set; }
+    [ExpectedVersion]
+    public long Version { get; set; } = ExpectedVersionAttribute.Missing;
     public string? Content { get; set; }
 }

@@ -73,6 +73,46 @@ public class PostgreSqlSubmissionConcurrencyTests
     }
 
     [PostgreSqlFact]
+    public async Task Competing_reopens_preserve_deliveries_and_start_only_one_new_cycle()
+    {
+        await using var database = await PostgreSqlTestDatabase.CreateAsync();
+        await SeedDelegated(database, TaskStatus.InProgress);
+        await using (var seed = database.CreateContext())
+        {
+            var manager = TaskCollaborationTestServices.TaskRequests(seed);
+            var submission = await manager.SubmitAsync(1, new() { Version = 0, Content = "First delivery" }, 2);
+            Assert.True(submission.Success);
+            Assert.True((await manager.ReviewAsync(1, submission.Data.Id,
+                new() { Version = 1, Decision = TaskReviewDecision.Approved }, 1)).Success);
+        }
+
+        var barrier = new SaveBarrierInterceptor("FOR NO KEY UPDATE");
+        await using var first = database.CreateContext(barrier);
+        await using var second = database.CreateContext(barrier);
+        var results = await Task.WhenAll(
+            TaskCollaborationTestServices.TaskRequests(first).ReopenTaskAsync(1, new() { Version = 2, Reason = "Follow-up A" }, 1),
+            TaskCollaborationTestServices.TaskRequests(second).ReopenTaskAsync(1, new() { Version = 2, Reason = "Follow-up B" }, 1));
+        Assert.Single(results, x => x.Success);
+        Assert.IsAssignableFrom<IConflictResult>(Assert.Single(results, x => !x.Success));
+
+        await using var verify = database.CreateContext();
+        var reopened = Assert.Single(await verify.TaskActivities.Include(x => x.ReopeningDetail)
+            .Where(x => x.ActivityType == TaskActivityType.TaskReopened).ToListAsync());
+        Assert.Equal(TaskStatus.Completed, reopened.FromStatus);
+        Assert.NotNull(reopened.ReopeningDetail?.Reason);
+        Assert.Equal(TaskStatus.Pending, (await verify.TaskRequests.SingleAsync()).Status);
+        Assert.Single(await verify.TaskSubmissionReviews.ToListAsync());
+        var managerAfterReopen = TaskCollaborationTestServices.TaskRequests(verify);
+        Assert.True((await managerAfterReopen.StartTaskAsync(1, new() { Version = 3 }, 2)).Success);
+        var secondSubmission = await managerAfterReopen.SubmitAsync(1, new() { Version = 4, Content = "Second delivery" }, 2);
+        Assert.True(secondSubmission.Success);
+        Assert.True((await managerAfterReopen.ReviewAsync(1, secondSubmission.Data.Id,
+            new() { Version = 5, Decision = TaskReviewDecision.Approved }, 1)).Success);
+        Assert.Equal(2, await verify.TaskSubmissionReviews.CountAsync());
+        Assert.Equal(2, await verify.TaskActivities.CountAsync(x => x.ToStatus == TaskStatus.Completed));
+    }
+
+    [PostgreSqlFact]
     public async Task Review_and_cancellation_have_one_atomic_winner()
     {
         await using var database = await PostgreSqlTestDatabase.CreateAsync();

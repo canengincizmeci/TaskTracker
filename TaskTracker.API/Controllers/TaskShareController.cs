@@ -1,10 +1,13 @@
-﻿using Microsoft.AspNetCore.Authorization;
+using TaskTracker.API.Services;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using TaskTracker.Bussiness.Abstract;
 using TaskTracker.Bussiness.Concrete;
 using TaskTracker.Bussiness.Constanst;
 using TaskTracker.Entities.DTOs;
 using TaskTracker.Core.Utilities.Results;
+using System.Diagnostics;
+using System.Diagnostics.Metrics;
 
 namespace TaskTracker.API.Controllers
 {
@@ -12,6 +15,9 @@ namespace TaskTracker.API.Controllers
     [ApiController]
     public class TaskShareController : ControllerBase
     {
+        private static readonly Meter InvitationMeter = new("TaskTracker.Invitations");
+        private static readonly Histogram<double> InvitationDuration =
+            InvitationMeter.CreateHistogram<double>("invitation.api.duration", "ms");
         private readonly ITaskShareService _taskShareService;
         private readonly ICurrentUserService _currentUserService;
 
@@ -21,19 +27,21 @@ namespace TaskTracker.API.Controllers
             _currentUserService = currentUserService;
         }
 
-        [Authorize(Roles = "User")]
+        [Authorize(Roles = "User,Admin")]
         [HttpPost("invite-user")]
         public async Task<IActionResult> InviteUserToTask(InviteUserToTaskDto dto)
         {
-            var result = await _taskShareService.InviteUserToTask(dto);
-
-            if (!result.Success)
-                return BadRequest(result.Message);
-
-            return Ok(result.Message);
+            var start = Stopwatch.GetTimestamp();
+            try
+            {
+                var result = await _taskShareService.InviteUserToTask(dto);
+                if (result is IInputValidationResult validation) return ValidationResponse.BadRequest(HttpContext, validation.Failures);
+                return result.Success ? Ok(result.Message) : BadRequest(result.Message);
+            }
+            finally { InvitationDuration.Record(Stopwatch.GetElapsedTime(start).TotalMilliseconds); }
         }
 
-        [Authorize(Roles = "User")]
+        [Authorize(Roles = "User,Admin")]
         [HttpPost("accept-invitation/{invitationId}")]
         public async Task<IActionResult> AcceptTaskInvitation(int invitationId)
         {
@@ -45,7 +53,7 @@ namespace TaskTracker.API.Controllers
             return Ok(result.Message);
         }
 
-        [Authorize(Roles = "User")]
+        [Authorize(Roles = "User,Admin")]
         [HttpPost("reject-invitation/{invitationId}")]
         public async Task<IActionResult> RejectTaskInvitation(int invitationId)
         {
@@ -57,11 +65,13 @@ namespace TaskTracker.API.Controllers
             return Ok(result.Message);
         }
 
-        [Authorize(Roles = "User")]
+        [Authorize(Roles = "User,Admin")]
         [HttpPost("invitations/{invitationId:int}/respond")]
         public async Task<IActionResult> RespondToInvitation(int invitationId, RespondToTaskInvitationDto dto)
         {
-            var result = await _taskShareService.RespondToInvitationAsync(invitationId, dto.Accept, dto.ResponseMessage,
+            if (dto.Accept is not bool accept)
+                return ValidationResponse.BadRequest(HttpContext, nameof(dto.Accept), "required");
+            var result = await _taskShareService.RespondToInvitationAsync(invitationId, accept, dto.ResponseMessage,
                 dto.CollaborativeMlConsentPolicyVersion);
             return ToActionResult(result);
         }
@@ -79,7 +89,7 @@ namespace TaskTracker.API.Controllers
 
         }  
 
-        [Authorize(Roles = "User")]
+        [Authorize(Roles = "User,Admin")]
         [HttpGet("invitation-details/{invitationId}")]
         [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
         public async Task<IActionResult> GetInvitation(int invitationId)
@@ -96,7 +106,7 @@ namespace TaskTracker.API.Controllers
             return result.Success ? Ok(result.Data) : BadRequest(result.Message);
         }
 
-        [Authorize(Roles = "User")]
+        [Authorize(Roles = "User,Admin")]
         [HttpGet("user-shared-tasks")]
         public async Task<IActionResult> GetMySharedTasksAsync()
         {
@@ -124,7 +134,7 @@ namespace TaskTracker.API.Controllers
             return Ok(result.Data);
         }
 
-        [Authorize(Roles = "User")]
+        [Authorize(Roles = "User,Admin")]
         [HttpGet("task/{taskId:int}/outgoing-invitations")]
         public async Task<IActionResult> GetOutgoingInvitations(int taskId)
         {
@@ -132,7 +142,7 @@ namespace TaskTracker.API.Controllers
             return result.Success ? Ok(result.Data) : BadRequest(result.Message);
         }
 
-        [Authorize(Roles = "User")]
+        [Authorize(Roles = "User,Admin")]
         [HttpPost("invitations/{invitationId:int}/cancel")]
         public async Task<IActionResult> CancelInvitation(int invitationId, TaskWorkflowCommandDto dto)
         {
@@ -140,7 +150,7 @@ namespace TaskTracker.API.Controllers
             return ToActionResult(result);
         }
 
-        [Authorize(Roles = "User")]
+        [Authorize(Roles = "User,Admin")]
         [HttpPut("task/{taskId:int}/participants/{userId:int}/permission")]
         public async Task<IActionResult> UpdatePermission(int taskId, int userId, UpdateParticipantPermissionDto dto)
         {
@@ -148,7 +158,7 @@ namespace TaskTracker.API.Controllers
             return ToActionResult(result);
         }
 
-        [Authorize(Roles = "User")]
+        [Authorize(Roles = "User,Admin")]
         [HttpPost("task/{taskId:int}/participants/{userId:int}/remove")]
         public async Task<IActionResult> RemoveParticipant(int taskId, int userId, TaskWorkflowCommandDto dto)
         {
@@ -159,7 +169,8 @@ namespace TaskTracker.API.Controllers
         private IActionResult ToActionResult(TaskTracker.Core.Utilities.Results.IResult result) =>
             result.Success ? Ok(result.Message) : result switch
         {
-            IConflictResult => Conflict(new { code = "conflict", message = result.Message }),
+            IInputValidationResult validation => ValidationResponse.BadRequest(HttpContext, validation.Failures),
+            IConflictResult => Conflict(new { code = "conflict", message = ApiMessageLocalization.Text(result.Message) }),
             _ when result.Message == Messages.AuthorizationDenied => StatusCode(403, result.Message),
             _ => BadRequest(result.Message)
         };

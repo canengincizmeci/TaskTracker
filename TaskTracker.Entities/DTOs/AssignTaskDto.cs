@@ -3,5 +3,6 @@ namespace TaskTracker.Entities.DTOs;
 public class AssignTaskDto
 {
     public int AssigneeUserId { get; set; }
-    public long Version { get; set; }
+    [ExpectedVersion]
+    public long Version { get; set; } = ExpectedVersionAttribute.Missing;
 }

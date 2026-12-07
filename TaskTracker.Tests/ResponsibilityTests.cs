@@ -1,5 +1,4 @@
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 using TaskTracker.Bussiness.Abstract;
 using TaskTracker.Bussiness.Concrete;
@@ -20,12 +19,6 @@ public class ResponsibilityTests
     private sealed class NotificationRealtime : IRealtimeNotificationService
     {
         public Task SendNotificationAsync(int id, NotificationDto dto) => Task.CompletedTask;
-    }
-    private sealed class Email : IEmailService
-    {
-        public Task SendVerificationCodeAsync(string email, string code) => Task.CompletedTask;
-        public Task SendPasswordResetCodeAsync(string email, string code) => Task.CompletedTask;
-        public Task SendTaskShareInvitationEmailAsync(string email, string title, string user, string url) => Task.CompletedTask;
     }
     private sealed class RecordingCollaboration : ITaskCollaborationService
     {
@@ -66,8 +59,8 @@ public class ResponsibilityTests
         var uow = new UnitOfWork(context);
         var current = new CurrentUser(userId);
         var notifications = new NotificationManager(uow, current, new NotificationRealtime(), NullLogger<NotificationManager>.Instance);
-        return new TaskShareManager(uow, new EfTaskShareDal(context), current, new Email(), notifications,
-            new ConfigurationBuilder().Build(), NullLogger<TaskShareManager>.Instance,
+        return new TaskShareManager(uow, new EfTaskShareDal(context), current, new TaskInvitationOutbox(uow), notifications,
+            NullLogger<TaskShareManager>.Instance,
             new TaskActivityWriter(uow), collaboration ?? TaskCollaborationTestServices.Create(context),
             new IdentityNormalizer(), new EfSubTaskDal(context));
     }
@@ -194,6 +187,35 @@ public class ResponsibilityTests
                 (x.ActivityType, x.FromStatus, x.ToStatus)),
             x => Assert.Equal((TaskActivityType.TaskReopened, TaskStatus.Cancelled, TaskStatus.Pending),
                 (x.ActivityType, x.FromStatus, x.ToStatus)));
+    }
+
+    [Fact]
+    public async Task Reopening_completed_work_requires_owner_and_reason_and_preserves_completion_history()
+    {
+        using var db = new TestDatabase(); using var context = db.CreateContext();
+        context.TaskRequests.Add(TestDatabase.Task());
+        context.TaskShares.Add(new TaskShare { TaskRequestId = 1, SharedWithUserId = 2, Permission = TaskPermission.Edit });
+        await context.SaveChangesAsync();
+        var manager = Tasks(context);
+
+        Assert.True((await manager.CompleteTaskAsync(1, new() { Version = 0 }, 1)).Success);
+        var first = await context.TaskActivities.SingleAsync();
+        Assert.False((await manager.ReopenTaskAsync(1, new() { Version = 1, Reason = "   " }, 1)).Success);
+        Assert.False((await manager.ReopenTaskAsync(1, new() { Version = 1, Reason = "More work" }, 2)).Success);
+        Assert.True((await manager.ReopenTaskAsync(1, new() { Version = 1, Reason = " Additional acceptance work " }, 1)).Success);
+        Assert.False((await manager.ReopenTaskAsync(1, new() { Version = 1, Reason = "Duplicate request" }, 1)).Success);
+        Assert.True((await manager.CompleteTaskAsync(1, new() { Version = 2 }, 1)).Success);
+
+        var history = await context.TaskActivities.OrderBy(x => x.Id).ToArrayAsync();
+        Assert.Equal(3, history.Length);
+        Assert.Equal(first.Id, history[0].Id);
+        Assert.Equal(first.CreatedAt, history[0].CreatedAt);
+        Assert.Equal(TaskActivityType.TaskCompleted, history[0].ActivityType);
+        Assert.Equal(TaskActivityType.TaskReopened, history[1].ActivityType);
+        Assert.Equal(TaskStatus.Completed, history[1].FromStatus);
+        Assert.Equal(TaskStatus.Pending, history[1].ToStatus);
+        Assert.Equal("Additional acceptance work", history[1].ReopeningDetail?.Reason);
+        Assert.Equal(TaskActivityType.TaskCompleted, history[2].ActivityType);
     }
 
     [Fact]

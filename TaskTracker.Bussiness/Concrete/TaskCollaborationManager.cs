@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Logging;
 using TaskTracker.Bussiness.Abstract;
 using TaskTracker.Bussiness.Constanst;
+using TaskTracker.Bussiness.ValidationRules.FluentValidation;
 using TaskTracker.Core.DataAccess.EfCore.UnitOfWork;
 using TaskTracker.Core.Entities.Concrete;
 using TaskTracker.Core.Utilities.Results;
@@ -55,13 +56,14 @@ public class TaskCollaborationManager : ITaskCollaborationService
             await _subTasks.LockParentAsync(taskId, exclusive: false);
             if (!await CanAccessAsync(taskId, userId))
                 return new ErrorDataResult<TaskMessageDto>(Messages.AuthorizationDenied);
-            if (string.IsNullOrWhiteSpace(content) || content.Length > TaskMessage.MaxContentLength)
-                return new ErrorDataResult<TaskMessageDto>("Message must contain 1–4000 characters of nonblank text.");
+            var validation = InputValidators.DiscussionMessage.Validate(new() { Content = content });
+            if (!validation.IsValid) return new InputValidationResult<TaskMessageDto>(validation,
+                "Message must contain 1–4000 characters of nonblank text.");
             var sender = await _unitOfWork.GetRepository<User>().GetByIdAsync(userId);
             message = new TaskMessage
             {
                 TaskRequestId = taskId, SenderUserId = userId, SenderUser = sender!,
-                Content = content.Trim(), CreatedAt = DateTime.UtcNow
+                Content = content!.Trim(), CreatedAt = DateTime.UtcNow
             };
             await _unitOfWork.GetRepository<TaskMessage>().AddAsync(message);
             await _unitOfWork.SaveChangesAsync();
@@ -133,7 +135,7 @@ public class TaskCollaborationManager : ITaskCollaborationService
         TargetUserName = activity.TargetUser?.UserName, FromStatus = activity.FromStatus?.ToString(),
         ToStatus = activity.ToStatus?.ToString(), SubmissionId = activity.SubmissionId,
         ReviewId = activity.ReviewId, RevisionNumber = activity.Submission?.RevisionNumber,
-        CreatedAt = activity.CreatedAt
+        CreatedAt = activity.CreatedAt, ReopeningReason = activity.ReopeningDetail?.Reason
     };
 
 }
