@@ -1,3 +1,4 @@
+import type { Language } from "../i18n/language";
 import axios from "axios";
 import axiosClient from "./axiosClient";
 
@@ -7,11 +8,16 @@ type LoginRequest = {
 };
 
 type RegisterRequest = {
+  preferredLanguage?: Language;
   firstName: string;
   lastName: string;
   userName:string;
   email: string;
   password: string;
+  acceptTerms: boolean;
+  termsVersion: string;
+  acceptPrivacyNotice: boolean;
+  privacyNoticeVersion: string;
 };
 
 type LoginResponse = {
@@ -107,8 +113,13 @@ export async function revokeSession(refreshToken: string): Promise<void> {
   await axios.post(`${import.meta.env.VITE_API_BASE_URL}/Auth/logout`, { refreshToken }, { timeout: 10_000 });
 }
 
-export async function getProfile(signal: AbortSignal): Promise<{ username: string }> {
+export async function getProfile(signal: AbortSignal): Promise<{ username: string; preferredLanguage?: Language | null }> {
   const response = await axiosClient.get("/Auth/profile", { signal });
+  return response.data;
+}
+
+export async function updatePreferredLanguage(preferredLanguage: Language): Promise<{ preferredLanguage: Language }> {
+  const response = await axiosClient.put("/Auth/profile/language", { preferredLanguage });
   return response.data;
 }
 

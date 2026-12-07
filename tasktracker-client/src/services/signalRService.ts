@@ -11,4 +11,12 @@ const notificationHubConnection = new HubConnectionBuilder()
   .withAutomaticReconnect()
   .build();
 
+const reconnectListeners = new Set<() => void>();
+notificationHubConnection.onreconnected(() => reconnectListeners.forEach(listener => listener()));
+
+export function onNotificationReconnect(listener: () => void) {
+  reconnectListeners.add(listener);
+  return () => { reconnectListeners.delete(listener); };
+}
+
 export { notificationHubConnection };

@@ -11,6 +11,12 @@ import { decodeJwt, getRoleFromToken, isTokenExpired } from "../utils/jwtHelper"
 import { notificationHubConnection } from "../services/signalRService";
 import { AuthContext, type AuthUser } from "./authContextValue";
 import { revokeSession } from "../api/authService";
+import { uiText } from "../i18n/uiText";
+import {
+  clearProductAnalyticsSession,
+  endProductAnalyticsSession,
+  flushProductAnalyticsKeepalive,
+} from "../analytics/productAnalytics";
 
 const NAME_CLAIM =
   "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/name";
@@ -62,12 +68,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   const logout = () => {
+    const accessToken = getAccessToken();
     const refreshToken = getRefreshToken();
+    const unconfirmedSignOut = uiText("auth.signOutUnconfirmed");
+    flushProductAnalyticsKeepalive(accessToken);
+    if (refreshToken) {
+      clearProductAnalyticsSession();
+    } else {
+      void endProductAnalyticsSession("explicit_logout");
+    }
     clearAuthTokens();
     setToken(null);
     if (refreshToken) {
       void revokeSession(refreshToken).catch(() => {
-        toast.error("Signed out on this device. Server sign-out could not be confirmed.");
+        toast.error(unconfirmedSignOut);
       });
     }
   };

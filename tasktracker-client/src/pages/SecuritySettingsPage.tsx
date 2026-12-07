@@ -1,3 +1,5 @@
+import { useUiText } from "../i18n/uiText";
+import LanguagePreferences from "../components/LanguagePreferences";
 import { useState } from "react";
 import axios from "axios";
 import toast from "react-hot-toast";
@@ -19,6 +21,7 @@ const noInvalidPasswordFields: InvalidPasswordFields = {
 };
 
 function SecuritySettingsPage() {
+  const ui = useUiText();
   const navigate = useNavigate();
   const { logout } = useAuth();
   const [currentPassword, setCurrentPassword] = useState("");
@@ -40,7 +43,7 @@ function SecuritySettingsPage() {
       !newPassword ||
       !confirmNewPassword
     ) {
-      setError("Current password, new password and confirmation are required.");
+      setError(ui("auth.passwordRequired"));
       setInvalidFields({
         current: !currentPassword,
         next: !newPassword,
@@ -55,7 +58,7 @@ function SecuritySettingsPage() {
       confirmNewPassword.length < 12 ||
       confirmNewPassword.length > 128
     ) {
-      setError("Password must be between 12 and 128 characters.");
+      setError(ui("auth.passwordLimit"));
       setInvalidFields({
         current: false,
         next: newPassword.length < 12 || newPassword.length > 128,
@@ -66,7 +69,7 @@ function SecuritySettingsPage() {
     }
 
     if (newPassword !== confirmNewPassword) {
-      setError("New password and confirmation do not match.");
+      setError(ui("auth.passwordMismatch"));
       setInvalidFields({ current: false, next: true, confirmation: true });
       return;
     }
@@ -103,26 +106,27 @@ function SecuritySettingsPage() {
       <div className="account-shell account-shell--security">
         <header className="account-header">
           <div>
-            <p className="eyebrow">ACCOUNT</p>
-            <h1>Security</h1>
-            <p>Manage the password used to sign in to your account.</p>
+            <p className="eyebrow">{ui("account.heading")}</p>
+            <h1>{ui("account.security")}</h1>
+            <p>{ui("auth.securitySummary")}</p>
           </div>
         </header>
 
         <AccountLocalNav />
+        <LanguagePreferences />
 
         <section className="account-section" aria-labelledby="change-password-title">
           <div className="account-section__heading">
             <div>
-              <p className="eyebrow">PASSWORD</p>
-              <h2 id="change-password-title">Change password</h2>
-              <p>After a successful change, you will be signed out and asked to sign in again.</p>
+              <p className="eyebrow">{ui("auth.passwordHeading")}</p>
+              <h2 id="change-password-title">{ui("auth.changePassword")}</h2>
+              <p>{ui("auth.passwordLogout")}</p>
             </div>
           </div>
 
           <form onSubmit={handleSubmit} className="account-form" aria-busy={loading} noValidate>
             <div className="account-field">
-              <label htmlFor="current-password">Current password</label>
+              <label htmlFor="current-password">{ui("auth.currentPassword")}</label>
               <input
                 id="current-password"
                 value={currentPassword}
@@ -135,12 +139,12 @@ function SecuritySettingsPage() {
                 aria-invalid={invalidFields.current || undefined}
                 required
               />
-              <span id="current-password-help">Enter the password you currently use to sign in.</span>
+              <span id="current-password-help">{ui("auth.currentHint")}</span>
             </div>
 
             <div className="account-password-fields">
               <div className="account-field">
-                <label htmlFor="security-new-password">New password</label>
+                <label htmlFor="security-new-password">{ui("auth.newPassword")}</label>
                 <input
                   id="security-new-password"
                   value={newPassword}
@@ -158,9 +162,7 @@ function SecuritySettingsPage() {
               </div>
 
               <div className="account-field">
-                <label htmlFor="security-confirm-new-password">
-                  Confirm new password
-                </label>
+                <label htmlFor="security-confirm-new-password">{ui("auth.confirmPassword")}                </label>
                 <input
                   id="security-confirm-new-password"
                   value={confirmNewPassword}
@@ -178,17 +180,15 @@ function SecuritySettingsPage() {
               </div>
             </div>
 
-            <p id="password-requirements" className="account-form__hint">
-              Your new password must contain between 12 and 128 characters.
-            </p>
+            <p id="password-requirements" className="account-form__hint">{ui("auth.lengthHint")}            </p>
 
             {error && <p id="password-validation-error" className="account-alert" role="alert">{error}</p>}
 
             <div className="account-form__actions">
               <button className="primary-button" type="submit" disabled={loading}>
-                {loading ? "Changing password..." : "Change password"}
+                {loading ? "Changing password..." : ui("auth.changePassword")}
               </button>
-              <Link to="/profile" className="secondary-button">Back to profile</Link>
+              <Link to="/profile" className="secondary-button">{ui("auth.backProfile")}</Link>
             </div>
           </form>
         </section>

@@ -1,3 +1,4 @@
+import { useUiText } from "../i18n/uiText";
 import { useEffect, useState } from "react";
 import axios from "axios";
 import toast from "react-hot-toast";
@@ -22,6 +23,7 @@ function getResetToken(navigationState: unknown): string | null {
 }
 
 function ResetPasswordPage() {
+  const ui = useUiText();
   const location = useLocation();
   const navigate = useNavigate();
   const { logout } = useAuth();
@@ -45,12 +47,12 @@ function ResetPasswordPage() {
   }, [hasSensitiveNavigationState, location.pathname, navigate]);
 
   if (!resetToken) {
-    return <AuthLayout eyebrow="Password recovery" title="Recovery session unavailable"
-      description="This recovery session is invalid or expired. Start again to request a new verification code."
-      footer={<p><Link to="/login">Back to sign in</Link></p>}>
+    return <AuthLayout eyebrow={ui("auth.recovery")} title={ui("auth.unavailable")}
+      description={ui("auth.invalidRecovery")}
+      footer={<p><Link to="/login">{ui("auth.back")}</Link></p>}>
       <div className="public-auth-status">
         <span className="public-auth-status__icon" aria-hidden="true">!</span>
-        <Link className="primary-button" to="/forgot-password" replace>Start again</Link>
+        <Link className="primary-button" to="/forgot-password" replace>{ui("auth.startAgain")}</Link>
       </div>
     </AuthLayout>;
   }
@@ -60,7 +62,7 @@ function ResetPasswordPage() {
     setError("");
 
     if (!newPassword || !confirmNewPassword) {
-      setError("New password and confirmation are required.");
+      setError(ui("auth.requireNew"));
       return;
     }
 
@@ -70,12 +72,12 @@ function ResetPasswordPage() {
       confirmNewPassword.length < 12 ||
       confirmNewPassword.length > 128
     ) {
-      setError("Password must be between 12 and 128 characters.");
+      setError(ui("auth.passwordLimit"));
       return;
     }
 
     if (newPassword !== confirmNewPassword) {
-      setError("New password and confirmation do not match.");
+      setError(ui("auth.passwordMismatch"));
       return;
     }
 
@@ -104,12 +106,12 @@ function ResetPasswordPage() {
     }
   };
 
-  return <AuthLayout eyebrow="Password recovery · Step 3 of 3" title="Create a new password"
-    description="Choose a new password for your account and confirm it below."
-    footer={<p>Need a new code? <Link to="/forgot-password">Start again</Link> · <Link to="/login">Back to sign in</Link></p>}>
+  return <AuthLayout eyebrow={ui("auth.stepThree")} title={ui("auth.newPasswordHeading")}
+    description={ui("auth.newPasswordHint")}
+    footer={<p>{ui("auth.newCode")} <Link to="/forgot-password">{ui("auth.startAgain")}</Link> · <Link to="/login">{ui("auth.back")}</Link></p>}>
         <form onSubmit={handleSubmit} className="auth-form" aria-busy={loading}>
           <div className="form-group">
-            <label htmlFor="new-password">New password</label>
+            <label htmlFor="new-password">{ui("auth.newPassword")}</label>
             <input
               id="new-password"
               value={newPassword}
@@ -122,11 +124,11 @@ function ResetPasswordPage() {
               aria-describedby="new-password-hint"
               required
             />
-            <p className="public-auth-field-hint" id="new-password-hint">Use 12–128 characters.</p>
+            <p className="public-auth-field-hint" id="new-password-hint">{ui("auth.passwordHint")}</p>
           </div>
 
           <div className="form-group">
-            <label htmlFor="confirm-new-password">Confirm new password</label>
+            <label htmlFor="confirm-new-password">{ui("auth.confirmPassword")}</label>
             <input
               id="confirm-new-password"
               value={confirmNewPassword}
@@ -143,7 +145,7 @@ function ResetPasswordPage() {
           {error && <p className="error-message" role="alert">{error}</p>}
 
           <button className="primary-button" type="submit" disabled={loading}>
-            {loading ? "Resetting password..." : "Reset password"}
+            {loading ? "Resetting password..." : ui("auth.resetButton")}
           </button>
         </form>
   </AuthLayout>;

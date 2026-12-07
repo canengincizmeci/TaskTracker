@@ -392,3 +392,23 @@
     animation-duration: 0.01ms !important;
   }
 }
+
+.language-select {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .375rem;
+}
+.language-select select {
+  max-width: 100%;
+  font: inherit;
+  background: var(--color-surface);
+  color: var(--color-text);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  padding: .375rem .5rem;
+}
+.language-select select:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}

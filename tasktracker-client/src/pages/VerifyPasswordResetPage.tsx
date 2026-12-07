@@ -1,3 +1,4 @@
+import { useUiText } from "../i18n/uiText";
 import { useState } from "react";
 import axios from "axios";
 import { Link, useLocation, useNavigate } from "react-router-dom";
@@ -9,6 +10,7 @@ type PasswordResetLocationState = {
 };
 
 function VerifyPasswordResetPage() {
+  const ui = useUiText();
   const location = useLocation();
   const navigate = useNavigate();
   const [code, setCode] = useState("");
@@ -22,12 +24,12 @@ function VerifyPasswordResetPage() {
       : null;
 
   if (!email) {
-    return <AuthLayout eyebrow="Password recovery" title="Recovery session expired"
-      description="Start password recovery again to request a new verification code."
-      footer={<p><Link to="/login">Back to sign in</Link></p>}>
+    return <AuthLayout eyebrow={ui("auth.recovery")} title={ui("auth.expired")}
+      description={ui("auth.retryRecovery")}
+      footer={<p><Link to="/login">{ui("auth.back")}</Link></p>}>
       <div className="public-auth-status">
         <span className="public-auth-status__icon" aria-hidden="true">!</span>
-        <Link className="primary-button" to="/forgot-password" replace>Start again</Link>
+        <Link className="primary-button" to="/forgot-password" replace>{ui("auth.startAgain")}</Link>
       </div>
     </AuthLayout>;
   }
@@ -41,7 +43,7 @@ function VerifyPasswordResetPage() {
     setError("");
 
     if (!/^[0-9]{6}$/.test(code)) {
-      setError("Enter the six-digit verification code.");
+      setError(ui("auth.enterSixDigits"));
       return;
     }
 
@@ -69,17 +71,17 @@ function VerifyPasswordResetPage() {
     }
   };
 
-  return <AuthLayout eyebrow="Password recovery · Step 2 of 3" title="Enter verification code"
-    description="Enter the latest six-digit code sent to your email address."
-    footer={<p>Need a new code? <Link to="/forgot-password">Start again</Link> · <Link to="/login">Back to sign in</Link></p>}>
+  return <AuthLayout eyebrow={ui("auth.stepTwo")} title={ui("auth.enterCode")}
+    description={ui("auth.latestCode")}
+    footer={<p>{ui("auth.newCode")} <Link to="/forgot-password">{ui("auth.startAgain")}</Link> · <Link to="/login">{ui("auth.back")}</Link></p>}>
         <form onSubmit={handleSubmit} className="auth-form" aria-busy={loading}>
           <div className="form-group">
-            <label htmlFor="password-reset-code">Verification code</label>
+            <label htmlFor="password-reset-code">{ui("auth.code")}</label>
             <input
               id="password-reset-code"
               value={code}
               onChange={handleCodeChange}
-              placeholder="6-digit code"
+              placeholder={ui("auth.codePlaceholder")}
               type="text"
               inputMode="numeric"
               autoComplete="one-time-code"
@@ -89,13 +91,13 @@ function VerifyPasswordResetPage() {
               aria-describedby="password-reset-code-hint"
               required
             />
-            <p className="public-auth-field-hint" id="password-reset-code-hint">Use the most recent code you received.</p>
+            <p className="public-auth-field-hint" id="password-reset-code-hint">{ui("auth.recentCodeShort")}</p>
           </div>
 
           {error && <p className="error-message" role="alert">{error}</p>}
 
           <button className="primary-button" type="submit" disabled={loading}>
-            {loading ? "Verifying..." : "Verify code"}
+            {loading ? ui("auth.verifying") : ui("auth.verifyCodeButton")}
           </button>
         </form>
   </AuthLayout>;

@@ -1,3 +1,4 @@
+import { documentLanguage } from "../i18n/language";
 import axios, { type InternalAxiosRequestConfig } from "axios";
 import {
   clearAuthTokens,
@@ -39,6 +40,7 @@ axiosClient.interceptors.request.use((config: SessionRequest) => {
     throw new axios.CanceledError("The session changed.");
   }
   config.authGeneration = generation;
+  config.headers.set("Accept-Language", documentLanguage());
   const token = getAccessToken();
 
   if (token) {

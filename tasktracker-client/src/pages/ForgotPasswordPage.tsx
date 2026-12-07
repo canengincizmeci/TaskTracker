@@ -1,3 +1,4 @@
+import { useUiText } from "../i18n/uiText";
 import { useState } from "react";
 import axios from "axios";
 import toast from "react-hot-toast";
@@ -6,6 +7,7 @@ import { forgotPassword } from "../api/authService";
 import AuthLayout from "../components/AuthLayout";
 
 function ForgotPasswordPage() {
+  const ui = useUiText();
   const navigate = useNavigate();
   const [email, setEmail] = useState("");
   const [loading, setLoading] = useState(false);
@@ -17,7 +19,7 @@ function ForgotPasswordPage() {
     const canonicalEmail = email.trim().toLowerCase();
 
     if (!canonicalEmail) {
-      setError("Email is required.");
+      setError(ui("auth.emailRequired"));
       return;
     }
 
@@ -44,12 +46,12 @@ function ForgotPasswordPage() {
     }
   };
 
-  return <AuthLayout eyebrow="Password recovery" title="Recover your account"
-    description="Enter your email. If an eligible account exists, password recovery instructions will be sent."
-    footer={<p>Remember your password? <Link to="/login">Back to sign in</Link></p>}>
+  return <AuthLayout eyebrow={ui("auth.recovery")} title={ui("auth.recoverAccount")}
+    description={ui("auth.recoverHint")}
+    footer={<p>{ui("auth.remember")} <Link to="/login">{ui("auth.back")}</Link></p>}>
         <form onSubmit={handleSubmit} className="auth-form" aria-busy={loading}>
           <div className="form-group">
-            <label htmlFor="forgot-password-email">Email</label>
+            <label htmlFor="forgot-password-email">{ui("auth.email")}</label>
             <input
               id="forgot-password-email"
               value={email}

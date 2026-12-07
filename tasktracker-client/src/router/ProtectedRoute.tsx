@@ -1,3 +1,4 @@
+import { useUiText } from "../i18n/uiText";
 import { Link, Navigate, useLocation } from "react-router-dom";
 import { getAccessToken, clearAuthTokens } from "../utils/authStorage";
 import { getRolesFromToken, isTokenExpired } from "../utils/jwtHelper";
@@ -8,6 +9,7 @@ type ProtectedRouteProps = {
 };
 
 function ProtectedRoute({ children, requiredRole }: ProtectedRouteProps) {
+  const ui = useUiText();
   const location = useLocation();
   const token = getAccessToken();
 
@@ -40,9 +42,9 @@ function ProtectedRoute({ children, requiredRole }: ProtectedRouteProps) {
       if (roles.includes("User")) return <Navigate to="/dashboard" replace />;
       return (
         <main className="page public-page">
-          <h1>Access denied</h1>
-          <p>Your account does not have permission to open this page.</p>
-          <Link to="/profile">Go to profile</Link>
+          <h1>{ui("common.denied")}</h1>
+          <p>{ui("common.deniedHint")}</p>
+          <Link to="/profile">{ui("common.goProfile")}</Link>
         </main>
       );
     }

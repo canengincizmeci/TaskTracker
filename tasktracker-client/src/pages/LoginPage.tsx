@@ -1,3 +1,4 @@
+import { uiText, useUiText } from "../i18n/uiText";
 import { useRef, useState } from "react";
 import { isAxiosError } from "axios";
 import { Link, useLocation, useNavigate } from "react-router-dom";
@@ -10,6 +11,7 @@ import { getRoleFromToken } from "../utils/jwtHelper";
 import { getSafeLoginRedirect } from "../utils/loginRedirect";
 
 function LoginPage() {
+  const ui = useUiText();
   const navigate = useNavigate();
   const location = useLocation();
   const { loginToContext } = useAuth();
@@ -35,7 +37,7 @@ function LoginPage() {
       const response = await login({ email: submittedEmail, password });
       const token = response.data.accessToken.token;
       loginToContext(token, response.data.refreshToken, response.data.accessToken.expiration);
-      toast.success("Login successful");
+      toast.success(uiText("feedback.loginOk"));
 
       if (redirect) {
         navigate(redirect, { replace: true });
@@ -47,35 +49,35 @@ function LoginPage() {
         navigate("/verify-email", { state: { email: submittedEmail, redirect, verificationRequired: true } });
         return;
       }
-      setError(errorMessage(reason, "Could not sign in. Check your connection and try again."));
+      setError(errorMessage(reason, ui("auth.signInFailed")));
     } finally {
       submitting.current = false;
       setLoading(false);
     }
   };
 
-  return <AuthLayout eyebrow="Account access" title="Welcome back"
-    description="Sign in to continue to your tasks, workspaces, and shared work."
-    footer={<p>New to TaskTracker? <Link to="/register">Create an account</Link></p>}>
+  return <AuthLayout eyebrow={ui("auth.access")} title={ui("auth.welcome")}
+    description={ui("auth.signInHint")}
+    footer={<p>{ui("auth.new")} <Link to="/register">{ui("auth.createLink")}</Link></p>}>
     <form onSubmit={handleLogin} className="auth-form" aria-busy={loading}>
-      {verified && <p className="success-message" role="status">Email verified. You can now sign in.</p>}
+      {verified && <p className="success-message" role="status">{ui("auth.verified")}</p>}
       <div className="form-group">
-        <label htmlFor="login-email">Email</label>
+        <label htmlFor="login-email">{ui("auth.email")}</label>
         <input id="login-email" value={email} onChange={(event) => setEmail(event.target.value)}
           placeholder="you@example.com" type="email" autoComplete="email" disabled={loading} required />
       </div>
       <div className="form-group">
-        <label htmlFor="login-password">Password</label>
+        <label htmlFor="login-password">{ui("auth.password")}</label>
         <input id="login-password" value={password} onChange={(event) => setPassword(event.target.value)}
-          placeholder="Enter your password" type="password" autoComplete="current-password" disabled={loading} required />
+          placeholder={ui("auth.enterPassword")} type="password" autoComplete="current-password" disabled={loading} required />
       </div>
       <div className="public-auth-form-row">
-        <Link to="/forgot-password">Forgot password?</Link>{" · "}
-        <Link to="/verify-email" state={{ email: email.trim(), redirect }}>Verify your email</Link>
+        <Link to="/forgot-password">{ui("auth.forgot")}</Link>{" · "}
+        <Link to="/verify-email" state={{ email: email.trim(), redirect }}>{ui("auth.verify")}</Link>
       </div>
       {error && <p className="error-message" role="alert">{error}</p>}
       <button className="primary-button" type="submit" disabled={loading}>
-        {loading ? "Signing in..." : "Sign in"}
+        {loading ? ui("auth.signingIn") : ui("auth.signIn")}
       </button>
     </form>
   </AuthLayout>;

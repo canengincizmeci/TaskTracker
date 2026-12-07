@@ -1,3 +1,4 @@
+import { useUiText } from "../i18n/uiText";
 import { useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { resendVerification, verifyEmail } from "../api/authService";
@@ -6,6 +7,7 @@ import AuthLayout from "../components/AuthLayout";
 import { getSafeLoginRedirect } from "../utils/loginRedirect";
 
 function VerifyEmailPage() {
+  const ui = useUiText();
   const location = useLocation();
   const navigate = useNavigate();
   const state = location.state as { email?: unknown; redirect?: unknown; registrationMessage?: unknown; verificationRequired?: unknown } | null;
@@ -37,7 +39,7 @@ function VerifyEmailPage() {
       const response = await resendVerification({ email: email.trim() });
       setSuccessMessage(response.message);
     } catch (reason) {
-      setError(errorMessage(reason, "Verification code could not be resent. Please try again."));
+      setError(errorMessage(reason, ui("auth.resendFailed")));
     } finally {
       submitting.current = false;
       setResendLoading(false);
@@ -48,7 +50,7 @@ function VerifyEmailPage() {
     event.preventDefault();
     if (submitting.current) return;
     if (!/^[0-9]{6}$/.test(code)) {
-      setError("Enter the six-digit verification code.");
+      setError(ui("auth.enterSixDigits"));
       return;
     }
     submitting.current = true;
@@ -60,7 +62,7 @@ function VerifyEmailPage() {
       await verifyEmail({ email: submittedEmail, code });
       navigate(loginPath, { replace: true, state: { email: submittedEmail, verified: true } });
     } catch (reason) {
-      setError(errorMessage(reason, "Could not verify your email. Check your connection and try again."));
+      setError(errorMessage(reason, ui("auth.verifyFailed")));
     } finally {
       submitting.current = false;
       setLoading(false);
@@ -69,31 +71,31 @@ function VerifyEmailPage() {
 
   const busy = loading || resendLoading;
   const emailInput = useRef<HTMLInputElement>(null);
-  return <AuthLayout eyebrow="Email verification" title="Check your inbox"
-    description="Enter the six-digit verification code sent to your email to activate your account."
-    footer={<p>Already verified? <Link to={loginPath} state={{ email: email.trim() }}>Return to sign in</Link></p>}>
+  return <AuthLayout eyebrow={ui("auth.verification")} title={ui("auth.checkInbox")}
+    description={ui("auth.activate")}
+    footer={<p>{ui("auth.alreadyVerified")} <Link to={loginPath} state={{ email: email.trim() }}>{ui("auth.return")}</Link></p>}>
     <form onSubmit={handleVerifyEmail} className="auth-form" aria-busy={busy}>
       <div className="form-group">
-        <label htmlFor="verify-email">Email</label>
+        <label htmlFor="verify-email">{ui("auth.email")}</label>
         <input id="verify-email" ref={emailInput} value={email} onChange={(event) => setEmail(event.target.value)}
           placeholder="you@example.com" type="email" autoComplete="email" disabled={busy} required />
       </div>
       <div className="form-group">
-        <label htmlFor="verification-code">Verification code</label>
+        <label htmlFor="verification-code">{ui("auth.code")}</label>
         <input id="verification-code" value={code} onChange={handleCodeChange}
-          placeholder="6-digit code" inputMode="numeric" autoComplete="one-time-code"
+          placeholder={ui("auth.codePlaceholder")} inputMode="numeric" autoComplete="one-time-code"
           pattern="[0-9]{6}" maxLength={6} disabled={busy}
           aria-describedby="verification-code-hint" required />
-        <p className="public-auth-field-hint" id="verification-code-hint">Use the most recent six-digit code you received.</p>
+        <p className="public-auth-field-hint" id="verification-code-hint">{ui("auth.recentCode")}</p>
       </div>
       {error && <p className="error-message" role="alert">{error}</p>}
       {successMessage && <p className="success-message" role="status">{successMessage}</p>}
       <div className="public-auth-inline-actions">
         <button className="primary-button" type="submit" disabled={busy}>
-          {loading ? "Verifying..." : "Verify email"}
+          {loading ? ui("auth.verifying") : ui("auth.verifyButton")}
         </button>
         <button className="secondary-button" type="button" onClick={handleResend} disabled={busy}>
-          {resendLoading ? "Resending..." : "Resend code"}
+          {resendLoading ? "Resending..." : ui("auth.resend")}
         </button>
       </div>
     </form>

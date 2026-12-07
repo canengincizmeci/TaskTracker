@@ -47,4 +47,9 @@ function isTokenExpired(token: string): boolean {
   return payload.exp <= currentTimeInSeconds;
 }
 
-export { decodeJwt, getRoleFromToken, getRolesFromToken, isTokenExpired };
+function getSessionIdFromToken(token: string): string | null {
+  const sid = decodeJwt(token)?.session_id;
+  return typeof sid === "string" && sid.trim().length > 0 ? sid.trim() : null;
+}
+
+export { decodeJwt, getRoleFromToken, getRolesFromToken, getSessionIdFromToken, isTokenExpired };
