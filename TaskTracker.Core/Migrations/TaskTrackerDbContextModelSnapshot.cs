@@ -131,7 +131,7 @@ namespace TaskTracker.Core.Migrations
 
                     b.HasIndex("ProcessedAtUtc", "SequenceNo")
                         .HasDatabaseName("IX_AnalyticsOutboxMessages_Retention")
-                        .HasFilter("\"ProcessingStatus\" IN ('delivered', 'suppressed') AND \"ProcessedAtUtc\" IS NOT NULL\nAND \"SourceType\" NOT IN ('TaskMlConsentEvents', 'TaskCollaborativeMlConsentEvents', 'WorkspaceMembers')\nAND \"EventType\" NOT IN ('task.activity.TaskDeleted', 'task.activity.ParticipantRemoved', 'task.activity.InvitationAccepted', 'task.activity.InvitationRejected', 'task.activity.InvitationCancelled', 'task.ml_consent.granted', 'task.ml_consent.revoked', 'task.collaborative_ml_consent.granted', 'task.collaborative_ml_consent.revoked', 'task.consent_scope.invalidated')");
+                        .HasFilter("\"ProcessingStatus\" IN ('delivered', 'suppressed') AND \"ProcessedAtUtc\" IS NOT NULL\nAND \"SourceType\" NOT IN ('TaskMlConsentEvents', 'TaskCollaborativeMlConsentEvents', 'WorkspaceMembers', 'SubTaskParticipationConsentEvents', 'TaskWorkingAccessEpochs')\nAND \"EventType\" NOT IN ('task.activity.TaskDeleted', 'task.activity.ParticipantRemoved', 'task.activity.InvitationAccepted', 'task.activity.InvitationRejected', 'task.activity.InvitationCancelled', 'task.ml_consent.granted', 'task.ml_consent.revoked', 'task.collaborative_ml_consent.granted', 'task.collaborative_ml_consent.revoked', 'task.consent_scope.invalidated', 'subtask.participation_consent.granted', 'subtask.participation_consent.revoked', 'task.working_access.epoch_reset', 'task.working_access.epoch_opened')");
 
                     b.HasIndex("ProcessingStatus", "OccurredAtUtc")
                         .HasDatabaseName("IX_AnalyticsOutboxMessages_Backlog")
@@ -159,6 +159,78 @@ namespace TaskTracker.Core.Migrations
 
                             t.HasCheckConstraint("CK_AnalyticsOutboxMessages_SchemaVersion", "\"SchemaVersion\" > 0");
                         });
+                });
+
+            modelBuilder.Entity("TaskTracker.Core.Entities.Concrete.BusinessOutboxMessage", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+
+                    b.Property<int>("AttemptCount")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("DeliveryAttempt")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("DeliveryStatus")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<Guid>("EventId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("EventType")
+                        .IsRequired()
+                        .HasMaxLength(96)
+                        .HasColumnType("character varying(96)");
+
+                    b.Property<int>("InvitationId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("InvitedUserId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("LastErrorCode")
+                        .HasMaxLength(48)
+                        .HasColumnType("character varying(48)");
+
+                    b.Property<Guid?>("LeaseToken")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime?>("LockedUntilUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime>("NextAttemptAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime?>("PublishedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("SchemaVersion")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("TaskId")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("EventId")
+                        .IsUnique();
+
+                    b.HasIndex("InvitationId")
+                        .IsUnique();
+
+                    b.HasIndex("NextAttemptAtUtc", "Id")
+                        .HasFilter("\"PublishedAtUtc\" IS NULL");
+
+                    b.ToTable("BusinessOutboxMessages", (string)null);
                 });
 
             modelBuilder.Entity("TaskTracker.Core.Entities.Concrete.EmailVerification", b =>
@@ -213,6 +285,77 @@ namespace TaskTracker.Core.Migrations
                     b.ToTable("EmailVerifications");
                 });
 
+            modelBuilder.Entity("TaskTracker.Core.Entities.Concrete.MlDatasetExportAudit", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("CollaborativePolicyVersion")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.Property<string>("ConsentEpochSha256")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<string>("ContentSha256")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<bool>("EligibleOnly")
+                        .HasColumnType("boolean");
+
+                    b.Property<int>("EligibleRowCount")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("ExportType")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.Property<int>("InitiatingUserId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("OwnerPolicyVersion")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.Property<string>("SchemaVersion")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.Property<long>("SourceHighWatermark")
+                        .HasColumnType("bigint");
+
+                    b.Property<int>("TotalRowCount")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("VerificationOutcome")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.Property<int?>("WorkspaceId")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("WorkspaceId");
+
+                    b.HasIndex("InitiatingUserId", "CreatedAtUtc", "Id");
+
+                    b.ToTable("MlDatasetExportAudits", (string)null);
+                });
+
             modelBuilder.Entity("TaskTracker.Core.Entities.Concrete.Notification", b =>
                 {
                     b.Property<int>("Id")
@@ -248,6 +391,21 @@ namespace TaskTracker.Core.Migrations
 
                     b.Property<int?>("RelatedEntityId")
                         .HasColumnType("integer");
+
+                    b.Property<string>("TemplateActorName")
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)");
+
+                    b.Property<string>("TemplateKey")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<int?>("TemplateRevision")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("TemplateTaskTitle")
+                        .HasMaxLength(150)
+                        .HasColumnType("character varying(150)");
 
                     b.Property<string>("Title")
                         .IsRequired()
@@ -344,6 +502,232 @@ namespace TaskTracker.Core.Migrations
                     b.HasIndex("UserId");
 
                     b.ToTable("PasswordResetRequests", (string)null);
+                });
+
+            modelBuilder.Entity("TaskTracker.Core.Entities.Concrete.PersonalDataExportAuditEvent", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+
+                    b.Property<int>("ActorUserId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("DetailCode")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<string>("EventType")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.Property<Guid>("ExportRequestId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("OccurredAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ActorUserId", "OccurredAtUtc", "Id")
+                        .HasDatabaseName("IX_PersonalDataExportAuditEvents_Actor_Occurred_Id");
+
+                    b.HasIndex("ExportRequestId", "OccurredAtUtc", "Id")
+                        .HasDatabaseName("IX_PersonalDataExportAuditEvents_Request_Occurred_Id");
+
+                    b.ToTable("PersonalDataExportAuditEvents", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_PersonalDataExportAuditEvents_EventType", "\"EventType\" IN ('requested', 'processing_started', 'completed', 'failed', 'download_authorized', 'download_denied', 'expired', 'cancelled')");
+                        });
+                });
+
+            modelBuilder.Entity("TaskTracker.Core.Entities.Concrete.PersonalDataExportRequest", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("ArchiveSha256")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<long?>("ArchiveSizeBytes")
+                        .HasColumnType("bigint");
+
+                    b.Property<int>("AttemptCount")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime?>("CancelledAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime?>("CompletedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime?>("ExpiresAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("FailureCode")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<DateTime?>("LeaseExpiresAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("LeaseOwner")
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)");
+
+                    b.Property<DateTime?>("NextAttemptAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime>("RequestedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("SchemaVersion")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.Property<DateTime?>("StartedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(24)
+                        .HasColumnType("character varying(24)");
+
+                    b.Property<string>("StorageKey")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<int>("UserId")
+                        .HasColumnType("integer");
+
+                    b.Property<long>("Version")
+                        .IsConcurrencyToken()
+                        .HasColumnType("bigint");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("UserId")
+                        .IsUnique()
+                        .HasDatabaseName("UX_PersonalDataExportRequests_ActiveUser")
+                        .HasFilter("\"Status\" IN ('Pending', 'Processing')");
+
+                    b.HasIndex("Status", "NextAttemptAtUtc", "LeaseExpiresAtUtc")
+                        .HasDatabaseName("IX_PersonalDataExportRequests_Status_Next_Lease");
+
+                    b.HasIndex("UserId", "RequestedAtUtc", "Id")
+                        .HasDatabaseName("IX_PersonalDataExportRequests_User_Requested_Id");
+
+                    b.ToTable("PersonalDataExportRequests", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_PersonalDataExportRequests_AttemptCount", "\"AttemptCount\" >= 0");
+
+                            t.HasCheckConstraint("CK_PersonalDataExportRequests_SchemaVersion", "length(trim(\"SchemaVersion\")) > 0");
+
+                            t.HasCheckConstraint("CK_PersonalDataExportRequests_Status", "\"Status\" IN ('Pending', 'Processing', 'Ready', 'Failed', 'Expired', 'Cancelled')");
+                        });
+                });
+
+            modelBuilder.Entity("TaskTracker.Core.Entities.Concrete.ProductAnalyticsOutboxMessage", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+
+                    b.Property<string>("ActorPseudonym")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<int>("AttemptCount")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("ConsentPolicyVersion")
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.Property<string>("CorrelationId")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<string>("DeliveryStatus")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<Guid>("EventId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("EventType")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<string>("LastError")
+                        .HasMaxLength(256)
+                        .HasColumnType("character varying(256)");
+
+                    b.Property<DateTime?>("LockedUntilUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime?>("NextAttemptAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime>("OccurredAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("PayloadJson")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<DateTime?>("PublishedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime>("ReceivedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("SchemaVersion")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<string>("SessionPseudonym")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<string>("Source")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.Property<string>("Stream")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("EventId")
+                        .IsUnique()
+                        .HasDatabaseName("UX_ProductAnalyticsOutboxMessages_EventId");
+
+                    b.HasIndex("DeliveryStatus", "NextAttemptAtUtc", "LockedUntilUtc", "Id")
+                        .HasDatabaseName("IX_ProductAnalyticsOutboxMessages_Dispatch");
+
+                    b.ToTable("ProductAnalyticsOutboxMessages", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_ProductAnalyticsOutboxMessages_AttemptCount", "\"AttemptCount\" >= 0");
+
+                            t.HasCheckConstraint("CK_ProductAnalyticsOutboxMessages_Status", "\"DeliveryStatus\" IN ('Pending', 'Published', 'Dead')");
+
+                            t.HasCheckConstraint("CK_ProductAnalyticsOutboxMessages_Stream", "\"Stream\" IN ('product_analytics', 'task_workflows', 'system_performance', 'security_audit')");
+                        });
                 });
 
             modelBuilder.Entity("TaskTracker.Core.Entities.Concrete.RefreshToken", b =>
@@ -491,6 +875,9 @@ namespace TaskTracker.Core.Migrations
                     b.Property<int>("ActorUserId")
                         .HasColumnType("integer");
 
+                    b.Property<int?>("AssignmentId")
+                        .HasColumnType("integer");
+
                     b.Property<DateTime>("CreatedAt")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("timestamp with time zone")
@@ -525,6 +912,8 @@ namespace TaskTracker.Core.Migrations
 
                     b.HasIndex("TargetUserId");
 
+                    b.HasIndex("AssignmentId", "SubTaskId");
+
                     b.HasIndex("ReviewId", "SubmissionId");
 
                     b.HasIndex("SubTaskId", "TaskRequestId");
@@ -550,6 +939,125 @@ namespace TaskTracker.Core.Migrations
                             t.HasCheckConstraint("CK_SubTaskActivities_ToStatus", "\"ToStatus\" IN ('Pending', 'InProgress', 'Completed', 'Cancelled', 'InReview')");
 
                             t.HasCheckConstraint("CK_SubTaskActivities_Type", "\"ActivityType\" IN ('TaskCreated', 'TaskDetailsUpdated', 'TaskDeleted', 'UserAssigned', 'UserUnassigned', 'WorkStarted', 'SubmissionCreated', 'ChangesRequested', 'SubmissionApproved', 'TaskCompleted', 'TaskCancelled', 'TaskReopened', 'ResponsibilityReset')");
+                        });
+                });
+
+            modelBuilder.Entity("TaskTracker.Core.Entities.Concrete.SubTaskAssignment", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<DateTime?>("AssignedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int?>("AssignedByUserId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("RemovalReason")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
+                    b.Property<DateTime?>("RemovedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int?>("RemovedByUserId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)");
+
+                    b.Property<int>("SubTaskId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("UserId")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("AssignedByUserId");
+
+                    b.HasIndex("RemovedByUserId");
+
+                    b.HasIndex("SubTaskId", "UserId")
+                        .IsUnique()
+                        .HasFilter("\"RemovedAtUtc\" IS NULL");
+
+                    b.HasIndex("UserId", "SubTaskId")
+                        .HasFilter("\"RemovedAtUtc\" IS NULL");
+
+                    b.ToTable("SubTaskAssignments", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_SubTaskAssignments_Removal", "(\"RemovedAtUtc\" IS NULL AND \"RemovedByUserId\" IS NULL AND \"RemovalReason\" IS NULL) OR (\"RemovedAtUtc\" IS NOT NULL AND (\"AssignedAtUtc\" IS NULL OR \"RemovedAtUtc\" >= \"AssignedAtUtc\") AND \"RemovedByUserId\" IS NOT NULL AND \"RemovalReason\" IS NOT NULL)");
+
+                            t.HasCheckConstraint("CK_SubTaskAssignments_Status", "\"Status\" IN ('Pending','InProgress','InReview','Completed')");
+                        });
+                });
+
+            modelBuilder.Entity("TaskTracker.Core.Entities.Concrete.SubTaskParticipationConsentEvent", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<int>("ActorUserId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("EventType")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<bool>("Granted")
+                        .HasColumnType("boolean");
+
+                    b.Property<DateTime>("OccurredAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("PolicyVersion")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.Property<int>("SubTaskAssignmentId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("SubTaskId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("TaskRequestId")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("WorkingAccessEpochId")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ActorUserId");
+
+                    b.HasIndex("SubTaskId");
+
+                    b.HasIndex("WorkingAccessEpochId");
+
+                    b.HasIndex("SubTaskAssignmentId", "ActorUserId", "Id")
+                        .HasDatabaseName("IX_SubTaskParticipationConsentEvents_Assignment_Actor_Id");
+
+                    b.HasIndex("SubTaskAssignmentId", "SubTaskId", "ActorUserId");
+
+                    b.HasIndex("TaskRequestId", "ActorUserId", "OccurredAtUtc", "Id")
+                        .HasDatabaseName("IX_SubTaskParticipationConsentEvents_Task_Actor_Occurred_Id");
+
+                    b.ToTable("SubTaskParticipationConsentEvents", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_SubTaskParticipationConsentEvents_EventType", "(\"Granted\" = TRUE AND \"EventType\" = 'granted') OR (\"Granted\" = FALSE AND \"EventType\" = 'revoked')");
+
+                            t.HasCheckConstraint("CK_SubTaskParticipationConsentEvents_PolicyVersion", "length(trim(\"PolicyVersion\")) > 0");
                         });
                 });
 
@@ -699,6 +1207,9 @@ namespace TaskTracker.Core.Migrations
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
 
+                    b.Property<int?>("AssignmentId")
+                        .HasColumnType("integer");
+
                     b.Property<Guid?>("ClientRequestId")
                         .HasColumnType("uuid");
 
@@ -719,6 +1230,9 @@ namespace TaskTracker.Core.Migrations
                         .HasMaxLength(64)
                         .HasColumnType("character varying(64)");
 
+                    b.Property<int?>("ParticipantRevision")
+                        .HasColumnType("integer");
+
                     b.Property<int>("RevisionNumber")
                         .HasColumnType("integer");
 
@@ -735,10 +1249,16 @@ namespace TaskTracker.Core.Migrations
 
                     b.HasIndex("SubmittedByUserId");
 
+                    b.HasIndex("AssignmentId", "ParticipantRevision")
+                        .IsUnique()
+                        .HasFilter("\"AssignmentId\" IS NOT NULL");
+
                     b.HasIndex("SubTaskId", "RevisionNumber")
                         .IsUnique();
 
                     b.HasIndex("SubTaskId", "TaskRequestId");
+
+                    b.HasIndex("AssignmentId", "SubTaskId", "SubmittedByUserId");
 
                     b.HasIndex("SubTaskId", "SubmittedByUserId", "ClientRequestId")
                         .IsUnique();
@@ -748,6 +1268,8 @@ namespace TaskTracker.Core.Migrations
                             t.HasCheckConstraint("CK_SubTaskSubmissions_Content", "(length(trim(\"Content\", U&'\\0020\\0009\\000A\\000B\\000C\\000D\\0085\\00A0\\1680\\2000\\2001\\2002\\2003\\2004\\2005\\2006\\2007\\2008\\2009\\200A\\2028\\2029\\202F\\205F\\3000')) > 0 OR (\"Content\" = '' AND \"DeliveryFileCount\" > 0)) AND length(\"Content\") <= 10000");
 
                             t.HasCheckConstraint("CK_SubTaskSubmissions_Delivery", "(\"ClientRequestId\" IS NULL AND \"DeliveryFingerprint\" IS NULL AND \"DeliveryFileCount\" = 0) OR (\"ClientRequestId\" IS NOT NULL AND \"DeliveryFingerprint\" IS NOT NULL AND length(\"DeliveryFingerprint\") = 64 AND \"DeliveryFileCount\" BETWEEN 0 AND 10)");
+
+                            t.HasCheckConstraint("CK_SubTaskSubmissions_ParticipantRevision", "(\"AssignmentId\" IS NULL AND \"ParticipantRevision\" IS NULL) OR (\"AssignmentId\" IS NOT NULL AND \"ParticipantRevision\" IS NOT NULL AND \"ParticipantRevision\" > 0)");
 
                             t.HasCheckConstraint("CK_SubTaskSubmissions_RevisionNumber", "\"RevisionNumber\" > 0");
                         });
@@ -1202,6 +1724,21 @@ namespace TaskTracker.Core.Migrations
                         });
                 });
 
+            modelBuilder.Entity("TaskTracker.Core.Entities.Concrete.TaskReopeningDetail", b =>
+                {
+                    b.Property<int>("TaskActivityId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Reason")
+                        .IsRequired()
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
+                    b.HasKey("TaskActivityId");
+
+                    b.ToTable("TaskReopeningDetails", (string)null);
+                });
+
             modelBuilder.Entity("TaskTracker.Core.Entities.Concrete.TaskRequest", b =>
                 {
                     b.Property<int>("Id")
@@ -1481,6 +2018,69 @@ namespace TaskTracker.Core.Migrations
                         });
                 });
 
+            modelBuilder.Entity("TaskTracker.Core.Entities.Concrete.TaskWorkingAccessEpoch", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<DateTime?>("AccessEndedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime>("AccessStartedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("EpochSequence")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("SourceTransitionId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("SourceTransitionType")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<int>("TaskRequestId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("TransitionType")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.Property<int>("UserId")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("WorkspaceId")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("UserId");
+
+                    b.HasIndex("WorkspaceId");
+
+                    b.HasIndex("TaskRequestId", "UserId", "EpochSequence")
+                        .IsUnique()
+                        .HasDatabaseName("IX_TaskWorkingAccessEpochs_Task_User_Sequence");
+
+                    b.HasIndex("TaskRequestId", "UserId", "AccessStartedAtUtc", "Id")
+                        .HasDatabaseName("IX_TaskWorkingAccessEpochs_Task_User_Started_Id");
+
+                    b.ToTable("TaskWorkingAccessEpochs", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_TaskWorkingAccessEpochs_Interval", "\"AccessEndedAtUtc\" IS NULL OR \"AccessEndedAtUtc\" >= \"AccessStartedAtUtc\"");
+
+                            t.HasCheckConstraint("CK_TaskWorkingAccessEpochs_Sequence", "\"EpochSequence\" > 0");
+
+                            t.HasCheckConstraint("CK_TaskWorkingAccessEpochs_SourceTransitionId", "\"SourceTransitionId\" IS NULL OR \"SourceTransitionId\" > 0");
+
+                            t.HasCheckConstraint("CK_TaskWorkingAccessEpochs_TransitionType", "\"TransitionType\" IN ('task_created','invitation_accepted','workspace_joined','permission_upgraded','permission_downgraded','participant_removed','workspace_member_removed')");
+                        });
+                });
+
             modelBuilder.Entity("TaskTracker.Core.Entities.Concrete.User", b =>
                 {
                     b.Property<int>("Id")
@@ -1535,6 +2135,10 @@ namespace TaskTracker.Core.Migrations
                     b.Property<DateTime?>("PhoneVerifiedAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<string>("PreferredLanguage")
+                        .HasMaxLength(2)
+                        .HasColumnType("character varying(2)");
+
                     b.Property<long>("SessionVersion")
                         .IsConcurrencyToken()
                         .HasColumnType("bigint");
@@ -1558,7 +2162,10 @@ namespace TaskTracker.Core.Migrations
                     b.HasIndex("NormalizedUserName")
                         .IsUnique();
 
-                    b.ToTable("Users", (string)null);
+                    b.ToTable("Users", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_Users_PreferredLanguage", "\"PreferredLanguage\" IN ('en', 'tr')");
+                        });
                 });
 
             modelBuilder.Entity("TaskTracker.Core.Entities.Concrete.UserOperationClaim", b =>
@@ -1582,6 +2189,101 @@ namespace TaskTracker.Core.Migrations
                     b.HasIndex("UserId");
 
                     b.ToTable("UserOperationClaims");
+                });
+
+            modelBuilder.Entity("TaskTracker.Core.Entities.Concrete.UserPolicyAcknowledgment", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<DateTime>("AcknowledgedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("PolicyType")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.Property<string>("PolicyVersion")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.Property<string>("Source")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.Property<int>("UserId")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("UserId", "AcknowledgedAtUtc", "Id")
+                        .HasDatabaseName("IX_UserPolicyAcknowledgments_User_Acknowledged_Id");
+
+                    b.HasIndex("UserId", "PolicyType", "PolicyVersion")
+                        .IsUnique()
+                        .HasDatabaseName("IX_UserPolicyAcknowledgments_User_PolicyType_Version");
+
+                    b.ToTable("UserPolicyAcknowledgments", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_UserPolicyAcknowledgments_PolicyType", "\"PolicyType\" IN ('terms_of_service', 'privacy_notice', 'ml_data_usage')");
+
+                            t.HasCheckConstraint("CK_UserPolicyAcknowledgments_PolicyVersion", "length(trim(\"PolicyVersion\")) > 0");
+
+                            t.HasCheckConstraint("CK_UserPolicyAcknowledgments_Source", "\"Source\" IN ('registration', 'privacy_center')");
+                        });
+                });
+
+            modelBuilder.Entity("TaskTracker.Core.Entities.Concrete.UserProductAnalyticsConsentEvent", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<bool>("Granted")
+                        .HasColumnType("boolean");
+
+                    b.Property<DateTime>("OccurredAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("PolicyVersion")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.Property<string>("Scope")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.Property<string>("Source")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.Property<int>("UserId")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("UserId", "Scope", "OccurredAtUtc", "Id")
+                        .HasDatabaseName("IX_UserProductAnalyticsConsentEvents_User_Scope_Occurred_Id");
+
+                    b.ToTable("UserProductAnalyticsConsentEvents", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_UserProductAnalyticsConsentEvents_PolicyVersion", "length(trim(\"PolicyVersion\")) > 0");
+
+                            t.HasCheckConstraint("CK_UserProductAnalyticsConsentEvents_Scope", "\"Scope\" IN ('product_usage')");
+
+                            t.HasCheckConstraint("CK_UserProductAnalyticsConsentEvents_Source", "\"Source\" IN ('privacy_center', 'api')");
+                        });
                 });
 
             modelBuilder.Entity("TaskTracker.Core.Entities.Concrete.Workspace", b =>
@@ -1769,6 +2471,17 @@ namespace TaskTracker.Core.Migrations
                         });
                 });
 
+            modelBuilder.Entity("TaskTracker.Core.Entities.Concrete.BusinessOutboxMessage", b =>
+                {
+                    b.HasOne("TaskTracker.Core.Entities.Concrete.TaskShareInvitation", "Invitation")
+                        .WithMany()
+                        .HasForeignKey("InvitationId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Invitation");
+                });
+
             modelBuilder.Entity("TaskTracker.Core.Entities.Concrete.EmailVerification", b =>
                 {
                     b.HasOne("TaskTracker.Core.Entities.Concrete.User", "User")
@@ -1778,6 +2491,20 @@ namespace TaskTracker.Core.Migrations
                         .IsRequired();
 
                     b.Navigation("User");
+                });
+
+            modelBuilder.Entity("TaskTracker.Core.Entities.Concrete.MlDatasetExportAudit", b =>
+                {
+                    b.HasOne("TaskTracker.Core.Entities.Concrete.User", null)
+                        .WithMany()
+                        .HasForeignKey("InitiatingUserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("TaskTracker.Core.Entities.Concrete.Workspace", null)
+                        .WithMany()
+                        .HasForeignKey("WorkspaceId")
+                        .OnDelete(DeleteBehavior.Restrict);
                 });
 
             modelBuilder.Entity("TaskTracker.Core.Entities.Concrete.Notification", b =>
@@ -1797,6 +2524,34 @@ namespace TaskTracker.Core.Migrations
                         .WithMany()
                         .HasForeignKey("UserId")
                         .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("User");
+                });
+
+            modelBuilder.Entity("TaskTracker.Core.Entities.Concrete.PersonalDataExportAuditEvent", b =>
+                {
+                    b.HasOne("TaskTracker.Core.Entities.Concrete.User", null)
+                        .WithMany()
+                        .HasForeignKey("ActorUserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("TaskTracker.Core.Entities.Concrete.PersonalDataExportRequest", "ExportRequest")
+                        .WithMany()
+                        .HasForeignKey("ExportRequestId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("ExportRequest");
+                });
+
+            modelBuilder.Entity("TaskTracker.Core.Entities.Concrete.PersonalDataExportRequest", b =>
+                {
+                    b.HasOne("TaskTracker.Core.Entities.Concrete.User", "User")
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
                     b.Navigation("User");
@@ -1865,6 +2620,12 @@ namespace TaskTracker.Core.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
+                    b.HasOne("TaskTracker.Core.Entities.Concrete.SubTaskAssignment", "Assignment")
+                        .WithMany()
+                        .HasForeignKey("AssignmentId", "SubTaskId")
+                        .HasPrincipalKey("Id", "SubTaskId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("TaskTracker.Core.Entities.Concrete.SubTaskSubmissionReview", "Review")
                         .WithMany()
                         .HasForeignKey("ReviewId", "SubmissionId")
@@ -1886,6 +2647,8 @@ namespace TaskTracker.Core.Migrations
 
                     b.Navigation("ActorUser");
 
+                    b.Navigation("Assignment");
+
                     b.Navigation("Review");
 
                     b.Navigation("SubTask");
@@ -1895,6 +2658,76 @@ namespace TaskTracker.Core.Migrations
                     b.Navigation("TargetUser");
 
                     b.Navigation("TaskRequest");
+                });
+
+            modelBuilder.Entity("TaskTracker.Core.Entities.Concrete.SubTaskAssignment", b =>
+                {
+                    b.HasOne("TaskTracker.Core.Entities.Concrete.User", null)
+                        .WithMany()
+                        .HasForeignKey("AssignedByUserId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("TaskTracker.Core.Entities.Concrete.User", null)
+                        .WithMany()
+                        .HasForeignKey("RemovedByUserId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("TaskTracker.Core.Entities.Concrete.SubTask", "SubTask")
+                        .WithMany("Assignments")
+                        .HasForeignKey("SubTaskId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("TaskTracker.Core.Entities.Concrete.User", "User")
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("SubTask");
+
+                    b.Navigation("User");
+                });
+
+            modelBuilder.Entity("TaskTracker.Core.Entities.Concrete.SubTaskParticipationConsentEvent", b =>
+                {
+                    b.HasOne("TaskTracker.Core.Entities.Concrete.User", null)
+                        .WithMany()
+                        .HasForeignKey("ActorUserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("TaskTracker.Core.Entities.Concrete.SubTask", "SubTask")
+                        .WithMany()
+                        .HasForeignKey("SubTaskId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("TaskTracker.Core.Entities.Concrete.TaskRequest", "TaskRequest")
+                        .WithMany()
+                        .HasForeignKey("TaskRequestId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("TaskTracker.Core.Entities.Concrete.TaskWorkingAccessEpoch", "WorkingAccessEpoch")
+                        .WithMany()
+                        .HasForeignKey("WorkingAccessEpochId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("TaskTracker.Core.Entities.Concrete.SubTaskAssignment", "SubTaskAssignment")
+                        .WithMany()
+                        .HasForeignKey("SubTaskAssignmentId", "SubTaskId", "ActorUserId")
+                        .HasPrincipalKey("Id", "SubTaskId", "UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("SubTask");
+
+                    b.Navigation("SubTaskAssignment");
+
+                    b.Navigation("TaskRequest");
+
+                    b.Navigation("WorkingAccessEpoch");
                 });
 
             modelBuilder.Entity("TaskTracker.Core.Entities.Concrete.SubTaskPlanningRevision", b =>
@@ -1951,6 +2784,14 @@ namespace TaskTracker.Core.Migrations
                         .HasPrincipalKey("Id", "TaskRequestId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
+
+                    b.HasOne("TaskTracker.Core.Entities.Concrete.SubTaskAssignment", "Assignment")
+                        .WithMany()
+                        .HasForeignKey("AssignmentId", "SubTaskId", "SubmittedByUserId")
+                        .HasPrincipalKey("Id", "SubTaskId", "UserId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.Navigation("Assignment");
 
                     b.Navigation("SubTask");
 
@@ -2147,6 +2988,15 @@ namespace TaskTracker.Core.Migrations
                     b.Navigation("TaskRequest");
                 });
 
+            modelBuilder.Entity("TaskTracker.Core.Entities.Concrete.TaskReopeningDetail", b =>
+                {
+                    b.HasOne("TaskTracker.Core.Entities.Concrete.TaskActivity", null)
+                        .WithOne("ReopeningDetail")
+                        .HasForeignKey("TaskTracker.Core.Entities.Concrete.TaskReopeningDetail", "TaskActivityId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("TaskTracker.Core.Entities.Concrete.TaskRequest", b =>
                 {
                     b.HasOne("TaskTracker.Core.Entities.Concrete.User", "Assignee")
@@ -2263,6 +3113,28 @@ namespace TaskTracker.Core.Migrations
                     b.Navigation("TaskSubmission");
                 });
 
+            modelBuilder.Entity("TaskTracker.Core.Entities.Concrete.TaskWorkingAccessEpoch", b =>
+                {
+                    b.HasOne("TaskTracker.Core.Entities.Concrete.TaskRequest", "TaskRequest")
+                        .WithMany()
+                        .HasForeignKey("TaskRequestId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("TaskTracker.Core.Entities.Concrete.User", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("TaskTracker.Core.Entities.Concrete.Workspace", null)
+                        .WithMany()
+                        .HasForeignKey("WorkspaceId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.Navigation("TaskRequest");
+                });
+
             modelBuilder.Entity("TaskTracker.Core.Entities.Concrete.UserOperationClaim", b =>
                 {
                     b.HasOne("TaskTracker.Core.Entities.Concrete.OperationClaim", "OperationClaim")
@@ -2278,6 +3150,28 @@ namespace TaskTracker.Core.Migrations
                         .IsRequired();
 
                     b.Navigation("OperationClaim");
+
+                    b.Navigation("User");
+                });
+
+            modelBuilder.Entity("TaskTracker.Core.Entities.Concrete.UserPolicyAcknowledgment", b =>
+                {
+                    b.HasOne("TaskTracker.Core.Entities.Concrete.User", "User")
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("User");
+                });
+
+            modelBuilder.Entity("TaskTracker.Core.Entities.Concrete.UserProductAnalyticsConsentEvent", b =>
+                {
+                    b.HasOne("TaskTracker.Core.Entities.Concrete.User", "User")
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
 
                     b.Navigation("User");
                 });
@@ -2357,6 +3251,16 @@ namespace TaskTracker.Core.Migrations
             modelBuilder.Entity("TaskTracker.Core.Entities.Concrete.OperationClaim", b =>
                 {
                     b.Navigation("UserOperationClaims");
+                });
+
+            modelBuilder.Entity("TaskTracker.Core.Entities.Concrete.SubTask", b =>
+                {
+                    b.Navigation("Assignments");
+                });
+
+            modelBuilder.Entity("TaskTracker.Core.Entities.Concrete.TaskActivity", b =>
+                {
+                    b.Navigation("ReopeningDetail");
                 });
 
             modelBuilder.Entity("TaskTracker.Core.Entities.Concrete.TaskRequest", b =>

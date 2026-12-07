@@ -24,6 +24,7 @@ namespace TaskTracker.Core.DataAccess
         public DbSet<RefreshToken> RefreshTokens { get; set; }
         public DbSet<TaskRequest> TaskRequests { get; set; }
         public DbSet<SubTask> SubTasks { get; set; }
+        public DbSet<SubTaskAssignment> SubTaskAssignments { get; set; }
         public DbSet<SubTaskSubmission> SubTaskSubmissions { get; set; }
         public DbSet<SubTaskSubmissionReview> SubTaskSubmissionReviews { get; set; }
         public DbSet<SubTaskActivity> SubTaskActivities { get; set; }
@@ -38,6 +39,14 @@ namespace TaskTracker.Core.DataAccess
         public DbSet<TaskPlanningSnapshot> TaskPlanningSnapshots { get; set; }
         public DbSet<TaskMlConsentEvent> TaskMlConsentEvents { get; set; }
         public DbSet<TaskCollaborativeMlConsentEvent> TaskCollaborativeMlConsentEvents { get; set; }
+        public DbSet<TaskWorkingAccessEpoch> TaskWorkingAccessEpochs { get; set; }
+        public DbSet<SubTaskParticipationConsentEvent> SubTaskParticipationConsentEvents { get; set; }
+        public DbSet<UserPolicyAcknowledgment> UserPolicyAcknowledgments { get; set; }
+        public DbSet<UserProductAnalyticsConsentEvent> UserProductAnalyticsConsentEvents { get; set; }
+        public DbSet<PersonalDataExportRequest> PersonalDataExportRequests { get; set; }
+        public DbSet<PersonalDataExportAuditEvent> PersonalDataExportAuditEvents { get; set; }
+        public DbSet<ProductAnalyticsOutboxMessage> ProductAnalyticsOutboxMessages { get; set; }
+        public DbSet<MlDatasetExportAudit> MlDatasetExportAudits { get; set; }
         public DbSet<TaskMessage> TaskMessages { get; set; }
         public DbSet<TaskAttachment> TaskAttachments { get; set; }
         public DbSet<Notification> Notifications { get; set; }
@@ -47,6 +56,7 @@ namespace TaskTracker.Core.DataAccess
         public DbSet<WorkspaceInvitation> WorkspaceInvitations { get; set; }
         public DbSet<WorkspaceActivity> WorkspaceActivities { get; set; }
         public DbSet<AnalyticsOutboxMessage> AnalyticsOutboxMessages { get; set; }
+        public DbSet<BusinessOutboxMessage> BusinessOutboxMessages { get; set; }
 
          
 
@@ -66,6 +76,16 @@ namespace TaskTracker.Core.DataAccess
         {
             ChangeTracker.DetectChanges();
 
+            foreach (var assignment in ChangeTracker.Entries<SubTaskAssignment>().ToArray())
+            {
+                if (assignment.State == EntityState.Deleted ||
+                    assignment.State == EntityState.Modified && assignment.Property(x => x.RemovedAtUtc).OriginalValue.HasValue)
+                    throw new InvalidOperationException("Closed subtask assignments are immutable.");
+                if (assignment.State is EntityState.Added or EntityState.Modified &&
+                    assignment.Entity.SubTask is { } child && Entry(child).State != EntityState.Added)
+                    Entry(child).Property(x => x.Version).IsModified = true;
+            }
+
             // All repository writes pass through this context. Bulk SQL/ExecuteUpdate
             // bypass these guards and must not be used for workflow history.
             foreach (var entry in ChangeTracker.Entries())
@@ -76,6 +96,7 @@ namespace TaskTracker.Core.DataAccess
 
                 if (entry.Entity is TaskSubmission or TaskSubmissionReview or TaskActivity or TaskMessage or
                         TaskPlanningRevision or TaskPlanningSnapshot or TaskMlConsentEvent or TaskCollaborativeMlConsentEvent or
+                        TaskWorkingAccessEpoch or SubTaskParticipationConsentEvent or UserPolicyAcknowledgment or UserProductAnalyticsConsentEvent or PersonalDataExportAuditEvent or MlDatasetExportAudit or
                         SubTaskSubmission or SubTaskSubmissionReview or SubTaskActivity or
                         SubTaskPlanningSnapshot or SubTaskPlanningRevision &&
                     entry.State is EntityState.Modified or EntityState.Deleted)
@@ -152,7 +173,7 @@ namespace TaskTracker.Core.DataAccess
             }
 
             foreach (var entry in ChangeTracker.Entries().Where(x => x.State == EntityState.Modified &&
-                         x.Entity is TaskRequest or SubTask or Workspace or WorkspaceMember or WorkspaceInvitation))
+                         x.Entity is TaskRequest or SubTask or Workspace or WorkspaceMember or WorkspaceInvitation or PersonalDataExportRequest))
             {
                 var version = entry.Property(nameof(TaskRequest.Version));
                 version.CurrentValue = checked(Convert.ToInt64(version.OriginalValue) + 1);
