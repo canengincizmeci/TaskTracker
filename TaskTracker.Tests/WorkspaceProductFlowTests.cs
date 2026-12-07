@@ -178,8 +178,8 @@ public class WorkspaceProductFlowTests
         await using (var accepting = database.CreateContext())
         {
             var manager = Manager(accepting, 2);
-            Assert.True((await manager.AcceptInvitationAsync(invitationId, new WorkspaceVersionDto())).Success);
-            Assert.True((await manager.AcceptInvitationAsync(invitationId, new WorkspaceVersionDto())).Success);
+            Assert.True((await manager.AcceptInvitationAsync(invitationId, new WorkspaceVersionDto { Version = 0 })).Success);
+            Assert.True((await manager.AcceptInvitationAsync(invitationId, new WorkspaceVersionDto { Version = 0 })).Success);
         }
 
         await using var verify = database.CreateContext();
@@ -298,6 +298,52 @@ public class WorkspaceProductFlowTests
         Assert.NotNull(member.RemovedAt);
         Assert.False(ownerRemovedMember.IsActive);
         Assert.False(admin.IsActive);
+        Assert.True(owner.IsActive);
+    }
+
+    [Fact]
+    public async Task Regular_member_can_leave_own_workspace_but_cannot_remove_others_and_owner_cannot_orphan()
+    {
+        using var database = new TestDatabase();
+        await using var context = database.CreateContext();
+        await AddUser(context, 4);
+        var workspaceId = await SeedWorkspace(context, Member(1, WorkspaceRole.Owner),
+            Member(2, WorkspaceRole.Admin), Member(3), Member(4));
+        var member3 = await context.WorkspaceMembers.SingleAsync(x => x.UserId == 3);
+        var member4 = await context.WorkspaceMembers.SingleAsync(x => x.UserId == 4);
+        var admin = await context.WorkspaceMembers.SingleAsync(x => x.UserId == 2);
+        var owner = await context.WorkspaceMembers.SingleAsync(x => x.UserId == 1);
+
+        // Member 3 cannot remove Member 4, Admin 2, or Owner 1
+        var removeOtherMember = await Manager(context, 3).RemoveMemberAsync(workspaceId, 4,
+            new WorkspaceVersionDto { Version = member4.Version });
+        Assert.False(removeOtherMember.Success);
+        Assert.Equal(TaskTracker.Bussiness.Constanst.Messages.AuthorizationDenied, removeOtherMember.Message);
+
+        var removeAdmin = await Manager(context, 3).RemoveMemberAsync(workspaceId, 2,
+            new WorkspaceVersionDto { Version = admin.Version });
+        Assert.False(removeAdmin.Success);
+        Assert.Equal(TaskTracker.Bussiness.Constanst.Messages.AuthorizationDenied, removeAdmin.Message);
+
+        var removeOwner = await Manager(context, 3).RemoveMemberAsync(workspaceId, 1,
+            new WorkspaceVersionDto { Version = owner.Version });
+        Assert.False(removeOwner.Success);
+        Assert.Equal(TaskTracker.Bussiness.Constanst.Messages.AuthorizationDenied, removeOwner.Message);
+
+        // Owner still cannot leave/orphan and Admin still cannot self-remove
+        Assert.False((await Manager(context, 1).RemoveMemberAsync(workspaceId, 1,
+            new WorkspaceVersionDto { Version = owner.Version })).Success);
+        Assert.False((await Manager(context, 2).RemoveMemberAsync(workspaceId, 2,
+            new WorkspaceVersionDto { Version = admin.Version })).Success);
+
+        // Member 3 CAN leave their own membership
+        var selfLeave = await Manager(context, 3).RemoveMemberAsync(workspaceId, 3,
+            new WorkspaceVersionDto { Version = member3.Version });
+        Assert.True(selfLeave.Success, selfLeave.Message);
+        Assert.False(member3.IsActive);
+        Assert.NotNull(member3.RemovedAt);
+        Assert.True(member4.IsActive);
+        Assert.True(admin.IsActive);
         Assert.True(owner.IsActive);
     }
 

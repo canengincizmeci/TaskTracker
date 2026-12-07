@@ -42,14 +42,14 @@ public class PostgreSqlWorkspaceTaskConcurrencyTests
             await setup.SaveChangesAsync();
         }
 
-        var barrier = new SaveBarrierInterceptor("UPDATE \"WorkspaceMembers\"");
+        var barrier = new SaveBarrierInterceptor(operation == "reopen" ? "FROM \"Workspaces\"" : "UPDATE \"WorkspaceMembers\"");
         await using var taskContext = database.CreateContext(barrier);
         await using var removalContext = database.CreateContext(barrier);
         Task<IResult> taskOperation = operation == "assign"
             ? TaskCollaborationTestServices.TaskRequests(taskContext).AssignTaskAsync(1,
                 new AssignTaskDto { AssigneeUserId = 3, Version = 0 }, 1)
             : TaskCollaborationTestServices.TaskRequests(taskContext).ReopenTaskAsync(1,
-                new TaskWorkflowCommandDto { Version = 0 }, 1);
+                new ReopenTaskDto { Version = 0, Reason = "Follow-up work" }, 1);
         var removal = Workspace(removalContext, 1).RemoveMemberAsync(1, 3,
             new WorkspaceVersionDto { Version = 0 });
         await Task.WhenAll(taskOperation, removal);

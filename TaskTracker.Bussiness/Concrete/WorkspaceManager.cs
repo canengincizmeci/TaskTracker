@@ -4,6 +4,7 @@ using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.Logging;
 using TaskTracker.Bussiness.Abstract;
 using TaskTracker.Bussiness.Constanst;
+using TaskTracker.Bussiness.ValidationRules.FluentValidation;
 using TaskTracker.Core.DataAccess.EfCore.UnitOfWork;
 using TaskTracker.Core.Entities.Concrete;
 using TaskTracker.Core.Utilities.Enums;
@@ -16,7 +17,8 @@ namespace TaskTracker.Bussiness.Concrete;
 
 public class WorkspaceManager(IUnitOfWork unitOfWork, IWorkspaceDal workspaceDal,
     ICurrentUserService currentUserService, ITaskCollaborationService collaborationService,
-    ILogger<WorkspaceManager> logger, IIdentityNormalizer identityNormalizer, ISubTaskDal subTaskDal) : IWorkspaceService
+    ILogger<WorkspaceManager> logger, IIdentityNormalizer identityNormalizer, ISubTaskDal subTaskDal,
+    IProductAnalyticsService? productAnalytics = null) : IWorkspaceService
 {
     private static bool CanManage(WorkspaceMember membership) =>
         membership.Role is WorkspaceRole.Owner or WorkspaceRole.Admin;
@@ -26,8 +28,9 @@ public class WorkspaceManager(IUnitOfWork unitOfWork, IWorkspaceDal workspaceDal
 
     public async Task<IDataResult<WorkspaceDetailDto>> CreateAsync(CreateWorkspaceDto dto)
     {
-        var name = NormalizeName(dto.Name);
-        if (name is null) return new ErrorDataResult<WorkspaceDetailDto>(WorkspaceMessages.NameRequired);
+        var validation = InputValidators.CreateWorkspace.Validate(dto);
+        if (!validation.IsValid) return new InputValidationResult<WorkspaceDetailDto>(validation, WorkspaceMessages.NameRequired);
+        var name = dto.Name.Trim();
         if (await unitOfWork.GetRepository<User>().GetByIdAsync(currentUserService.UserId) is null)
             return new ErrorDataResult<WorkspaceDetailDto>(Messages.UserNotFound);
 
@@ -53,6 +56,15 @@ public class WorkspaceManager(IUnitOfWork unitOfWork, IWorkspaceDal workspaceDal
         await unitOfWork.GetRepository<Workspace>().AddAsync(workspace);
         var saved = await SaveAsync(WorkspaceMessages.Created, workspace.Id);
         if (!saved.Success) return DataFailure<WorkspaceDetailDto>(saved);
+
+        if (productAnalytics is not null)
+        {
+            await productAnalytics.EmitAuthoritativeAsync(
+                "workspace_created",
+                currentUserService.UserId,
+                null,
+                new Dictionary<string, string?> { ["workspaceId"] = workspace.Id.ToString() });
+        }
 
         var detail = await workspaceDal.GetDetailsAsync(workspace.Id, currentUserService.UserId);
         return detail is null
@@ -87,8 +99,9 @@ public class WorkspaceManager(IUnitOfWork unitOfWork, IWorkspaceDal workspaceDal
         var workspace = await workspaceDal.GetWorkspaceAsync(workspaceId);
         if (workspace is null) return new ErrorResult(WorkspaceMessages.NotFound);
         if (workspace.Version != dto.Version) return new ConflictResult(WorkspaceMessages.ConcurrentChange);
-        var name = NormalizeName(dto.Name);
-        if (name is null) return new ErrorResult(WorkspaceMessages.NameRequired);
+        var validation = InputValidators.RenameWorkspace.Validate(dto);
+        if (!validation.IsValid) return new InputValidationResult(validation, WorkspaceMessages.NameRequired);
+        var name = dto.Name.Trim();
         if (workspace.Name == name) return new SuccessResult(WorkspaceMessages.Renamed);
 
         workspace.Name = name;
@@ -103,8 +116,8 @@ public class WorkspaceManager(IUnitOfWork unitOfWork, IWorkspaceDal workspaceDal
         var actor = await workspaceDal.GetActiveMembershipAsync(workspaceId, currentUserService.UserId);
         if (actor is null) return new ErrorDataResult<WorkspaceInvitationDto>(WorkspaceMessages.NotFound);
         if (!CanManage(actor)) return new ErrorDataResult<WorkspaceInvitationDto>(Messages.AuthorizationDenied);
-        if (string.IsNullOrWhiteSpace(dto.Username))
-            return new ErrorDataResult<WorkspaceInvitationDto>(WorkspaceMessages.UsernameRequired);
+        var validation = InputValidators.WorkspaceInvitation.Validate(dto);
+        if (!validation.IsValid) return new InputValidationResult<WorkspaceInvitationDto>(validation, WorkspaceMessages.UsernameRequired);
         var normalizedUserName = identityNormalizer.NormalizeUserName(dto.Username);
         var invitedUser = await workspaceDal.GetUserByNormalizedUsernameAsync(normalizedUserName);
         if (invitedUser is null) return new ErrorDataResult<WorkspaceInvitationDto>(Messages.UserNotFound);
@@ -137,6 +150,15 @@ public class WorkspaceManager(IUnitOfWork unitOfWork, IWorkspaceDal workspaceDal
         await AddActivityAsync(workspaceId, WorkspaceActivityType.UserInvited, invitedUser.Id);
         var saved = await SaveAsync(WorkspaceMessages.InvitationCreated, workspaceId);
         if (!saved.Success) return DataFailure<WorkspaceInvitationDto>(saved);
+
+        if (productAnalytics is not null)
+        {
+            await productAnalytics.EmitAuthoritativeAsync(
+                "invitation_sent",
+                currentUserService.UserId,
+                null,
+                new Dictionary<string, string?> { ["workspaceId"] = workspaceId.ToString(), ["invitationId"] = invitation.Id.ToString() });
+        }
 
         var created = (await workspaceDal.GetInvitationsAsync(workspaceId)).Single(x => x.Id == invitation.Id);
         return new SuccessDataResult<WorkspaceInvitationDto>(created, WorkspaceMessages.InvitationCreated);
@@ -203,6 +225,19 @@ public class WorkspaceManager(IUnitOfWork unitOfWork, IWorkspaceDal workspaceDal
                 membership.JoinedAt = now;
                 await AddActivityAsync(invitation.WorkspaceId, WorkspaceActivityType.MemberReactivated,
                     currentUserService.UserId);
+                if (await subTaskDal.HasWorkingAccessEpochSchemaAsync())
+                {
+                    var priorEpochTasks = await unitOfWork.GetRepository<TaskRequest>().GetAllAsync(
+                        t => t.WorkspaceId == invitation.WorkspaceId && t.Activity);
+                    foreach (var wsTask in priorEpochTasks)
+                    {
+                        var latest = await WorkingAccessEpochWriter.LatestAsync(unitOfWork, wsTask.Id, currentUserService.UserId);
+                        if (latest is { AccessEndedAtUtc: not null })
+                            await WorkingAccessEpochWriter.RecordTransitionAsync(unitOfWork, subTaskDal, wsTask,
+                                currentUserService.UserId, TaskWorkingAccessEpoch.WorkspaceJoined, now, closesEpoch: false,
+                                "WorkspaceMembers", membership.Id);
+                    }
+                }
             }
         }
 
@@ -213,6 +248,27 @@ public class WorkspaceManager(IUnitOfWork unitOfWork, IWorkspaceDal workspaceDal
             currentUserService.UserId);
         var saved = await SaveAsync(successMessage, invitation.WorkspaceId);
         if (accept && saved.Success) await RefreshWorkspaceTaskRostersAsync(invitation.WorkspaceId);
+        if (saved.Success && productAnalytics is not null)
+        {
+            await productAnalytics.EmitAuthoritativeAsync(
+                accept ? "invitation_accepted" : "invitation_rejected",
+                currentUserService.UserId,
+                null,
+                new Dictionary<string, string?> { ["workspaceId"] = invitation.WorkspaceId.ToString(), ["invitationId"] = invitation.Id.ToString() });
+            if (accept)
+            {
+                await productAnalytics.EmitAuthoritativeAsync(
+                    "workspace_joined",
+                    currentUserService.UserId,
+                    null,
+                    new Dictionary<string, string?> { ["workspaceId"] = invitation.WorkspaceId.ToString() });
+                await productAnalytics.EmitAuthoritativeAsync(
+                    "participant_added",
+                    currentUserService.UserId,
+                    null,
+                    new Dictionary<string, string?> { ["workspaceId"] = invitation.WorkspaceId.ToString() });
+            }
+        }
         return saved;
     }
 
@@ -245,7 +301,8 @@ public class WorkspaceManager(IUnitOfWork unitOfWork, IWorkspaceDal workspaceDal
         await subTaskDal.LockWorkspaceForMemberRemovalAsync(workspaceId);
         var actor = await workspaceDal.GetActiveMembershipAsync(workspaceId, currentUserService.UserId);
         if (actor is null) return new ErrorResult(WorkspaceMessages.NotFound);
-        if (!CanManage(actor)) return new ErrorResult(Messages.AuthorizationDenied);
+        var isSelfMemberLeave = actor.Role == WorkspaceRole.Member && actor.UserId == userId;
+        if (!CanManage(actor) && !isSelfMemberLeave) return new ErrorResult(Messages.AuthorizationDenied);
         var target = await workspaceDal.GetMembershipAsync(workspaceId, userId);
         if (target is null) return new ErrorResult(WorkspaceMessages.MemberNotFound);
         if (!target.IsActive) return new ConflictResult(WorkspaceMessages.MembershipInactive);
@@ -260,12 +317,28 @@ public class WorkspaceManager(IUnitOfWork unitOfWork, IWorkspaceDal workspaceDal
             return new ConflictResult(WorkspaceMessages.ActiveTaskResponsibility);
 
         var assignments = await subTaskDal.GetOpenWorkspaceAssignmentsAsync(workspaceId, userId);
-        if (assignments.Any(x => x.Status == TaskStatus.InReview))
+        if (assignments.Any(x => x.HasPendingReviewFrom(userId)))
             return new ConflictResult("A member with an assigned subtask under review cannot be removed.");
         foreach (var subTask in assignments)
-            await SubTaskActivityWriter.SetAssigneeAsync(unitOfWork, subTask, currentUserService.UserId, null);
+            await SubTaskActivityWriter.ReleaseParticipantAsync(unitOfWork, subTask, currentUserService.UserId, userId);
         target.IsActive = false;
         target.RemovedAt = DateTime.UtcNow;
+        if (await subTaskDal.HasWorkingAccessEpochSchemaAsync())
+        {
+            var removedAt = target.RemovedAt.Value;
+            var workspaceTasks = await unitOfWork.GetRepository<TaskRequest>().GetAllAsync(
+                t => t.WorkspaceId == workspaceId && t.Activity);
+            var assignmentTaskIds = assignments.Select(x => x.TaskRequestId).Distinct().ToHashSet();
+            foreach (var wsTask in workspaceTasks)
+            {
+                var hasOpenEpoch = await WorkingAccessEpochWriter.LatestOpenAsync(unitOfWork, wsTask.Id, userId) is not null;
+                if (wsTask.OwnerId == userId || wsTask.AssigneeUserId == userId ||
+                    assignmentTaskIds.Contains(wsTask.Id) || hasOpenEpoch)
+                    await WorkingAccessEpochWriter.RecordTransitionAsync(unitOfWork, subTaskDal, wsTask, userId,
+                        TaskWorkingAccessEpoch.WorkspaceMemberRemoved, removedAt, closesEpoch: true,
+                        "WorkspaceMembers", target.Id);
+            }
+        }
         workspaceDal.TouchMembership(actor);
         await AddActivityAsync(workspaceId, WorkspaceActivityType.MemberRemoved, userId);
         var saved = await SaveAsync(WorkspaceMessages.MemberRemoved, workspaceId, transaction);
@@ -274,6 +347,15 @@ public class WorkspaceManager(IUnitOfWork unitOfWork, IWorkspaceDal workspaceDal
         await RefreshWorkspaceTaskRostersAsync(workspaceId, userId);
         foreach (var taskId in assignments.Select(x => x.TaskRequestId).Distinct())
             await collaborationService.PublishTaskChangedAsync(taskId);
+        if (productAnalytics is not null)
+        {
+            var isSelfLeave = userId == currentUserService.UserId;
+            await productAnalytics.EmitAuthoritativeAsync(
+                isSelfLeave ? "workspace_left" : "participant_removed",
+                currentUserService.UserId,
+                null,
+                new Dictionary<string, string?> { ["workspaceId"] = workspaceId.ToString() });
+        }
         return saved;
     }
 
@@ -286,6 +368,8 @@ public class WorkspaceManager(IUnitOfWork unitOfWork, IWorkspaceDal workspaceDal
         var target = await workspaceDal.GetMembershipAsync(workspaceId, userId);
         if (target is null || !target.IsActive) return new ErrorResult(WorkspaceMessages.MemberNotFound);
         if (target.Role == WorkspaceRole.Owner) return new ErrorResult(WorkspaceMessages.OwnerCannotChangeOwnRole);
+        var validation = InputValidators.WorkspaceRoleChange.Validate(dto);
+        if (!validation.IsValid) return new InputValidationResult(validation, WorkspaceMessages.InvalidRoleChange);
         var valid = target.Role == WorkspaceRole.Member && dto.Role == WorkspaceRole.Admin ||
                     target.Role == WorkspaceRole.Admin && dto.Role == WorkspaceRole.Member;
         if (!valid) return new ErrorResult(WorkspaceMessages.InvalidRoleChange);
@@ -378,14 +462,6 @@ public class WorkspaceManager(IUnitOfWork unitOfWork, IWorkspaceDal workspaceDal
     private static IDataResult<T> DataFailure<T>(IResult result) => result is IConflictResult
         ? new ConflictDataResult<T>(result.Message)
         : new ErrorDataResult<T>(result.Message);
-
-    private static string? NormalizeName(string? name)
-    {
-        var normalized = name?.Trim();
-        return string.IsNullOrWhiteSpace(normalized) || normalized.Length > Workspace.MaxNameLength
-            ? null
-            : normalized;
-    }
 
     private static void MarkExpiredForDisplay(IEnumerable<WorkspaceInvitationDto> invitations, DateTime now)
     {

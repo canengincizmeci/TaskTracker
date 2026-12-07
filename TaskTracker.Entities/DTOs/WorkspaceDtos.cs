@@ -10,7 +10,8 @@ public class CreateWorkspaceDto
 public class RenameWorkspaceDto
 {
     public string Name { get; set; } = string.Empty;
-    public long Version { get; set; }
+    [ExpectedVersion]
+    public long Version { get; set; } = ExpectedVersionAttribute.Missing;
 }
 
 public class WorkspaceListItemDto
@@ -64,10 +65,12 @@ public class WorkspaceInvitationDto
 public class ChangeWorkspaceMemberRoleDto
 {
     public WorkspaceRole Role { get; set; }
-    public long Version { get; set; }
+    [ExpectedVersion]
+    public long Version { get; set; } = ExpectedVersionAttribute.Missing;
 }
 
 public class WorkspaceVersionDto
 {
-    public long Version { get; set; }
+    [ExpectedVersion]
+    public long Version { get; set; } = ExpectedVersionAttribute.Missing;
 }

@@ -1,3 +1,4 @@
+using TaskTracker.API.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using TaskTracker.Bussiness.Abstract;
@@ -89,7 +90,8 @@ public class WorkspacesController(IWorkspaceService workspaceService, ITaskReque
 
     private IActionResult ToFailure(BusinessResult result) => result switch
     {
-        IConflictResult => Conflict(new { code = "conflict", message = result.Message }),
+        IInputValidationResult validation => ValidationResponse.BadRequest(HttpContext, validation.Failures),
+        IConflictResult => Conflict(new { code = "conflict", message = ApiMessageLocalization.Text(result.Message) }),
         _ when result.Message == Messages.AuthorizationDenied => StatusCode(403, result.Message),
         _ when result.Message == WorkspaceMessages.NotFound ||
             result.Message == WorkspaceMessages.MemberNotFound ||

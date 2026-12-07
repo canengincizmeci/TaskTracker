@@ -365,7 +365,7 @@ public class WorkspaceTaskIntegrationTests
             new WorkspaceVersionDto { Version = target.Version })).Success);
 
         var result = await Tasks(context).ReopenTaskAsync(task.Id,
-            new TaskWorkflowCommandDto { Version = task.Version }, 1);
+            new ReopenTaskDto { Version = task.Version, Reason = "Follow-up work" }, 1);
 
         Assert.IsAssignableFrom<IConflictResult>(result);
         Assert.Equal(TaskStatus.Completed, task.Status);
