@@ -11,7 +11,7 @@ $composeSource = Join-Path $repo 'compose.production.yaml'
 $tempRoot = New-Item -ItemType Directory -Path (Join-Path ([IO.Path]::GetTempPath()) ("tt-cfg-val-" + [Guid]::NewGuid().ToString('N').Substring(0, 10)))
 
 function New-Secret {
-    [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(24))
+    [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
 }
 
 function Get-RabbitHash([string]$secret) {
@@ -48,20 +48,27 @@ function Assert-ValidatorFails([string]$caseName, [string]$envPath, [string]$com
 try {
     $r = $tempRoot.FullName
     $dbAdminPw = New-Secret
+    $paDbAdminPw = New-Secret
     $rabbitAdminPw = New-Secret
     $rabbitWorkerPw = New-Secret
+    $rabbitPaWorkerPw = New-Secret
 
     $dbPwFile = Join-Path $r 'postgres-bootstrap-password'
     Set-Content -LiteralPath $dbPwFile -Value $dbAdminPw -NoNewline
 
+    $paDbPwFile = Join-Path $r 'product-analytics-postgres-bootstrap-password'
+    Set-Content -LiteralPath $paDbPwFile -Value $paDbAdminPw -NoNewline
+
     $trustDir = New-Item -ItemType Directory -Path (Join-Path $r 'proxy-trust')
 
     $apiDir = Write-SecretDir $r 'api-secrets' @{
-        ConnectionStrings__PostgreSql   = "Host=db;Database=tasktracker;Username=tasktracker_api;Password=$(New-Secret)"
-        TokenOptions__SecurityKey       = New-Secret
-        PasswordRecovery__HmacSecret    = New-Secret
-        Smtp__User                      = 'synthetic-api-user'
-        Smtp__Pass                      = New-Secret
+        ConnectionStrings__PostgreSql                 = "Host=db;Database=tasktracker;Username=tasktracker_api;Password=$(New-Secret)"
+        ConnectionStrings__ProductAnalyticsPostgreSql = "Host=product-analytics-db;Database=tasktracker_product_analytics;Username=tt_product_analytics_reader;Password=$(New-Secret)"
+        TokenOptions__SecurityKey                     = New-Secret
+        PasswordRecovery__HmacSecret                  = New-Secret
+        ProductAnalytics__PseudonymizationSecret      = New-Secret
+        Smtp__User                                    = 'synthetic-api-user'
+        Smtp__Pass                                    = New-Secret
     }
     $migDir = Write-SecretDir $r 'migration-secrets' @{
         ConnectionStrings__PostgreSql   = "Host=db;Database=tasktracker;Username=tasktracker_migrator;Password=$(New-Secret)"
@@ -76,10 +83,19 @@ try {
         ConnectionStrings__AnalyticsSource = "Host=db;Database=tasktracker;Username=tasktracker_analytics_source;Password=$(New-Secret)"
         ConnectionStrings__AnalyticsTarget = "Host=db;Database=tasktracker_analytics;Username=tasktracker_analytics_target;Password=$(New-Secret)"
     }
+    $paMigDir = Write-SecretDir $r 'product-analytics-migration-secrets' @{
+        ConnectionStrings__ProductAnalyticsPostgreSql = "Host=product-analytics-db;Database=tasktracker_product_analytics;Username=tt_pa_migrator;Password=$(New-Secret)"
+    }
+    $paWorkerDir = Write-SecretDir $r 'product-analytics-secrets' @{
+        ConnectionStrings__OperationalPostgreSql      = "Host=db;Database=tasktracker;Username=tt_pa_outbox_worker;Password=$(New-Secret)"
+        ConnectionStrings__ProductAnalyticsPostgreSql = "Host=product-analytics-db;Database=tasktracker_product_analytics;Username=tt_product_analytics_worker;Password=$(New-Secret)"
+        RabbitMq__Password                            = $rabbitPaWorkerPw
+    }
 
     $defs = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'rabbitmq/definitions.example.json') -Raw | ConvertFrom-Json
     $defs.users[0].password_hash = Get-RabbitHash $rabbitAdminPw
     $defs.users[1].password_hash = Get-RabbitHash $rabbitWorkerPw
+    $defs.users[2].password_hash = Get-RabbitHash $rabbitPaWorkerPw
     $defsFile = Join-Path $r 'rabbitmq-definitions.json'
     $defs | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $defsFile
 
@@ -103,6 +119,12 @@ SMTP_PORT=587
 SMTP_FROM_EMAIL=noreply@ci-synthetic.example
 TASKFILES_ENABLE_DISCUSSION_UPLOADS=false
 TASKFILES_ENABLE_SUBTASK_SUBMISSION_UPLOADS=false
+PRODUCT_ANALYTICS_DB=tasktracker_product_analytics
+PRODUCT_ANALYTICS_ADMIN_USER=postgres
+TASKTRACKER_PRODUCT_ANALYTICS_DB_ADMIN_PASSWORD_FILE=$($paDbPwFile.Replace('\','/'))
+TASKTRACKER_PRODUCT_ANALYTICS_MIGRATION_SECRETS_DIR=$paMigDir
+TASKTRACKER_PRODUCT_ANALYTICS_SECRETS_DIR=$paWorkerDir
+TASKTRACKER_PRODUCT_ANALYTICS_RAW_RETENTION_DAYS=0
 "@
     Set-Content -LiteralPath $envFile -Value $baseEnv
 
@@ -148,6 +170,36 @@ TASKFILES_ENABLE_SUBTASK_SUBMISSION_UPLOADS=false
     $composeRaw -replace '    networks: \[database\]\r?\n    depends_on:\r?\n      api:', "    networks: [database, broker]`n    depends_on:`n      api:" |
         Set-Content -LiteralPath $analyticsBrokerCompose
     Assert-ValidatorFails 'analytics-broker-network' $envFile $analyticsBrokerCompose
+
+    # 7. Negative: Missing Product Analytics worker credential (RabbitMq__Password)
+    $paSecretFile = Join-Path $paWorkerDir 'RabbitMq__Password'
+    $savedPaSecret = Get-Content -LiteralPath $paSecretFile -Raw
+    Remove-Item -LiteralPath $paSecretFile
+    try {
+        Assert-ValidatorFails 'missing-pa-worker-credential' $envFile
+    } finally {
+        Set-Content -LiteralPath $paSecretFile -Value $savedPaSecret -NoNewline
+    }
+
+    # 8. Negative: Product Analytics RabbitMQ hash mismatch
+    $badPaDefs = $savedDefs | ConvertFrom-Json
+    $badPaDefs.users[2].password_hash = Get-RabbitHash (New-Secret)
+    $badPaDefs | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $defsFile
+    try {
+        Assert-ValidatorFails 'pa-rabbitmq-hash-mismatch' $envFile
+    } finally {
+        Set-Content -LiteralPath $defsFile -Value $savedDefs -NoNewline
+    }
+
+    # 9. Negative: Short TokenOptions__SecurityKey (< 64 chars)
+    $tokenKeyFile = Join-Path $apiDir 'TokenOptions__SecurityKey'
+    $savedTokenKey = Get-Content -LiteralPath $tokenKeyFile -Raw
+    Set-Content -LiteralPath $tokenKeyFile -Value 'short-key-under-64-chars-fails-hmacsha512' -NoNewline
+    try {
+        Assert-ValidatorFails 'short-token-security-key' $envFile
+    } finally {
+        Set-Content -LiteralPath $tokenKeyFile -Value $savedTokenKey -NoNewline
+    }
 
     Write-Output 'All positive and negative production configuration validation checks passed.'
 }

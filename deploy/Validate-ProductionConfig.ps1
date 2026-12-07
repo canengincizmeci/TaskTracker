@@ -16,18 +16,18 @@ $rendered = docker @args --format json 2>$null
 if ($LASTEXITCODE) { throw 'Production Compose configuration did not validate.' }
 $config = ($rendered -join "`n") | ConvertFrom-Json -AsHashtable
 $services = $config.services
-foreach ($name in @('db','rabbitmq','clamav','migrate','api','messaging','analytics','client')) {
+foreach ($name in @('db','rabbitmq','clamav','migrate','api','messaging','analytics','client','product-analytics-db','product-analytics-migrate','product-analytics-worker')) {
     if (!$services.Contains($name)) { throw "Missing service $name." }
     if ($name -ne 'client' -and $services[$name].ports) { throw "$name publishes an internal port." }
-    if ($name -ne 'migrate' -and !$services[$name].healthcheck.test) { throw "$name has no health check." }
+    if ($name -notin @('migrate','product-analytics-migrate') -and !$services[$name].healthcheck.test) { throw "$name has no health check." }
 }
 if (@($services.client.ports).Count -ne 1 -or $services.client.ports[0].host_ip -ne '127.0.0.1') {
     throw 'Client port must be loopback-only.'
 }
-foreach ($name in @('database','broker')) {
+foreach ($name in @('database','product_analytics_db','broker')) {
     if (!$config.networks[$name].internal) { throw "Network $name must be internal." }
 }
-foreach ($volume in @('postgres_data','rabbitmq_data','task_files','clamav_data')) {
+foreach ($volume in @('postgres_data','product_analytics_data','rabbitmq_data','task_files','clamav_data')) {
     if (!$config.volumes.Contains($volume)) { throw "Missing persistent volume $volume." }
 }
 if ($services.analytics.networks.Count -ne 1 -or !$services.analytics.networks.Contains('database') -or
@@ -35,7 +35,11 @@ if ($services.analytics.networks.Count -ne 1 -or !$services.analytics.networks.C
     !$services.messaging.networks.Contains('mail_egress') -or
     $services.messaging.environment.RabbitMq__VirtualHost -cne 'tasktracker_business' -or
     $services.messaging.environment.RabbitMq__Username -cne 'tasktracker_messaging' -or
-    $services.messaging.environment.MessagingWorker__DevelopmentDispatchAfterInvitationId) {
+    $services.messaging.environment.MessagingWorker__DevelopmentDispatchAfterInvitationId -or
+    $services['product-analytics-worker'].networks.Contains('edge') -or
+    $services['product-analytics-worker'].networks.Contains('mail_egress') -or
+    $services['product-analytics-worker'].environment.RabbitMq__VirtualHost -cne 'tasktracker_business' -or
+    $services['product-analytics-worker'].environment.RabbitMq__Username -cne 'tasktracker_product_analytics') {
     throw 'Worker network, vhost or configuration separation failed.'
 }
 
@@ -56,30 +60,54 @@ function Read-Secrets([string]$service, [string[]]$keys) {
     }
     $values
 }
-function Read-Database([hashtable]$values, [string]$key) {
+function Read-Database([hashtable]$values, [string]$key, [string]$expectedHost = 'db') {
     try {
         $connection = [System.Data.Common.DbConnectionStringBuilder]::new()
         $connection.set_ConnectionString($values[$key])
     } catch { throw "Invalid database configuration for $key." }
-    if ($connection['Host'] -cne 'db' -or [int]($connection['Port'] ?? 5432) -ne 5432 -or
+    if ($connection['Host'] -cne $expectedHost -or [int]($connection['Port'] ?? 5432) -ne 5432 -or
         !$connection['Database'] -or !$connection['Username'] -or !$connection['Password']) {
-        throw "Database configuration $key must use the private Compose endpoint and a dedicated login."
+        throw "Database configuration $key must use private Compose endpoint '$expectedHost' and a dedicated login."
     }
     $connection
 }
-$api = Read-Secrets api @('ConnectionStrings__PostgreSql','TokenOptions__SecurityKey','PasswordRecovery__HmacSecret','Smtp__User','Smtp__Pass')
+$api = Read-Secrets api @('ConnectionStrings__PostgreSql','ConnectionStrings__ProductAnalyticsPostgreSql','TokenOptions__SecurityKey','PasswordRecovery__HmacSecret','ProductAnalytics__PseudonymizationSecret','Smtp__User','Smtp__Pass')
 $migration = Read-Secrets migrate @('ConnectionStrings__PostgreSql')
 $messaging = Read-Secrets messaging @('ConnectionStrings__PostgreSql','RabbitMq__Password','Smtp__User','Smtp__Pass')
 $analytics = Read-Secrets analytics @('ConnectionStrings__AnalyticsSource','ConnectionStrings__AnalyticsTarget')
-$connections = @((Read-Database $api 'ConnectionStrings__PostgreSql'), (Read-Database $migration 'ConnectionStrings__PostgreSql'),
-    (Read-Database $messaging 'ConnectionStrings__PostgreSql'), (Read-Database $analytics 'ConnectionStrings__AnalyticsSource'),
-    (Read-Database $analytics 'ConnectionStrings__AnalyticsTarget'))
-if (@($connections | ForEach-Object { $_['Username'] } | Sort-Object -Unique).Count -ne 5 -or
+$paMigration = Read-Secrets 'product-analytics-migrate' @('ConnectionStrings__ProductAnalyticsPostgreSql')
+$paWorker = Read-Secrets 'product-analytics-worker' @('ConnectionStrings__OperationalPostgreSql','ConnectionStrings__ProductAnalyticsPostgreSql','RabbitMq__Password')
+
+$connections = @(
+    (Read-Database $api 'ConnectionStrings__PostgreSql'),
+    (Read-Database $migration 'ConnectionStrings__PostgreSql'),
+    (Read-Database $messaging 'ConnectionStrings__PostgreSql'),
+    (Read-Database $analytics 'ConnectionStrings__AnalyticsSource'),
+    (Read-Database $analytics 'ConnectionStrings__AnalyticsTarget'),
+    (Read-Database $paWorker 'ConnectionStrings__OperationalPostgreSql')
+)
+if (@($connections | ForEach-Object { $_['Username'] } | Sort-Object -Unique).Count -ne 6 -or
     @($connections | Where-Object { $_['Username'] -ieq $services.db.environment.POSTGRES_USER }).Count -ne 0 -or
-    @($connections[0..3] | Where-Object { $_['Database'] -cne $services.db.environment.POSTGRES_DB }).Count -ne 0 -or
+    @($connections[0,1,2,3,5] | Where-Object { $_['Database'] -cne $services.db.environment.POSTGRES_DB }).Count -ne 0 -or
     $connections[4]['Database'] -ceq $connections[0]['Database']) { throw 'Database ownership or database separation failed.' }
-if ($api['TokenOptions__SecurityKey'].Length -lt 32 -or $api['PasswordRecovery__HmacSecret'].Length -lt 32) {
-    throw 'API signing and HMAC secrets must be at least 32 characters.'
+
+$paConnections = @(
+    (Read-Database $api 'ConnectionStrings__ProductAnalyticsPostgreSql' 'product-analytics-db'),
+    (Read-Database $paMigration 'ConnectionStrings__ProductAnalyticsPostgreSql' 'product-analytics-db'),
+    (Read-Database $paWorker 'ConnectionStrings__ProductAnalyticsPostgreSql' 'product-analytics-db')
+)
+if (@($paConnections | ForEach-Object { $_['Username'] } | Sort-Object -Unique).Count -ne 3 -or
+    @($paConnections | Where-Object { $_['Username'] -ieq $services['product-analytics-db'].environment.POSTGRES_USER }).Count -ne 0 -or
+    @($paConnections | Where-Object { $_['Database'] -cne $services['product-analytics-db'].environment.POSTGRES_DB }).Count -ne 0) {
+    throw 'Product Analytics database ownership or role separation failed.'
+}
+
+if ($api['TokenOptions__SecurityKey'].Length -lt 64 -or
+    $api['PasswordRecovery__HmacSecret'].Length -lt 32 -or
+    $api['ProductAnalytics__PseudonymizationSecret'].Length -lt 32 -or
+    $api['ProductAnalytics__PseudonymizationSecret'] -ceq 'dev-product-analytics-hmac-secret-change-in-production' -or
+    $api['ProductAnalytics__PseudonymizationSecret'] -ceq 'tasktracker-default-pa-pseudonym-key') {
+    throw 'API signing (64+ chars) and HMAC secrets (32+ chars, non-default) failed validation.'
 }
 $smtp = $services.messaging.environment
 $smtpPort = 0
@@ -90,14 +118,18 @@ if (!$smtp.Smtp__Host -or $smtp.Smtp__Host -match '^(localhost|mailpit|127\.|::1
     throw 'Production SMTP needs a real sender and a STARTTLS submission endpoint.'
 }
 $null = Read-Mount db '/run/secrets/postgres_password'
+$null = Read-Mount 'product-analytics-db' '/run/secrets/product_analytics_postgres_password'
 $null = Read-Mount client '/etc/nginx/tasktracker-trust'
 $definitionsPath = Read-Mount rabbitmq '/run/tasktracker-rabbit/definitions.json'
 try { $definitions = Get-Content -LiteralPath $definitionsPath -Raw | ConvertFrom-Json -AsHashtable }
 catch { throw 'RabbitMQ definitions file is invalid.' }
 $users = @($definitions.users)
 $worker = @($users | Where-Object name -CEQ 'tasktracker_messaging')
+$paRabbitWorker = @($users | Where-Object name -CEQ 'tasktracker_product_analytics')
 $admin = @($users | Where-Object { 'administrator' -in $_.tags })
-if ($worker.Count -ne 1 -or $worker[0].tags.Count -ne 0 -or $admin.Count -ne 1 -or
+if ($worker.Count -ne 1 -or $worker[0].tags.Count -ne 0 -or
+    $paRabbitWorker.Count -ne 1 -or $paRabbitWorker[0].tags.Count -ne 0 -or
+    $admin.Count -ne 1 -or
     @($users | Where-Object name -EQ 'guest').Count -gt 0 -or
     @($definitions.vhosts | Where-Object name -CEQ 'tasktracker_business').Count -ne 1) { throw 'RabbitMQ user or vhost separation failed.' }
 $permissions = @($definitions.permissions | Where-Object user -CEQ 'tasktracker_messaging')
@@ -106,16 +138,24 @@ if ($permissions.Count -ne 1 -or $permissions[0].vhost -cne 'tasktracker_busines
     @('read','write','configure' | Where-Object { $permissions[0][$_] -cne $resourcePattern }).Count -gt 0) {
     throw 'RabbitMQ worker permissions do not match the invitation topology.'
 }
-try {
-    $encoded = [Convert]::FromBase64String($worker[0].password_hash)
-    $hash = [Security.Cryptography.SHA256]::HashData([byte[]]($encoded[0..3] + [Text.Encoding]::UTF8.GetBytes($messaging['RabbitMq__Password'])))
+$paPermissions = @($definitions.permissions | Where-Object user -CEQ 'tasktracker_product_analytics')
+$paResourcePattern = '^tasktracker[.]product_analytics([.](dead|dlq|ingest[.]v1))?$'
+if ($paPermissions.Count -ne 1 -or $paPermissions[0].vhost -cne 'tasktracker_business' -or
+    @('read','write','configure' | Where-Object { $paPermissions[0][$_] -cne $paResourcePattern }).Count -gt 0) {
+    throw 'RabbitMQ Product Analytics worker permissions do not match the Product Analytics topology.'
+}
+function Test-RabbitHash([hashtable]$userRecord, [string]$password) {
+    $encoded = [Convert]::FromBase64String($userRecord.password_hash)
+    if ($encoded.Length -ne 36 -or $userRecord.hashing_algorithm -cne 'rabbit_password_hashing_sha256') { return $false }
+    $hash = [Security.Cryptography.SHA256]::HashData([byte[]]($encoded[0..3] + [Text.Encoding]::UTF8.GetBytes($password)))
     $stored = [Convert]::ToBase64String([byte[]]($encoded[4..35]))
-    $adminHash = [Convert]::FromBase64String($admin[0].password_hash)
-    $adminMatch = [Security.Cryptography.SHA256]::HashData([byte[]]($adminHash[0..3] + [Text.Encoding]::UTF8.GetBytes($messaging['RabbitMq__Password'])))
-    if ($encoded.Length -ne 36 -or $adminHash.Length -ne 36 -or
-        $worker[0].hashing_algorithm -cne 'rabbit_password_hashing_sha256' -or
-        $admin[0].hashing_algorithm -cne 'rabbit_password_hashing_sha256' -or
-        [Convert]::ToBase64String($hash) -cne $stored -or
-        [Convert]::ToBase64String($adminMatch) -ceq [Convert]::ToBase64String([byte[]]($adminHash[4..35]))) { throw 'Hash mismatch' }
+    [Convert]::ToBase64String($hash) -ceq $stored
+}
+try {
+    if (!(Test-RabbitHash $worker[0] $messaging['RabbitMq__Password']) -or
+        !(Test-RabbitHash $paRabbitWorker[0] $paWorker['RabbitMq__Password']) -or
+        (Test-RabbitHash $admin[0] $messaging['RabbitMq__Password']) -or
+        (Test-RabbitHash $admin[0] $paWorker['RabbitMq__Password']) -or
+        (Test-RabbitHash $worker[0] $paWorker['RabbitMq__Password'])) { throw 'Hash mismatch' }
 } catch { throw 'RabbitMQ credential definitions are invalid or do not match their isolated roles.' }
 'Production configuration passed. This is an offline check.'
