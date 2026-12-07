@@ -16,7 +16,8 @@ const revokedUrls = [];
 let nextUrl = 0;
 let dom, vite, client, createRoot, TaskDiscussion, TaskCollaborationPanel, AuthContext;
 let TaskCreationForm, TaskMlConsentDialog, createEmptyTaskCreationValue;
-let TaskInvitationDetailPage, MemoryRouter, Routes, Route;
+let TaskInvitationDetailPage, TaskInvitationsPage, NotificationsPage, MemoryRouter, Routes, Route;
+let TaskDetailPage, LocaleContext, notificationHubConnection;
 const task = { id: 9, ownerId: 1, canViewParticipants: true, title: "Local work" };
 const messagesPath = "/TaskWorkspace/9/messages";
 const deliveryPath = messagesPath + "/delivery";
@@ -39,9 +40,15 @@ before(async () => {
   URL.revokeObjectURL = value => revokedUrls.push(value);
   HubConnectionBuilder.prototype.build = function () {
     const handlers = new Map();
+    const listeners = new Map();
     hubs.push(handlers);
-    return { on: (name, callback) => handlers.set(name, callback), start: async () => {}, stop: async () => {},
-      invoke: async () => {}, onreconnecting() {}, onreconnected() {}, onclose() {} };
+    const emit = (name, ...args) => Promise.all([...listeners.get(name) ?? []].map(callback => callback(...args)));
+    return { on(name, callback) {
+      const collection = listeners.get(name) ?? new Set();
+      collection.add(callback); listeners.set(name, collection);
+      handlers.set(name, (...args) => emit(name, ...args));
+    }, off: (name, callback) => listeners.get(name)?.delete(callback), emit, start: async () => {}, stop: async () => {},
+    invoke: async () => {}, onreconnecting() {}, onreconnected() {}, onclose() {} };
   };
   ({ createRoot } = await import("react-dom/client"));
   process.env.VITE_API_BASE_URL = "http://localhost/api";
@@ -61,6 +68,11 @@ before(async () => {
   ({ default: TaskCreationForm } = await vite.ssrLoadModule("/src/components/TaskCreationForm.tsx"));
   ({ default: TaskMlConsentDialog } = await vite.ssrLoadModule("/src/components/TaskMlConsentDialog.tsx"));
   ({ default: TaskInvitationDetailPage } = await vite.ssrLoadModule("/src/pages/TaskInvitationDetailPage.tsx"));
+  ({ default: TaskInvitationsPage } = await vite.ssrLoadModule("/src/pages/TaskInvitationsPage.tsx"));
+  ({ default: NotificationsPage } = await vite.ssrLoadModule("/src/pages/NotificationsPage.tsx"));
+  ({ default: TaskDetailPage } = await vite.ssrLoadModule("/src/pages/TaskDetailPage.tsx"));
+  ({ LocaleContext } = await vite.ssrLoadModule("/src/i18n/localeContext.ts"));
+  ({ notificationHubConnection } = await vite.ssrLoadModule("/src/services/signalRService.ts"));
   ({ MemoryRouter, Routes, Route } = await import("react-router-dom"));
   ({ createEmptyTaskCreationValue } = await vite.ssrLoadModule("/src/types/taskCreationForm.ts"));
 });
@@ -192,6 +204,40 @@ test("task creation defaults to no consent and submits with or without an explic
   assert.deepEqual(decisions, [false, true]);
 });
 
+test("live task counters measure the submitted UTF-16 text and keep oversized drafts editable", async () => {
+  const host = document.createElement("main");
+  document.body.append(host);
+  const root = createRoot(host);
+  roots.push(root);
+  const submitted = [];
+  function Harness() {
+    const [value, setValue] = useState(() => ({ ...createEmptyTaskCreationValue(), description: "Complete draft", category: "Testing" }));
+    return h(TaskCreationForm, { idPrefix: "counter-task", value, onChange: setValue,
+      onSubmit: draft => submitted.push(draft.title), submitting: false, onCancel: () => {} });
+  }
+  await act(async () => root.render(h(LocaleContext.Provider, { value: { language: "tr" } }, h(Harness))));
+  const title = host.querySelector('[name="title"]');
+  const setTitle = async value => act(async () => {
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(title), "value").set.call(title, value);
+    title.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+  });
+  const submit = () => act(async () => host.querySelector("form").dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true })));
+  await setTitle("\u0085İI\u0307🙂 ");
+  assert.match(title.parentElement.textContent, /5 \/ 100/);
+  assert.equal(title.hasAttribute("maxlength"), false);
+  const hint = dom.window.document.getElementById(title.getAttribute("aria-describedby"));
+  assert.equal(hint.getAttribute("aria-label"), "100 karakterden 5 kullanıldı");
+  await submit();
+  assert.deepEqual(submitted, ["İI\u0307🙂"]);
+  await setTitle("ş".repeat(101));
+  assert.equal(title.value.length, 101);
+  assert.equal(title.getAttribute("aria-invalid"), "true");
+  assert.match(title.parentElement.querySelector('[role="status"]').textContent, /En fazla 100 karakter/);
+  await submit();
+  assert.equal(submitted.length, 1);
+  assert.equal(document.activeElement, title);
+});
+
 test("completed-task consent settings submit an explicit revoke with the task version", async () => {
   const host = document.createElement("main");
   document.body.append(host);
@@ -209,9 +255,9 @@ test("completed-task consent settings submit an explicit revoke with the task ve
   })));
   const checkbox = host.querySelector('input[name="mlConsentGranted"]');
   assert.equal(checkbox.checked, true);
-  assert.equal(button(host, "İzni kaydet").disabled, true);
+  assert.equal(button(host, "Save consent").disabled, true);
   await click(checkbox);
-  await click(button(host, "İzni kaydet"));
+  await click(button(host, "Save consent"));
   assert.deepEqual(requests, [{ url: "/TaskRequest/9/ml-consent", method: "put", body: { granted: false, version: 4 } }]);
   assert.equal(saved, 1);
 });
@@ -260,6 +306,32 @@ for (const [description, select, accept, refreshPolicy] of [
   });
 }
 
+test("admin user can load invitation details and accept a pending invitation", async () => {
+  const requests = [];
+  client.defaults.adapter = async config => {
+    if (config.url === "/TaskShare/invitation-details/4") return { data: {
+      id: 4, taskRequestId: 9, taskTitle: "Admin invite task", permission: "Edit", status: "Pending",
+      canAccept: true, canReject: true, createdAt: new Date().toISOString(),
+    } };
+    assert.equal(config.url, "/TaskShare/invitations/4/respond");
+    requests.push(JSON.parse(config.data));
+    return { data: "Saved" };
+  };
+  const host = document.createElement("main");
+  document.body.append(host);
+  const root = createRoot(host);
+  roots.push(root);
+  await act(async () => root.render(h(AuthContext.Provider, { value: { user: { role: "Admin" } } },
+    h(MemoryRouter, { initialEntries: ["/tasks/invitations/4"] }, h(Routes, {},
+      h(Route, { path: "/tasks/invitations/:invitationId", element: h(TaskInvitationDetailPage) }),
+      h(Route, { path: "*", element: h("p", {}, "Response saved") }))))));
+
+  await until(() => assert.match(host.textContent, /Admin invite task/));
+  await click(button(host, "Accept invitation"));
+  await until(() => assert.match(host.textContent, /Response saved/));
+  assert.deepEqual(requests, [{ accept: true, responseMessage: null }]);
+});
+
 test("a workspace participant revokes only their collaborative consent through task settings", async () => {
   const host = document.createElement("main");
   document.body.append(host);
@@ -277,9 +349,9 @@ test("a workspace participant revokes only their collaborative consent through t
   })));
   const checkbox = host.querySelector('input[name="collaborativeMlConsent"]');
   assert.equal(checkbox.checked, true);
-  assert.equal(button(host, "İzni kaydet").disabled, true);
+  assert.equal(button(host, "Save consent").disabled, true);
   await click(checkbox);
-  await click(button(host, "İzni kaydet"));
+  await click(button(host, "Save consent"));
   assert.deepEqual(requests, [{ url: "/TaskRequest/9/collaborative-ml-consent", method: "put",
     body: { granted: false, version: 4, policyVersion: "collaborative-1.0" } }]);
 });
@@ -403,4 +475,105 @@ test("invalid selections are explained and scanner failures keep the draft edita
   assert.equal(view.querySelector("textarea").disabled, false);
   assert.ok(view.querySelector('[aria-label="Remove valid.txt"]'));
   assert.equal(sent(requests).length, 1);
+});
+
+test("rejecting from the invitation list returns focus and announces the updated count", async () => {
+  client.defaults.adapter = async config => {
+    if (config.url === "/TaskShare/get-user-invitations") return { data: [{
+      id: 4, taskTitle: "Keyboard invitation", permission: "View", status: "Pending",
+      canAccept: true, canReject: true, createdAt: new Date().toISOString(),
+    }] };
+    assert.equal(config.url, "/TaskShare/reject-invitation/4");
+    return { data: "Saved" };
+  };
+
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  roots.push(root);
+  await act(async () => root.render(h(AuthContext.Provider, { value: { user: { role: "User" } } },
+    h(MemoryRouter, {}, h(TaskInvitationsPage)))));
+  await until(() => assert.match(host.textContent, /1 pending invitation/));
+  const reject = host.querySelector('button[aria-label="Reject invitation to Keyboard invitation"]');
+  reject.focus();
+  await click(reject);
+  await until(() => assert.equal(document.activeElement, host.querySelector("h1")));
+  assert.match(host.querySelector('[role="status"]').textContent, /0 pending invitations/);
+});
+
+test("marking a focused notification as read focuses the retained row", async () => {
+  let count = 1;
+  client.defaults.adapter = async config => {
+    if (config.url === "/Notification/unread-count") return { data: { count } };
+    if (config.url === "/Notification/user-notifications/page") return { data: { nextBeforeId: null, items: [{
+      id: 4, title: "Keyboard notification", message: "Synthetic notification",
+      isRead: false, createdAt: new Date().toISOString(),
+    }] } };
+    assert.equal(config.url, "/Notification/mark-as-read/4");
+    count = 0;
+    return { data: "Saved" };
+  };
+
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  roots.push(root);
+  await act(async () => root.render(h(AuthContext.Provider, { value: { token: "inbox-user" } }, h(MemoryRouter, {}, h(NotificationsPage)))));
+  await until(() => assert.match(host.textContent, /Keyboard notification/));
+  const mark = host.querySelector('button[aria-label="Mark Keyboard notification as read"]');
+  mark.focus();
+  await click(mark);
+  await until(() => assert.equal(document.activeElement, host.querySelector(".inbox-row--read")));
+  await until(() => assert.match(host.querySelector('[aria-live="polite"]').textContent, /0 unread/i));
+});
+
+test("notification pages keep the cursor stable across SignalR arrivals and show server unread totals", async () => {
+  const requests = [];
+  const notification = id => ({ id, title: `Notice ${id}`, message: "Synthetic notification", isRead: false,
+    createdAt: "2026-12-04T12:00:00Z" });
+  let count = 15;
+  client.defaults.adapter = async config => {
+    if (config.url === "/Notification/unread-count") return { data: { count } };
+    assert.equal(config.url, "/Notification/user-notifications/page");
+    requests.push(config.params.beforeId);
+    return { data: config.params.beforeId === 4 ? { items: [notification(3)], nextBeforeId: null }
+      : { items: [notification(5), notification(4)], nextBeforeId: 4 } };
+  };
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  roots.push(root);
+  await act(async () => root.render(h(AuthContext.Provider, { value: { token: "inbox-user" } }, h(MemoryRouter, {}, h(NotificationsPage)))));
+  await until(() => assert.match(host.textContent, /15 unread/));
+  count = 16;
+  await act(async () => notificationHubConnection.emit("ReceiveNotification", notification(6)));
+  await act(async () => notificationHubConnection.emit("ReceiveNotification", notification(6)));
+  await until(() => assert.match(host.textContent, /16 unread/));
+  await click(button(host, "Load more notifications"));
+  assert.deepEqual(requests, [undefined, 4]);
+  assert.deepEqual([...host.querySelectorAll(".inbox-row h3")].map(row => row.textContent), ["Notice 6", "Notice 5", "Notice 4", "Notice 3"]);
+  assert.equal(button(host, "Load more notifications"), undefined);
+});
+
+test("localized legacy task errors retain their access and missing-record states", async () => {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  roots.push(root);
+
+  const cases = [
+    ["en", "The requested record was not found.", "Task not found"],
+    ["tr", "İstenen kayıt bulunamadı.", "Görev bulunamadı"],
+    ["en", "You do not have permission to perform this action.", "Task unavailable"],
+    ["tr", "Bu işlemi yapma yetkiniz yok.", "Göreve erişilemiyor"],
+  ];
+  for (const [language, data, heading] of cases) {
+    client.defaults.adapter = async () => { throw { isAxiosError: true, response: { status: 400, data } }; };
+    await act(async () => root.render(h(LocaleContext.Provider, { key: heading, value: { language } },
+      h(AuthContext.Provider, { value: { token: "session" } },
+        h(MemoryRouter, { initialEntries: ["/tasks/task-detail/9"] },
+          h(Routes, {}, h(Route, { path: "/tasks/task-detail/:taskId", element: h(TaskDetailPage) })))))));
+    await until(() => assert.equal(host.querySelector('[role="alert"] h1')?.textContent, heading));
+    assert.equal(host.querySelector('[role="alert"] button'), null);
+  }
 });

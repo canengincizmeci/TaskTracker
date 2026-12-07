@@ -1,3 +1,6 @@
+import { formatDate } from "../i18n/format";
+import { useLocale } from "../i18n/localeContext";
+import { uiText, useUiText } from "../i18n/uiText";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { createWorkspaceTask, getWorkspaceTasks } from "../api/workspaceService";
@@ -10,14 +13,13 @@ import {
   type TaskCreationFormValue,
 } from "../types/taskCreationForm";
 import type { WorkspaceDetail, WorkspaceTaskCreateRequest } from "../types/workspace";
-import { taskStatusLabel } from "../utils/taskDisplay";
+import { taskPriorityLabel, useTaskStatusLabel } from "../utils/taskDisplay";
 
-function formatDate(value: string) {
-  const date = value.length === 10 ? new Date(`${value}T00:00:00`) : new Date(value);
-  return date.toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
-}
 
 export default function WorkspaceTasksSection({ workspace }: { workspace: WorkspaceDetail }) {
+  const ui = useUiText();
+  const { language } = useLocale();
+  const taskStatusLabel = useTaskStatusLabel();
   const canCreate = workspace.currentUserRole === "Owner" || workspace.currentUserRole === "Admin";
   const [tasks, setTasks] = useState<Task[]>([]);
   const [loading, setLoading] = useState(true);
@@ -62,7 +64,7 @@ export default function WorkspaceTasksSection({ workspace }: { workspace: Worksp
       return isCurrent();
     } catch (reason: unknown) {
       if (isCurrent()) {
-        setFailure(errorMessage(reason, "Workspace tasks could not be loaded."));
+        setFailure(errorMessage(reason, uiText("feedback.workspaceTaskLoad")));
       }
       return false;
     } finally {
@@ -114,7 +116,7 @@ export default function WorkspaceTasksSection({ workspace }: { workspace: Worksp
         ? "Workspace task created successfully."
         : "The task was created, but the task list could not be refreshed.");
     } catch (reason: unknown) {
-      if (isCurrent()) setCreateFailure(errorMessage(reason, "The workspace task could not be created."));
+      if (isCurrent()) setCreateFailure(errorMessage(reason, uiText("feedback.workspaceTaskCreate")));
     } finally {
       if (isCurrent()) {
         createInProgress.current = false;
@@ -128,20 +130,18 @@ export default function WorkspaceTasksSection({ workspace }: { workspace: Worksp
       aria-labelledby="workspace-tasks-title">
       <div className="workspace-section-heading">
         <div>
-          <p className="eyebrow">Work</p>
-          <h2 id="workspace-tasks-title">Tasks</h2>
-          <p>Workspace work, ownership, and delivery status.</p>
+          <p className="eyebrow">{ui("common.work")}</p>
+          <h2 id="workspace-tasks-title">{ui("common.tasks")}</h2>
+          <p>{ui("workspaces.tasksHint")}</p>
         </div>
         <div className="workspace-tasks__heading-actions">
-          {!loading && !failure && <span>{tasks.length} total</span>}
+          {!loading && !failure && <span>{tasks.length} {ui("common.total")}</span>}
           {canCreate && !formOpen && (
             <button className="primary-button" onClick={() => {
               setFormOpen(true);
               setCreateFailure("");
               setCreateNotice("");
-            }} type="button">
-              Create task
-            </button>
+            }} type="button">{ui("common.createTask")}            </button>
           )}
         </div>
       </div>
@@ -170,7 +170,7 @@ export default function WorkspaceTasksSection({ workspace }: { workspace: Worksp
             label: `${member.userName} · ${member.role}`,
           }))}
           heading="Create a workspace task"
-          description="You will be the task owner. Assignment can be changed later from task details."
+          description={ui("workspaces.createOwnerHint")}
           embedded
         />
       )}
@@ -179,15 +179,15 @@ export default function WorkspaceTasksSection({ workspace }: { workspace: Worksp
       {!formOpen && createFailure && <p className="workspace-section-alert" role="alert">{createFailure}</p>}
 
       {loading ? (
-        <div className="workspace-compact-state"><LoadingSpinner text="Loading workspace tasks..." /></div>
+        <div className="workspace-compact-state"><LoadingSpinner text={ui("workspace.loadingTasks")} /></div>
       ) : failure ? (
         <div className="workspace-compact-state workspace-state--error" role="alert">
           <p>{failure}</p>
-          <button className="secondary-button" onClick={() => void loadTasks()} type="button">Try again</button>
+          <button className="secondary-button" onClick={() => void loadTasks()} type="button">{ui("common.tryAgain")}</button>
         </div>
       ) : tasks.length === 0 ? (
         <div className="workspace-empty-row">
-          <strong>No workspace tasks yet</strong>
+          <strong>{ui("workspaces.emptyTasks")}</strong>
           <span>{canCreate ? "Create the first task for this workspace." : "An Owner or Admin can create tasks here."}</span>
         </div>
       ) : (
@@ -200,15 +200,15 @@ export default function WorkspaceTasksSection({ workspace }: { workspace: Worksp
                 <div className="workspace-task-row__title">
                   <h3>{task.title}</h3>
                   <span className={`workspace-task-priority workspace-task-priority--${task.priority.toLowerCase()}`}>
-                    {task.priority}
+                    {taskPriorityLabel(task.priority, ui)}
                   </span>
                 </div>
                 <p>{task.description}</p>
                 <div className="workspace-task-row__meta">
                   <span>{task.category}</span>
-                  <span>Owner: {task.ownerUserName}</span>
-                  <span>Assignee: {task.assigneeUserName ?? "Unassigned"}</span>
-                  {task.dueDate && <span>Due {formatDate(task.dueDate)}</span>}
+                  <span>{ui("tasks.ownerLabel")} {task.ownerUserName}</span>
+                  <span>{ui("tasks.assigneeLabel")} {task.assigneeUserName ?? ui("tasks.optionUnassigned")}</span>
+                  {task.dueDate && <span>{ui("common.due")} {formatDate(task.dueDate, { dateStyle: "medium" }, language)}</span>}
                 </div>
               </div>
               <div className="workspace-task-row__state">

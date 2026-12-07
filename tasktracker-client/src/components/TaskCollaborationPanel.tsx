@@ -1,3 +1,4 @@
+import { uiText, useUiText } from "../i18n/uiText";
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, type ReactNode } from "react";
 import { HubConnectionBuilder, LogLevel } from "@microsoft/signalr";
 import { isAxiosError } from "axios";
@@ -79,7 +80,7 @@ function WorkspaceConnection({ task, view, children, onAccessRevoked, onTaskChan
         }
       }).catch((error: unknown) => {
         if (current()) {
-          setActivityError(errorMessage(error, "Could not load activity."));
+          setActivityError(errorMessage(error, uiText("feedback.activityLoad")));
           if (isAxiosError(error) && error.response?.status === 403) onAccessRevoked();
         }
       }),
@@ -90,7 +91,7 @@ function WorkspaceConnection({ task, view, children, onAccessRevoked, onTaskChan
         }
       }).catch((error: unknown) => {
         if (current()) {
-          setMessageError(errorMessage(error, "Could not load discussion."));
+          setMessageError(errorMessage(error, uiText("feedback.discussionLoad")));
           if (isAxiosError(error) && error.response?.status === 403) onAccessRevoked();
         }
       }),
@@ -236,10 +237,11 @@ function WorkspaceConnection({ task, view, children, onAccessRevoked, onTaskChan
 }
 
 export function TaskWorkspaceActivity() {
+  const ui = useUiText();
   const { activities, activityError, liveError, loading, reload } = useTaskConversation();
   return <>
     {liveError && <p role="status" className="tc-status">{liveError}</p>}
     <TaskActivityTimeline activities={activities} error={activityError} loading={loading} />
-    {activityError && <button className="tc-action" type="button" onClick={() => void reload()}>Retry activity</button>}
+    {activityError && <button className="tc-action" type="button" onClick={() => void reload()}>{ui("tasks.retryActivity")}</button>}
   </>;
 }

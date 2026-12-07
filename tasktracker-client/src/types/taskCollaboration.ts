@@ -1,4 +1,5 @@
 export interface TaskActivity {
+  reopeningReason?: string | null;
   id: number;
   activityType: string;
   actorUserId: number;

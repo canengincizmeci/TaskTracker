@@ -1,3 +1,8 @@
+import CharacterCount from "./CharacterCount";
+import { normalizeText, validText } from "../validation/text";
+import { formatDate } from "../i18n/format";
+import { useLocale, useTranslation } from "../i18n/localeContext";
+import { uiText, useUiText } from "../i18n/uiText";
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { isAxiosError } from "axios";
 import { deliverTaskMessage, getDiscussionAttachmentSettings } from "../api/taskCollaborationService";
@@ -17,6 +22,9 @@ function newDeliveryId() {
 }
 
 export default function TaskDiscussion({ active = true }: { active?: boolean }) {
+  const ui = useUiText();
+  const { language } = useLocale();
+  const feedback = useTranslation("workflowFeedback");
   const { taskId, messages, messageError, liveError, loading, addMessage, reload, onAccessRevoked } = useTaskConversation();
   const { files, error: fileError, refresh, refreshFresh } = useTaskAttachments();
   const [content, setContent] = useState("");
@@ -55,7 +63,7 @@ export default function TaskDiscussion({ active = true }: { active?: boolean }) 
       if (!request.signal.aborted) { setSettings(value); setSettingsError(""); }
     }).catch(reason => {
       if (request.signal.aborted) return;
-      setSettingsError("Attachment availability could not be checked.");
+      setSettingsError(uiText("deliveryFeedback.scanAvailability"));
       if (isAxiosError(reason) && reason.response?.status === 403) onAccessRevoked();
     });
     return () => request.abort();
@@ -63,7 +71,7 @@ export default function TaskDiscussion({ active = true }: { active?: boolean }) 
 
   useEffect(() => () => sending.current?.abort(), []);
 
-  const canSend = Boolean(content.trim() || selected.length) &&
+  const canSend = validText(content, "discussion", selected.length === 0) &&
     (!selected.length || Boolean(settings?.uploadsEnabled) || Boolean(retryId));
   async function send(event: FormEvent) {
     event.preventDefault();
@@ -73,13 +81,13 @@ export default function TaskDiscussion({ active = true }: { active?: boolean }) 
     sending.current = request;
     setBusy(true); setProgress(undefined); setError(""); setNotice("");
     try {
-      const message = await deliverTaskMessage(taskId, id, content.trim(), selected.map(item => item.file), request.signal, percent => {
+      const message = await deliverTaskMessage(taskId, id, normalizeText(content), selected.map(item => item.file), request.signal, percent => {
         if (!request.signal.aborted) setProgress(percent);
       });
       if (request.signal.aborted) return;
       following.current = true;
       addMessage(message); setContent(""); setSelected([]); setRetryId(undefined);
-      setNotice(selected.length ? "Message and attachments sent." : "Message sent.");
+      setNotice(selected.length ? uiText("feedback.messageWithFiles") : uiText("feedback.messageSent"));
       if (selected.length) void refreshFresh().catch(() => undefined);
     } catch (reason) {
       if (request.signal.aborted) return;
@@ -92,10 +100,10 @@ export default function TaskDiscussion({ active = true }: { active?: boolean }) 
         response?.data?.code === "file_scan_unavailable";
       if (!response || (response.status >= 500 && !knownUnavailable)) {
         setRetryId(id);
-        setError("Delivery could not be confirmed. Retry this delivery to recover it without posting twice.");
+        setError(uiText("feedback.messageUncertain"));
       } else {
-        const message = errorMessage(reason, response.status === 413 ? "The attachments exceed the upload size limit." : "Could not send the message.");
-        setError(retryId ? `${message} Retry the original delivery when available.` : message);
+        const message = errorMessage(reason, response.status === 413 ? uiText("feedback.filesTooLarge") : uiText("feedback.messageFailed"));
+        setError(retryId ? feedback("retryOriginal", { detail: message }) : message);
       }
     } finally {
       if (sending.current === request) sending.current = null;
@@ -110,23 +118,23 @@ export default function TaskDiscussion({ active = true }: { active?: boolean }) 
     if (bucket) bucket.push(file); else messageFiles.set(file.taskMessageId, [file]);
   }
 
-  return <section className="tc-discussion" aria-label="Task discussion">
-    <div className="tc-view-head"><div><h2>Discussion</h2><p>Questions and updates from the people working on this task.</p></div>
+  return <section className="tc-discussion" aria-label={ui("collaboration.discussionName")}>
+    <div className="tc-view-head"><div><h2>{ui("collaboration.discussion")}</h2><p>{ui("collaboration.discussionHint")}</p></div>
       <button className="tc-link" type="button" disabled={busy || !!retryId}
-        onClick={() => composer.current?.focus()}>Write a message</button>
-      <button className="tc-icon-button" type="button" aria-label="Refresh discussion" title="Refresh discussion" disabled={loading}
+        onClick={() => composer.current?.focus()}>{ui("collaboration.write")}</button>
+      <button className="tc-icon-button" type="button" aria-label={ui("collaboration.refresh")} title={ui("collaboration.refresh")} disabled={loading}
         onClick={() => { void reload(); void refresh().catch(() => undefined); setSettingsRevision(value => value + 1); }}>
         <CollaborationIcon name="refresh" /></button>
     </div>
     {liveError && <p className="tc-status" role="status">{liveError}</p>}
     {messageError && <p className="tc-error" role="alert">{messageError}</p>}
     {fileError && <p className="tc-error" role="alert">{fileError} <button type="button" className="tc-link"
-      onClick={() => void refresh().catch(() => undefined)}>Retry attachments</button></p>}
-    {loading && !messages.length && <p className="tc-muted" role="status">Loading discussion…</p>}
+      onClick={() => void refresh().catch(() => undefined)}>{ui("collaboration.retryAttachments")}</button></p>}
+    {loading && !messages.length && <p className="tc-muted" role="status">{ui("collaboration.loading")}</p>}
     {!loading && !messageError && !messages.length && <div className="tc-empty">
-      <CollaborationIcon name="discussion" /><div><h3>Start the conversation</h3><p>Share an update or ask your first question.</p></div>
+      <CollaborationIcon name="discussion" /><div><h3>{ui("collaboration.start")}</h3><p>{ui("collaboration.firstMessage")}</p></div>
     </div>}
-    {messages.length > 0 && <ol ref={feed} className="tc-messages" aria-label="Latest 100 messages, oldest first" tabIndex={0}
+    {messages.length > 0 && <ol ref={feed} className="tc-messages" aria-label={ui("collaboration.latest")} tabIndex={0}
       onScroll={(event) => {
         const list = event.currentTarget;
         following.current = list.scrollHeight - list.scrollTop - list.clientHeight < 40;
@@ -134,35 +142,35 @@ export default function TaskDiscussion({ active = true }: { active?: boolean }) 
       {messages.map((item) => <li key={item.id} className="tc-message" id={`discussion-message-${item.id}`}>
         <span aria-hidden="true" className="tc-avatar">{[...item.senderUserName.trim()][0]?.toUpperCase() || "·"}</span>
         <article><header><strong>{item.senderUserName}</strong>
-          <time dateTime={item.createdAt}>{new Date(item.createdAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}</time>
+          <time dateTime={item.createdAt}>{formatDate(item.createdAt, { dateStyle: "medium", timeStyle: "short" }, language)}</time>
         </header>{item.content && <p>{item.content}</p>}
           <AttachmentChips files={messageFiles.get(item.id) ?? []} previewImages={active} />
           {(item.deliveryFileCount ?? 0) > (messageFiles.get(item.id)?.length ?? 0) &&
-            <p className="tc-muted">{fileError ? "Attachments unavailable." : "Loading attachments…"}</p>}
+            <p className="tc-muted">{fileError ? uiText("feedback.filesUnavailable") : uiText("feedback.filesLoading")}</p>}
         </article>
       </li>)}
     </ol>}
     <form className="tc-composer" onSubmit={send}>
-      <label htmlFor="workspace-message">Message</label>
-      <textarea ref={composer} id="workspace-message" rows={3} maxLength={4000} value={content}
-        disabled={busy || !!retryId} placeholder="Write a message or attach files…"
-        onChange={(event) => { setContent(event.target.value); setNotice(""); setError(""); }} />
+      <label htmlFor="workspace-message">{ui("common.message")}</label>
+      <CharacterCount field="discussion" value={content}><textarea ref={composer} id="workspace-message" rows={3} value={content}
+        disabled={busy || !!retryId} placeholder={ui("collaboration.compose")}
+        onChange={(event) => { setContent(event.target.value); setNotice(""); setError(""); }} /></CharacterCount>
       <div className="tc-composer-tools">
         <div className="tc-discussion-picker">
           {settings && (settings.uploadsEnabled || selected.length > 0) && <DiscussionFilePicker files={selected} settings={settings}
             disabled={busy || !!retryId} onChange={value => { setSelected(value); setError(""); setNotice(""); }} />}
-          {settings && !settings.uploadsEnabled && <p className="tc-muted">Discussion file uploads are unavailable.</p>}
+          {settings && !settings.uploadsEnabled && <p className="tc-muted">{ui("collaboration.noUploads")}</p>}
           {settingsError && <p className="tc-error" role="alert">{settingsError} <button type="button" className="tc-link"
-            onClick={() => setSettingsRevision(value => value + 1)}>Retry check</button></p>}
+            onClick={() => setSettingsRevision(value => value + 1)}>{ui("collaboration.retryCheck")}</button></p>}
         </div>
         <button className="tc-action tc-action--primary" type="submit" disabled={busy || !canSend}>
-          <CollaborationIcon name="send" />{busy ? "Sending…" : retryId ? "Retry delivery" : "Send"}
+          <CollaborationIcon name="send" />{busy ? uiText("deliveryFeedback.sending") : retryId ? uiText("deliveryFeedback.retryDelivery") : uiText("deliveryFeedback.send")}
         </button>
       </div>
       {busy && selected.length > 0 && <div className="tc-upload-progress">
-        <progress value={progress} max={100} aria-label="Attachment upload progress" />
-        <span role="status">{progress === 100 ? "Checking files and saving message…" :
-          progress == null ? "Uploading attachments…" : `Uploading attachments… ${progress}%`}</span>
+        <progress value={progress} max={100} aria-label={ui("files.uploadProgress")} />
+        <span role="status">{progress === 100 ? uiText("deliveryFeedback.scanMessage") :
+          progress == null ? "Uploading attachments…" : feedback("uploadProgress", { progress })}</span>
       </div>}
     </form>
     {error && <p role="alert" className="tc-error">{error}</p>}

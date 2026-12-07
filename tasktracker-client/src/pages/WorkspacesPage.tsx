@@ -1,3 +1,8 @@
+import CharacterCount from "../components/CharacterCount";
+import { normalizeText, validText } from "../validation/text";
+import { formatDate } from "../i18n/format";
+import { useLocale, useTranslation } from "../i18n/localeContext";
+import { uiText, useUiText } from "../i18n/uiText";
 import { isAxiosError } from "axios";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
@@ -10,17 +15,11 @@ import {
   rejectWorkspaceInvitation,
 } from "../api/workspaceService";
 import { errorMessage } from "../api/errorMessage";
+import { trackFeatureOpened, trackFeatureUsed } from "../analytics/productAnalytics";
 import LoadingSpinner from "../components/LoadingSpinner";
 import type { WorkspaceInvitation, WorkspaceListItem } from "../types/workspace";
 import "../styles/workspaces.css";
 
-function formatDate(value: string) {
-  return new Date(value).toLocaleDateString(undefined, {
-    year: "numeric",
-    month: "short",
-    day: "numeric",
-  });
-}
 
 function isConflict(error: unknown) {
   return isAxiosError(error) && error.response?.status === 409;
@@ -39,6 +38,9 @@ function invitationDisplayStatus(invitation: WorkspaceInvitation) {
 }
 
 export default function WorkspacesPage() {
+  const ui = useUiText();
+  const { language } = useLocale();
+  const workspaceText = useTranslation("workspaceFeedback");
   const navigate = useNavigate();
   const [workspaces, setWorkspaces] = useState<WorkspaceListItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -75,7 +77,7 @@ export default function WorkspacesPage() {
       return true;
     } catch (reason: unknown) {
       if (currentRequest === workspaceRequestId.current) {
-        setLoadFailure(errorMessage(reason, "Your workspaces could not be loaded."));
+        setLoadFailure(errorMessage(reason, uiText("feedback.workspacesLoad")));
       }
       return false;
     } finally {
@@ -94,7 +96,7 @@ export default function WorkspacesPage() {
       return true;
     } catch (reason: unknown) {
       if (currentRequest === invitationRequestId.current) {
-        setInvitationFailure(errorMessage(reason, "Your workspace invitations could not be loaded."));
+        setInvitationFailure(errorMessage(reason, uiText("feedback.workspaceOwnInvites")));
       }
       return false;
     } finally {
@@ -103,6 +105,7 @@ export default function WorkspacesPage() {
   }, []);
 
   useEffect(() => {
+    trackFeatureOpened("workspaces");
     const request = window.setTimeout(() => {
       void Promise.all([loadWorkspaces(), loadInvitations()]);
     }, 0);
@@ -115,9 +118,9 @@ export default function WorkspacesPage() {
 
   const handleCreate = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    const normalizedName = name.trim();
+    const normalizedName = normalizeText(name);
 
-    if (!normalizedName || createInProgress.current) return;
+    if (!validText(normalizedName, "workspaceName") || createInProgress.current) return;
 
     createInProgress.current = true;
     setCreating(true);
@@ -125,9 +128,10 @@ export default function WorkspacesPage() {
 
     try {
       const workspace = await createWorkspace(normalizedName);
+      trackFeatureUsed("workspace_create");
       navigate(`/workspaces/${workspace.id}`);
     } catch (reason: unknown) {
-      setCreateFailure(errorMessage(reason, "The workspace could not be created."));
+      setCreateFailure(errorMessage(reason, uiText("feedback.workspaceCreateFailed")));
       createInProgress.current = false;
       setCreating(false);
     }
@@ -147,14 +151,14 @@ export default function WorkspacesPage() {
         : rejectWorkspaceInvitation(invitation.id, invitation.version));
       setInvitations((current) => current.filter((item) => item.id !== invitation.id));
       setInvitationNotice(accept
-        ? `You joined ${invitation.workspaceName}.`
-        : `Invitation to ${invitation.workspaceName} rejected.`);
+        ? workspaceText("joined", { name: invitation.workspaceName })
+        : workspaceText("rejected", { name: invitation.workspaceName }));
       if (accept) await loadWorkspaces(false);
     } catch (reason: unknown) {
-      const message = errorMessage(reason, "The workspace invitation could not be updated.");
+      const message = errorMessage(reason, uiText("feedback.workspaceInviteUpdate"));
       if (isConflict(reason)) {
         const refreshed = await loadInvitations(false);
-        setInvitationFailure(`${message} ${refreshed ? "Latest invitations were loaded." : "Refresh and try again."}`);
+        setInvitationFailure(`${message} ${ui(refreshed ? "feedback.workspaceInvitesLoaded" : "feedback.refreshAndRetry")}`);
       } else {
         setInvitationFailure(message);
       }
@@ -173,9 +177,9 @@ export default function WorkspacesPage() {
       <div className="workspace-shell">
         <header className="workspace-header">
           <div>
-            <p className="eyebrow">Shared work</p>
-            <h1>Workspaces</h1>
-            <p>Open the team and project spaces where your work lives.</p>
+            <p className="eyebrow">{ui("workspaces.shared")}</p>
+            <h1>{ui("nav.workspaces")}</h1>
+            <p>{ui("workspaces.listHint")}</p>
           </div>
           <button className="primary-button" type="button" aria-expanded={createOpen}
             aria-controls="create-workspace-panel" onClick={() => setCreateOpen((current) => !current)}>
@@ -186,24 +190,24 @@ export default function WorkspacesPage() {
         <section id="create-workspace-panel" className="workspace-compose-panel"
           aria-labelledby="create-workspace-title" hidden={!createOpen}>
           <div>
-            <p className="eyebrow">New workspace</p>
-            <h2 id="create-workspace-title">Create a workspace</h2>
-            <p>Start a focused space for a team or project.</p>
+            <p className="eyebrow">{ui("workspaces.new")}</p>
+            <h2 id="create-workspace-title">{ui("workspaces.create")}</h2>
+            <p>{ui("workspaces.createHint")}</p>
           </div>
           <form className="workspace-create-form" onSubmit={handleCreate}>
-            <label htmlFor="workspace-name">Workspace name</label>
+            <label htmlFor="workspace-name">{ui("workspaces.name")}</label>
             <div>
-              <input id="workspace-name" value={name} maxLength={150}
+              <CharacterCount field="workspaceName" value={name}><input id="workspace-name" value={name}
                 onChange={(event) => {
                   setName(event.target.value);
                   if (createFailure) setCreateFailure("");
                 }}
-                placeholder="Example: Product launch" disabled={creating} required />
-              <button className="primary-button" disabled={!name.trim() || creating} type="submit">
-                {creating ? "Creating..." : "Create workspace"}
+                placeholder={ui("workspaces.example")} disabled={creating} required /></CharacterCount>
+              <button className="primary-button" disabled={!validText(name, "workspaceName") || creating} type="submit">
+                {creating ? ui("feedback.creating") : ui("workspaces.create")}
               </button>
             </div>
-            <p>You will be its owner and can invite collaborators from the workspace.</p>
+            <p>{ui("workspaces.ownerInfo")}</p>
             {createFailure && <p className="workspace-inline-error" role="alert">{createFailure}</p>}
           </form>
         </section>
@@ -211,38 +215,36 @@ export default function WorkspacesPage() {
         <section className="workspace-collection" aria-labelledby="your-workspaces-title">
           <div className="workspace-section-heading">
             <div>
-              <p className="eyebrow">Your spaces</p>
-              <h2 id="your-workspaces-title">Your workspaces</h2>
+              <p className="eyebrow">{ui("workspaces.spaces")}</p>
+              <h2 id="your-workspaces-title">{ui("workspaces.yours")}</h2>
             </div>
-            {!loading && !loadFailure && <span>{workspaces.length} total</span>}
+            {!loading && !loadFailure && <span>{workspaces.length} {ui("common.total")}</span>}
           </div>
 
           {loading ? (
-            <div className="workspace-state"><LoadingSpinner text="Loading workspaces..." /></div>
+            <div className="workspace-state"><LoadingSpinner text={ui("workspace.loadingList")} /></div>
           ) : loadFailure ? (
             <div className="workspace-state workspace-state--error" role="alert">
-              <h3>We could not load your workspaces</h3>
+              <h3>{ui("workspaces.loadFailed")}</h3>
               <p>{loadFailure}</p>
-              <button className="secondary-button" onClick={() => void loadWorkspaces()} type="button">
-                Try again
-              </button>
+              <button className="secondary-button" onClick={() => void loadWorkspaces()} type="button">{ui("common.tryAgain")}              </button>
             </div>
           ) : workspaces.length === 0 ? (
             <div className="workspace-state">
               <div className="workspace-state__icon" aria-hidden="true">W</div>
-              <h3>No workspaces yet</h3>
-              <p>Create your first workspace or accept an invitation to join one.</p>
+              <h3>{ui("workspaces.empty")}</h3>
+              <p>{ui("workspaces.first")}</p>
             </div>
           ) : (
             <div className="workspace-grid">
               {workspaces.map((workspace) => (
                 <Link className="workspace-card" key={workspace.id} to={`/workspaces/${workspace.id}`}>
                   <div className="workspace-card__top">
-                    <span className={`workspace-role workspace-role--${workspace.role.toLowerCase()}`}>{workspace.role}</span>
-                    <span className="workspace-card__open">Open <span aria-hidden="true">→</span></span>
+                    <span className={`workspace-role workspace-role--${workspace.role.toLowerCase()}`}>{ui(`workspaceFeedback.role${workspace.role}`)}</span>
+                    <span className="workspace-card__open">{ui("common.open")} <span aria-hidden="true">→</span></span>
                   </div>
                   <h3>{workspace.name}</h3>
-                  <p>Created {formatDate(workspace.createdAt)}</p>
+                  <p>{ui("common.created")} {formatDate(workspace.createdAt, { dateStyle: "medium" }, language)}</p>
                 </Link>
               ))}
             </div>
@@ -253,12 +255,12 @@ export default function WorkspacesPage() {
           aria-labelledby="workspace-invitations-title">
           <div className="workspace-disclosure-heading">
             <div>
-              <p className="eyebrow">Invitations</p>
-              <h2 id="workspace-invitations-title">Incoming invitations</h2>
-              <p>{invitationsLoading ? "Checking for invitations..." : invitationFailure
-                ? "Invitations could not be loaded."
-                : pendingInvitationCount === 0 ? "No invitations need your response."
-                  : `${pendingInvitationCount} ${pendingInvitationCount === 1 ? "invitation needs" : "invitations need"} your response.`}</p>
+              <p className="eyebrow">{ui("common.genericInvites")}</p>
+              <h2 id="workspace-invitations-title">{ui("workspaces.incoming")}</h2>
+              <p>{invitationsLoading ? ui("workspaceFeedback.checkingInvites") : invitationFailure
+                ? ui("workspaceFeedback.cannotLoadInvites")
+                : pendingInvitationCount === 0 ? ui("workspaceFeedback.noInvites")
+                  : workspaceText(new Intl.PluralRules(language).select(pendingInvitationCount) === "one" ? "waitingOne" : "waitingOther", { count: pendingInvitationCount })}</p>
             </div>
             <button className="secondary-button" type="button" aria-expanded={invitationsOpen}
               aria-controls="workspace-invitations-panel"
@@ -273,17 +275,15 @@ export default function WorkspacesPage() {
             {invitationNotice && <p className="workspace-section-notice" role="status">{invitationNotice}</p>}
 
             {invitationsLoading ? (
-              <div className="workspace-compact-state"><LoadingSpinner text="Loading invitations..." /></div>
+              <div className="workspace-compact-state"><LoadingSpinner text={ui("inbox.loadingInvites")} /></div>
             ) : invitationFailure && invitations.length === 0 ? (
               <div className="workspace-compact-state">
-                <button className="secondary-button" onClick={() => void loadInvitations()} type="button">
-                  Try again
-                </button>
+                <button className="secondary-button" onClick={() => void loadInvitations()} type="button">{ui("common.tryAgain")}                </button>
               </div>
             ) : invitations.length === 0 ? (
               <div className="workspace-empty-row">
-                <strong>No pending invitations</strong>
-                <span>Workspace invitations sent to you will appear here.</span>
+                <strong>{ui("inbox.emptyInvites")}</strong>
+                <span>{ui("workspaces.invitationsHint")}</span>
               </div>
             ) : (
               <div className="workspace-invitation-groups">
@@ -308,19 +308,17 @@ export default function WorkspacesPage() {
                                   {displayStatus}
                                 </span>
                               </div>
-                              <p>Invited by {invitation.invitedByUserName} · {formatDate(invitation.createdAt)}</p>
-                              {invitation.expiresAt && <p>Expires {formatDate(invitation.expiresAt)}</p>}
+                              <p>{ui("inbox.invitedBy")} {invitation.invitedByUserName} · {formatDate(invitation.createdAt, { dateStyle: "medium" }, language)}</p>
+                              {invitation.expiresAt && <p>{ui("inbox.expires")} {formatDate(invitation.expiresAt, { dateStyle: "medium" }, language)}</p>}
                             </div>
                             {canRespond && (
                               <div className="workspace-row-actions">
                                 <button className="primary-button" disabled={busy}
                                   onClick={() => void respondToInvitation(invitation, true)} type="button">
-                                  {busy ? "Working..." : "Accept"}
+                                  {busy ? ui("workspaceFeedback.working") : ui("inbox.accept")}
                                 </button>
                                 <button className="secondary-button" disabled={busy}
-                                  onClick={() => void respondToInvitation(invitation, false)} type="button">
-                                  Reject
-                                </button>
+                                  onClick={() => void respondToInvitation(invitation, false)} type="button">{ui("inbox.reject")}                                </button>
                               </div>
                             )}
                           </article>

@@ -1,9 +1,10 @@
 import axiosClient from "./axiosClient";
+import { normalizeText } from "../validation/text";
 import type { TaskInvitation } from "../types/taskInvitation";
 import type { TaskPermission } from "../types/taskPermission";
 
 export async function inviteToTask(taskRequestId: number, username: string, permission: TaskPermission, message: string) {
-  await axiosClient.post("/TaskShare/invite-user", { taskRequestId, username, permission, message: message.trim() || null });
+  await axiosClient.post("/TaskShare/invite-user", { taskRequestId, username: normalizeText(username), permission, message: normalizeText(message) || null });
 }
 
 export async function getTaskInvitation(id: number): Promise<TaskInvitation> {
@@ -37,7 +38,7 @@ async function rejectTaskInvitation(invitationId: number): Promise<string> {
 async function respondToTaskInvitation(invitationId: number, accept: boolean, responseMessage?: string,
   collaborativeMlConsentPolicyVersion?: string): Promise<string> {
   return (await axiosClient.post(`/TaskShare/invitations/${invitationId}/respond`, {
-    accept, responseMessage: responseMessage?.trim() || null,
+    accept, responseMessage: normalizeText(responseMessage ?? "") || null,
     ...(accept && collaborativeMlConsentPolicyVersion ? { collaborativeMlConsentPolicyVersion } : {}),
   })).data;
 }

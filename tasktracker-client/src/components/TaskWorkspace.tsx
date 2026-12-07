@@ -1,3 +1,8 @@
+import CharacterCount from "./CharacterCount";
+import { normalizeText, validText } from "../validation/text";
+import { formatDate } from "../i18n/format";
+import { uiText, useUiText } from "../i18n/uiText";
+import { useLocale, useTranslation } from "../i18n/localeContext";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { isAxiosError } from "axios";
@@ -6,7 +11,7 @@ import { errorMessage } from "../api/errorMessage";
 import { useTaskSubmissionWorkflow } from "../hooks/useTaskSubmissionWorkflow";
 import { useTaskConversation } from "../hooks/useTaskConversation";
 import { useSubTaskList } from "../hooks/useSubTasks";
-import { taskStatusLabel } from "../utils/taskDisplay";
+import { taskPriorityLabel, useTaskStatusLabel } from "../utils/taskDisplay";
 import { isOpenSubTask } from "../utils/subTaskWorkflow";
 import type { Task } from "../types/task";
 import TaskResponsibility from "./TaskResponsibility";
@@ -18,7 +23,7 @@ import TaskEditDialog, { TaskDialog } from "./TaskEditDialog";
 import TaskMlConsentDialog from "./TaskMlConsentDialog";
 import SubTasksSection from "./SubTasksSection";
 
-import { tabs, labels, type View } from "../utils/taskWorkspaceViews";
+import { tabs, type View } from "../utils/taskWorkspaceViews";
 
 const icons = {
   work: "M4 4h16v16H4z M8 9h8 M8 13h5", discussion: "M4 4h16v12H9l-5 4z",
@@ -33,22 +38,28 @@ function Icon({ name }: { name: keyof typeof icons }) {
 }
 
 type Command = "start" | "complete" | "cancel" | "reopen" | "delete";
-const notices = { start: "Work started.", complete: "Task completed.", cancel: "Task cancelled.", reopen: "Task reopened." };
+const notices = { start: "taskAction.started", complete: "taskAction.completed", cancel: "taskAction.cancelled", reopen: "taskAction.reopened" } as const;
 const confirmations = {
-  delete: ["Delete task?", "The task will be removed from active work.", "Delete task"],
-  cancel: ["Cancel this task?", "Work on this task will stop. You can reopen it later.", "Cancel task"],
-  reopen: ["Reopen this task?", "The task will return to Not started. Its recorded activity stays available.", "Reopen task"],
-};
+  delete: ["taskAction.confirmDelete", "taskAction.deleteHint", "tasks.delete"],
+  cancel: ["taskAction.confirmCancel", "taskAction.cancelHint", "tasks.cancel"],
+  reopen: ["taskAction.confirmReopen", "taskAction.reopenHint", "tasks.reopen"],
+} as const;
 
 export default function TaskWorkspace({ task, view, refreshTask, refreshFailed }: {
   task: Task; view: View; refreshTask: () => Promise<number | undefined>; refreshFailed: boolean;
 }) {
+  const ui = useUiText();
+  const taskStatusLabel = useTaskStatusLabel();
+  const { language } = useLocale();
+  const workText = useTranslation("subtasks");
   const navigate = useNavigate();
   const location = useLocation();
   const [editing, setEditing] = useState(false);
+  const consentText = useTranslation("privacy");
   const [consentOpen, setConsentOpen] = useState<"owner" | "collaborative" | null>(null);
   const [confirmation, setConfirmation] = useState<{ command: keyof typeof confirmations; version: number } | null>(null);
   const confirm = confirmation?.command;
+  const [reopeningReason, setReopeningReason] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState<{ message: string; version: number } | null>(null);
@@ -124,25 +135,27 @@ export default function TaskWorkspace({ task, view, refreshTask, refreshFailed }
   }
   async function execute(command: Command) {
     if (lock.current || blocked || editing || (command === "complete" && completionBlocked)) return;
+    const needsReason = command === "reopen" && task.status === "Completed";
+    if (needsReason && !validText(reopeningReason, "reopenReason", true)) return;
     if (confirmation && confirmation.version !== task.version) {
       setConfirmation(null);
-      setError("The task changed. Check its current state before choosing this action again.");
+      setError(uiText("feedback.taskStale"));
       return;
     }
     lock.current = true; setBusy(true); clearFeedback();
     try {
       if (command === "delete") await deleteTask(task.id);
-      else await taskAction(task.id, command, task.version);
+      else await taskAction(task.id, command, task.version, needsReason ? normalizeText(reopeningReason) : undefined);
       if (!alive.current) return;
       if (command === "delete") { navigate(back, { replace: true }); return; }
       setConfirmation(null);
-      await showSaved(notices[command]);
+      await showSaved(ui(notices[command]));
     } catch (reason) {
       if (!alive.current) return;
       setConfirmation(null);
       const uncertain = isAxiosError(reason) && (!reason.response || reason.response.status >= 500);
-      setError(uncertain ? "The server could not confirm this action. Check the current task state before retrying."
-        : errorMessage(reason, "The task action could not be completed."));
+      setError(uncertain ? uiText("feedback.taskUncertain")
+        : errorMessage(reason, uiText("feedback.taskFailed")));
       await refreshWork().catch(() => undefined);
     } finally {
       lock.current = false;
@@ -150,6 +163,7 @@ export default function TaskWorkspace({ task, view, refreshTask, refreshFailed }
     }
   }
   function ask(command: keyof typeof confirmations) {
+    setReopeningReason("");
     setMenuOpen(false); moreButton.current?.focus(); setConfirmation({ command, version: task.version });
   }
 
@@ -174,24 +188,24 @@ export default function TaskWorkspace({ task, view, refreshTask, refreshFailed }
   return <main className="task-detail-page tw-page"><div className="tw-canvas">
     <header className="tw-header">
       <div className="tw-utility"><Link to={back} className="tw-back"><Icon name="back" />
-        {task.workspaceId != null ? task.workspaceName ?? "Workspace" : "My Work"}</Link>
+        {task.workspaceId != null ? task.workspaceName ?? "Workspace" : ui("nav.myWork")}</Link>
         <div className="tw-tools">{task.canEdit && <button ref={editButton} className="tw-control" type="button" disabled={blocked}
-          onClick={() => { clearFeedback(); setEditing(true); }}><Icon name="edit" />Edit task</button>}
+          onClick={() => { clearFeedback(); setEditing(true); }}><Icon name="edit" />{ui("tasks.edit")}</button>}
           {(task.isOwner || task.canDelete || task.collaborativeMlConsent) && <div ref={menu} className="tw-more" onBlur={event => {
             if (!event.currentTarget.contains(event.relatedTarget)) setMenuOpen(false);
           }} onKeyDown={menuKey}>
-            <button ref={moreButton} className="tw-control tw-icon-button" type="button" aria-label="More task actions"
+            <button ref={moreButton} className="tw-control tw-icon-button" type="button" aria-label={ui("tasks.actions")}
               aria-expanded={menuOpen} aria-controls="workspace-actions" onClick={() => setMenuOpen(!menuOpen)}><Icon name="more" /></button>
             {menuOpen && <div id="workspace-actions" className="tw-menu">
-              {task.mlConsent && <button type="button" lang="tr" disabled={blocked} onClick={() => {
+              {task.mlConsent && <button type="button" disabled={blocked} onClick={() => {
                 setMenuOpen(false); clearFeedback(); setConsentOpen("owner");
-              }}>Veri kullanım izni</button>}
-              {task.collaborativeMlConsent && <button type="button" lang="tr" disabled={blocked} onClick={() => {
+              }}>{consentText("ownerName")}</button>}
+              {task.collaborativeMlConsent && <button type="button" disabled={blocked} onClick={() => {
                 setMenuOpen(false); clearFeedback(); setConsentOpen("collaborative");
-              }}>İşbirlikli ML izni</button>}
+              }}>{consentText("collaborativeName")}</button>}
               {task.isOwner && <button type="button" disabled={blocked} onClick={() => ask(terminal ? "reopen" : "cancel")}>
-                {terminal ? "Reopen task" : "Cancel task"}</button>}
-              {task.canDelete && <button type="button" className="tw-danger" disabled={blocked} onClick={() => ask("delete")}>Delete task</button>}
+                {terminal ? ui("tasks.reopen") : ui("tasks.cancel")}</button>}
+              {task.canDelete && <button type="button" className="tw-danger" disabled={blocked} onClick={() => ask("delete")}>{ui("tasks.delete")}</button>}
             </div>}</div>}</div>
       </div>
       <div className="tw-context"><span className={`tw-status tw-status--${task.status.toLowerCase()}`}>{taskStatusLabel(task.status)}</span>
@@ -199,28 +213,27 @@ export default function TaskWorkspace({ task, view, refreshTask, refreshFailed }
       <h1>{task.title}</h1>
       <div className="tw-properties">
         <TaskResponsibility task={task} onChanged={refreshTask} disabled={blocked || editing} />
-        <span className="tw-meta" title="Due date"><Icon name="calendar" />
-          {date ? <time dateTime={date}>Due {new Intl.DateTimeFormat(undefined, { dateStyle: "medium" }).format(new Date(date + "T00:00:00"))}</time> : "No due date"}</span>
-        <span className="tw-meta"><Icon name="priority" />{task.priority} priority</span>
+        <span className="tw-meta" title={ui("common.date")}><Icon name="calendar" />
+          {date ? <time dateTime={date}>{ui("common.due")} {formatDate(date, { dateStyle: "medium" }, language)}</time> : ui("tasks.noDeadline")}</span>
+        <span className="tw-meta"><Icon name="priority" />{workText("priority", { priority: taskPriorityLabel(task.priority, ui) })}</span>
       </div>
     </header>
 
-    <div className="tw-tabbar" role="tablist" aria-label="Task views" ref={tabList}>
+    <div className="tw-tabbar" role="tablist" aria-label={ui("tasks.views")} ref={tabList}>
       {availableTabs.map((tab, index) => <button type="button" role="tab" id={`tab-${tab}`} key={tab}
         aria-controls={`view-${tab}`} aria-selected={tab === view} tabIndex={tab === view ? 0 : -1}
-        onKeyDown={event => tabKey(event, index)} onClick={() => selectView(tab)}><Icon name={tab} />{labels[tab]}</button>)}
+        onKeyDown={event => tabKey(event, index)} onClick={() => selectView(tab)}><Icon name={tab} />{ui(`workspaceTab.${tab}`)}</button>)}
     </div>
 
     {notice?.version === task.version && <p className="tw-notice" role="status">{notice.message}</p>}
     {error && <p className="tw-notice tw-notice--error" role="alert">{error}</p>}
-    {refreshFailed && <div className="tw-notice tw-notice--error" role="alert">The latest task details could not be loaded.
-      <button type="button" className="tw-inline-action" onClick={() => void refreshTask().catch(() => undefined)}>Reload task</button></div>}
+    {refreshFailed && <div className="tw-notice tw-notice--error" role="alert">{ui("tasks.stale")}      <button type="button" className="tw-inline-action" onClick={() => void refreshTask().catch(() => undefined)}>{ui("tasks.reload")}</button></div>}
 
     <section id="view-work" className="tw-panel" role="tabpanel" aria-labelledby="tab-work" tabIndex={0} hidden={view !== "work"}>
       <TaskSubmissionPanel task={task} workflow={workflow} statusBusy={busy || editing || refreshFailed} completionBlocked={completionBlocked}
         onOpenHistory={() => { selectView("activity"); document.getElementById("tab-activity")?.focus(); }}
         onStart={() => execute("start")} onComplete={() => execute("complete")}>
-        <section className="tw-description" aria-labelledby="task-description-title"><h2 id="task-description-title">Description</h2>
+        <section className="tw-description" aria-labelledby="task-description-title"><h2 id="task-description-title">{ui("common.description")}</h2>
           <p>{task.description}</p></section>
         {collaborative && <SubTasksSection task={task} list={subTasks} active={view === "work"} disabled={blocked || editing}
           rosterRevision={rosterRevision} openCount={openSubTasks} refreshParent={refreshTask} />}
@@ -240,20 +253,26 @@ export default function TaskWorkspace({ task, view, refreshTask, refreshFailed }
     </>}
     {editing && <TaskEditDialog task={task} opener={editButton} onClose={() => setEditing(false)} refreshTask={refreshTask}
       onSaved={async () => {
-        await showSaved("Task details saved.");
+        await showSaved(uiText("feedback.taskSave"));
         if (alive.current) setEditing(false);
       }} />}
     {(consentOpen === "owner" ? task.mlConsent : consentOpen === "collaborative" && task.collaborativeMlConsent) &&
       <TaskMlConsentDialog task={task} opener={moreButton} collaborative={consentOpen === "collaborative"}
       onClose={() => setConsentOpen(null)} refreshTask={refreshTask} onSaved={async () => {
-        await showSaved("Veri kullanım izni kaydedildi.");
+        await showSaved(consentText("saved"));
         if (alive.current) setConsentOpen(null);
       }} />}
-    {confirm && <TaskDialog title={confirmations[confirm][0]} onClose={() => setConfirmation(null)} busy={busy} opener={moreButton}>
-      <p>{confirmations[confirm][1]}</p><div className="tw-dialog-actions">
-        <button className="tw-control" type="button" disabled={busy} onClick={() => setConfirmation(null)}>Go back</button>
+    {confirm && <TaskDialog title={ui(confirmations[confirm][0])} onClose={() => setConfirmation(null)} busy={busy} opener={moreButton}>
+      <p>{ui(confirmations[confirm][1])}</p>
+      {confirm === "reopen" && task.status === "Completed" && <div className="tw-edit-form"><label>{ui("tasks.reopeningReason")}<CharacterCount field="reopenReason" value={reopeningReason}>
+        <textarea value={reopeningReason} required disabled={busy} onChange={event => setReopeningReason(event.target.value)} />
+      </CharacterCount>
+      </label></div>}
+      <div className="tw-dialog-actions">
+        <button className="tw-control" type="button" disabled={busy} onClick={() => setConfirmation(null)}>{ui("common.back")}</button>
         <button type="button" className={`tw-control ${confirm === "reopen" ? "tw-control--primary" : "tw-control--danger"}`}
-          disabled={blocked} onClick={() => execute(confirm)}>{busy ? "Saving…" : confirmations[confirm][2]}</button></div>
+          disabled={blocked || (confirm === "reopen" && task.status === "Completed" && !validText(reopeningReason, "reopenReason", true))}
+          onClick={() => execute(confirm)}>{busy ? ui("common.saving") : ui(confirmations[confirm][2])}</button></div>
     </TaskDialog>}
   </div></main>;
 }

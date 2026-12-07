@@ -1,3 +1,8 @@
+import CharacterCount from "../components/CharacterCount";
+import { normalizeText, validText } from "../validation/text";
+import { formatDate } from "../i18n/format";
+import { useLocale, useTranslation } from "../i18n/localeContext";
+import { uiText, useUiText } from "../i18n/uiText";
 import { isAxiosError } from "axios";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
@@ -22,13 +27,6 @@ import type {
 } from "../types/workspace";
 import "../styles/workspaces.css";
 
-function formatDate(value: string) {
-  return new Date(value).toLocaleDateString(undefined, {
-    year: "numeric",
-    month: "short",
-    day: "numeric",
-  });
-}
 
 function responseStatus(error: unknown) {
   return isAxiosError(error) ? error.response?.status : undefined;
@@ -52,6 +50,9 @@ function invitationDisplayStatus(invitation: WorkspaceInvitation) {
 }
 
 export default function WorkspaceDetailPage() {
+  const ui = useUiText();
+  const { language } = useLocale();
+  const workspaceText = useTranslation("workspaceFeedback");
   const { workspaceId } = useParams();
   const parsedWorkspaceId = Number(workspaceId);
   const validWorkspaceId = Number.isSafeInteger(parsedWorkspaceId) && parsedWorkspaceId > 0;
@@ -120,10 +121,10 @@ export default function WorkspaceDetailPage() {
       if (isCurrent()) {
         const status = responseStatus(reason);
         setFailure(status === 403
-          ? "You do not have access to this workspace."
+          ? ui("workspaceFeedback.noAccess")
           : status === 404
-            ? "This workspace could not be found."
-            : errorMessage(reason, "This workspace could not be loaded."));
+            ? ui("workspaceFeedback.notFound")
+            : errorMessage(reason, uiText("feedback.workspaceLoad")));
       }
       return false;
     } finally {
@@ -154,7 +155,7 @@ export default function WorkspaceDetailPage() {
       return isCurrent();
     } catch (reason: unknown) {
       if (isCurrent()) {
-        setInvitationFailure(errorMessage(reason, "Workspace invitations could not be loaded."));
+        setInvitationFailure(errorMessage(reason, uiText("feedback.workspaceInviteLoad")));
       }
       return false;
     } finally {
@@ -249,13 +250,13 @@ export default function WorkspaceDetailPage() {
     const isCurrent = () => currentRouteWorkspaceId.current === requestedWorkspaceId &&
       routeVersion.current === route;
 
-    const normalizedName = workspaceName.trim();
+    const normalizedName = normalizeText(workspaceName);
     if (!normalizedName) {
-      setRenameFailure("Workspace name is required.");
+      setRenameFailure(ui("feedback.workspaceNameRequired"));
       return;
     }
-    if (normalizedName.length > 150) {
-      setRenameFailure("Workspace name must be 150 characters or fewer.");
+    if (!validText(normalizedName, "workspaceName")) {
+      setRenameFailure(ui("feedback.workspaceNameLength"));
       return;
     }
     if (normalizedName === workspace.name) {
@@ -279,20 +280,20 @@ export default function WorkspaceDetailPage() {
       const refreshed = await loadWorkspace(false);
       if (!isCurrent()) return;
       if (refreshed) {
-        setRenameNotice(message || "Workspace renamed.");
+        setRenameNotice(message || ui("feedback.workspaceRenamed"));
       } else {
-        setRenameFailure("The workspace was renamed, but its latest details could not be loaded.");
+        setRenameFailure(ui("feedback.workspaceRenamedRefreshFailed"));
       }
     } catch (reason: unknown) {
       if (!isCurrent()) return;
       const status = responseStatus(reason);
-      const message = errorMessage(reason, "The workspace could not be renamed.");
+      const message = errorMessage(reason, uiText("feedback.workspaceRenameFailed"));
       if (status === 409 || status === 403 || status === 404) {
         const refreshed = await loadWorkspace(false);
         if (!isCurrent()) return;
         if (status === 409) {
           setRenameFailure(`${message} ${refreshed
-            ? "Latest workspace data was loaded."
+            ? ui("feedback.workspaceLoaded")
             : "Refresh and try again."}`);
         } else {
           setRenameFailure(message);
@@ -311,8 +312,8 @@ export default function WorkspaceDetailPage() {
 
   const handleInvite = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    const normalizedUsername = username.trim();
-    if (!normalizedUsername || inviteInProgress.current) return;
+    const normalizedUsername = normalizeText(username);
+    if (!validText(normalizedUsername, "username") || inviteInProgress.current) return;
     const requestedWorkspaceId = parsedWorkspaceId;
     const route = routeVersion.current;
     const isCurrent = () => currentRouteWorkspaceId.current === requestedWorkspaceId &&
@@ -330,10 +331,10 @@ export default function WorkspaceDetailPage() {
       setInvitationsWorkspaceId(requestedWorkspaceId);
       setInvitations((current) => [invitation, ...current]);
       setUsername("");
-      setInvitationNotice(`Invitation sent to ${invitation.invitedUserName}.`);
+      setInvitationNotice(workspaceText("inviteCreated", { name: invitation.invitedUserName }));
     } catch (reason: unknown) {
       if (!isCurrent()) return;
-      const message = errorMessage(reason, "The invitation could not be sent.");
+      const message = errorMessage(reason, uiText("feedback.workspaceInviteSend"));
       if (responseStatus(reason) === 409) {
         const [workspaceRefreshed, invitationsRefreshed] = await Promise.all([
           loadWorkspace(false),
@@ -341,7 +342,7 @@ export default function WorkspaceDetailPage() {
         ]);
         if (!isCurrent()) return;
         setInvitationFailure(`${message} ${workspaceRefreshed && invitationsRefreshed
-          ? "Latest workspace data was loaded."
+          ? ui("feedback.workspaceLoaded")
           : "Refresh and try again."}`);
       } else {
         setInvitationFailure(message);
@@ -355,7 +356,7 @@ export default function WorkspaceDetailPage() {
   };
 
   const handleCancelInvitation = async (invitation: WorkspaceInvitation) => {
-    if (!window.confirm(`Cancel the invitation for ${invitation.invitedUserName}?`)) return;
+    if (!window.confirm(workspaceText("cancelInvite", { name: invitation.invitedUserName }))) return;
     const requestedWorkspaceId = parsedWorkspaceId;
     const route = routeVersion.current;
     const isCurrent = () => currentRouteWorkspaceId.current === requestedWorkspaceId &&
@@ -369,15 +370,15 @@ export default function WorkspaceDetailPage() {
     try {
       await cancelWorkspaceInvitation(requestedWorkspaceId, invitation.id, invitation.version);
       if (!isCurrent()) return;
-      setInvitationNotice(`Invitation for ${invitation.invitedUserName} cancelled.`);
+      setInvitationNotice(workspaceText("inviteCancelled", { name: invitation.invitedUserName }));
       await loadInvitations(false);
     } catch (reason: unknown) {
       if (!isCurrent()) return;
-      const message = errorMessage(reason, "The invitation could not be cancelled.");
+      const message = errorMessage(reason, uiText("feedback.workspaceCancelInvite"));
       if (responseStatus(reason) === 409) {
         const refreshed = await loadInvitations(false);
         if (!isCurrent()) return;
-        setInvitationFailure(`${message} ${refreshed ? "Latest invitations were loaded." : "Refresh and try again."}`);
+        setInvitationFailure(`${message} ${ui(refreshed ? "feedback.workspaceInvitesLoaded" : "feedback.refreshAndRetry")}`);
       } else {
         setInvitationFailure(message);
       }
@@ -389,7 +390,7 @@ export default function WorkspaceDetailPage() {
   const handleRoleChange = async (member: WorkspaceMember) => {
     const nextRole = member.role === "Member" ? "Admin" : "Member";
     const action = nextRole === "Admin" ? "promote" : "demote";
-    if (!window.confirm(`${action === "promote" ? "Promote" : "Demote"} ${member.userName} ${action === "promote" ? "to Admin" : "to Member"}?`)) return;
+    if (!window.confirm(workspaceText(action === "promote" ? "promote" : "demote", { name: member.userName }))) return;
     const requestedWorkspaceId = parsedWorkspaceId;
     const route = routeVersion.current;
     const isCurrent = () => currentRouteWorkspaceId.current === requestedWorkspaceId &&
@@ -407,13 +408,13 @@ export default function WorkspaceDetailPage() {
       await loadWorkspace(false);
     } catch (reason: unknown) {
       if (!isCurrent()) return;
-      const message = errorMessage(reason, "The member role could not be changed.");
+      const message = errorMessage(reason, uiText("feedback.workspaceMemberRole"));
       const stale = responseStatus(reason) === 409;
       if (stale || responseStatus(reason) === 403) {
         const refreshed = await loadWorkspace(false);
         if (!isCurrent()) return;
         setMemberFailure(`${message}${stale
-          ? ` ${refreshed ? "Latest member data was loaded." : "Refresh and try again."}`
+          ? ` ${refreshed ? ui("feedback.workspaceMembersLoaded") : "Refresh and try again."}`
           : ""}`);
       } else {
         setMemberFailure(message);
@@ -424,7 +425,7 @@ export default function WorkspaceDetailPage() {
   };
 
   const handleRemoveMember = async (member: WorkspaceMember) => {
-    if (!window.confirm(`Remove ${member.userName} from this workspace?`)) return;
+    if (!window.confirm(workspaceText("removeMember", { name: member.userName }))) return;
     const requestedWorkspaceId = parsedWorkspaceId;
     const route = routeVersion.current;
     const isCurrent = () => currentRouteWorkspaceId.current === requestedWorkspaceId &&
@@ -437,18 +438,18 @@ export default function WorkspaceDetailPage() {
     try {
       await removeWorkspaceMember(requestedWorkspaceId, member.userId, member.version);
       if (!isCurrent()) return;
-      setMemberNotice(`${member.userName} was removed from the workspace.`);
+      setMemberNotice(workspaceText("removed", { name: member.userName }));
       await loadWorkspace(false);
     } catch (reason: unknown) {
       if (!isCurrent()) return;
       const message = errorMessage(reason,
-        "This member could not be removed. They may still own or be assigned to active workspace tasks.");
+        ui("feedback.workspaceRemoveMember"));
       const stale = responseStatus(reason) === 409;
       if (stale || responseStatus(reason) === 403) {
         const refreshed = await loadWorkspace(false);
         if (!isCurrent()) return;
         setMemberFailure(`${message}${stale
-          ? ` ${refreshed ? "Latest member data was loaded." : "Refresh and try again."}`
+          ? ` ${refreshed ? ui("feedback.workspaceMembersLoaded") : "Refresh and try again."}`
           : ""}`);
       } else {
         setMemberFailure(message);
@@ -461,50 +462,48 @@ export default function WorkspaceDetailPage() {
   return (
     <main className="page workspace-page">
       <div className="workspace-shell">
-        <Link className="workspace-back-link" to="/workspaces">← Back to workspaces</Link>
+        <Link className="workspace-back-link" to="/workspaces">{ui("workspaces.back")}</Link>
 
         {!validWorkspaceId ? (
           <div className="workspace-detail-state workspace-state--error" role="alert">
-            <h2>Workspace unavailable</h2>
-            <p>This workspace address is invalid.</p>
+            <h2>{ui("workspaces.unavailable")}</h2>
+            <p>{ui("workspaces.badAddress")}</p>
           </div>
         ) : loading || (!currentFailure && !hasCurrentWorkspace) ? (
-          <div className="workspace-detail-state"><LoadingSpinner text="Loading workspace..." /></div>
+          <div className="workspace-detail-state"><LoadingSpinner text={ui("workspace.loadingDetail")} /></div>
         ) : currentFailure || !workspace || !hasCurrentWorkspace ? (
           <div className="workspace-detail-state workspace-state--error" role="alert">
-            <h2>Workspace unavailable</h2>
-            <p>{currentFailure || "This workspace could not be found."}</p>
-            <button className="secondary-button" onClick={() => void loadWorkspace()} type="button">
-              Try again
-            </button>
+            <h2>{ui("workspaces.unavailable")}</h2>
+            <p>{currentFailure || ui("workspaceFeedback.notFound")}</p>
+            <button className="secondary-button" onClick={() => void loadWorkspace()} type="button">{ui("common.tryAgain")}            </button>
           </div>
         ) : (
           <>
             <header id="workspace-overview" className="workspace-detail-header">
               <div className="workspace-detail-heading">
-                <p className="eyebrow">Workspace</p>
+                <p className="eyebrow">{ui("common.workspace")}</p>
                 <div className="workspace-detail-title"><h1>{workspace.name}</h1></div>
-                <div className="workspace-detail-meta" aria-label="Workspace details">
+                <div className="workspace-detail-meta" aria-label={ui("workspaces.details")}>
                   <span className={`workspace-role workspace-role--${workspace.currentUserRole.toLowerCase()}`}>
-                    {workspace.currentUserRole}</span>
+                    {ui(`workspaceFeedback.role${workspace.currentUserRole}`)}</span>
                   <span>{workspace.memberCount} {workspace.memberCount === 1 ? "member" : "members"}</span>
-                  <span>Created {formatDate(workspace.createdAt)}</span>
+                  <span>{ui("common.created")} {formatDate(workspace.createdAt, { dateStyle: "medium" }, language)}</span>
                 </div>
               </div>
               <div className="workspace-detail-header__actions">
-                {canManageInvitations && <a className="primary-button" href="#workspace-invitations">Invite member</a>}
+                {canManageInvitations && <a className="primary-button" href="#workspace-invitations">{ui("workspaces.invite")}</a>}
                 <a className="secondary-button"
                   href={workspace.currentUserRole === "Owner" ? "#workspace-settings" : "#workspace-people"}>
-                  {workspace.currentUserRole === "Owner" ? "Workspace settings" : "View people"}
+                  {workspace.currentUserRole === "Owner" ? ui("workspaceFeedback.workspaceSettings") : ui("workspaceFeedback.viewPeople")}
                 </a>
               </div>
             </header>
 
-            <nav className="workspace-local-nav" aria-label="Workspace sections">
-              <a href="#workspace-overview">Overview</a>
-              <a href="#workspace-tasks">Tasks</a>
-              <a href="#workspace-people">People</a>
-              {workspace.currentUserRole === "Owner" && <a href="#workspace-settings">Settings</a>}
+            <nav className="workspace-local-nav" aria-label={ui("workspaces.tabs")}>
+              <a href="#workspace-overview">{ui("workspaces.overview")}</a>
+              <a href="#workspace-tasks">{ui("common.tasks")}</a>
+              <a href="#workspace-people">{ui("common.people")}</a>
+              {workspace.currentUserRole === "Owner" && <a href="#workspace-settings">{ui("common.settings")}</a>}
             </nav>
 
             <WorkspaceTasksSection key={workspace.id} workspace={workspace} />
@@ -513,12 +512,12 @@ export default function WorkspaceDetailPage() {
               aria-labelledby="workspace-people-title">
               <div className="workspace-section-heading">
                 <div>
-                  <p className="eyebrow">Collaboration</p>
-                  <h2 id="workspace-people-title">People</h2>
-                  <p>{canManageWorkspace ? "Review members and manage access where permitted." :
-                    "People who currently belong to this workspace."}</p>
+                  <p className="eyebrow">{ui("common.collaboration")}</p>
+                  <h2 id="workspace-people-title">{ui("common.people")}</h2>
+                  <p>{canManageWorkspace ? ui("workspaceFeedback.rosterManage") :
+                    ui("workspaceFeedback.rosterView")}</p>
                 </div>
-                <span>{workspace.memberCount} total</span>
+                <span>{workspace.memberCount} {ui("common.total")}</span>
               </div>
               {memberFailure && <p className="workspace-section-alert" role="alert">{memberFailure}</p>}
               {memberNotice && <p className="workspace-section-notice" role="status">{memberNotice}</p>}
@@ -533,19 +532,19 @@ export default function WorkspaceDetailPage() {
                         {member.userName.trim().charAt(0).toUpperCase() || "?"}
                       </div>
                       <div className="workspace-member__identity">
-                        <h3>{member.userName}</h3><p>Joined {formatDate(member.joinedAt)}</p>
+                        <h3>{member.userName}</h3><p>{ui("common.joined")} {formatDate(member.joinedAt, { dateStyle: "medium" }, language)}</p>
                       </div>
                       <div className="workspace-member__controls">
-                        <span className={`workspace-role workspace-role--${member.role.toLowerCase()}`}>{member.role}</span>
+                        <span className={`workspace-role workspace-role--${member.role.toLowerCase()}`}>{ui(`workspaceFeedback.role${member.role}`)}</span>
                         {(canChangeRole || canRemove) && (
                           <div className="workspace-row-actions">
                             {canChangeRole && <button className="workspace-text-button" disabled={memberBusy}
                               onClick={() => void handleRoleChange(member)} type="button">
-                              {member.role === "Member" ? "Change to Admin" : "Change to Member"}
+                              {member.role === "Member" ? ui("workspaceFeedback.makeAdmin") : ui("workspaceFeedback.makeMember")}
                             </button>}
                             {canRemove && <button className="workspace-text-button workspace-text-button--danger"
                               disabled={memberBusy} onClick={() => void handleRemoveMember(member)} type="button">
-                              {memberBusy ? "Working..." : "Remove member"}
+                              {memberBusy ? ui("workspaceFeedback.working") : ui("workspaceFeedback.removeMember")}
                             </button>}
                           </div>
                         )}
@@ -559,21 +558,21 @@ export default function WorkspaceDetailPage() {
                 <section id="workspace-invitations" className="workspace-people-invitations"
                   aria-labelledby="workspace-management-invitations-title">
                   <div className="workspace-management-section__heading">
-                    <div><h3 id="workspace-management-invitations-title">Invite members</h3>
-                      <p>Invite someone by username. New members join with the Member role.</p></div>
+                    <div><h3 id="workspace-management-invitations-title">{ui("workspaces.inviteMembers")}</h3>
+                      <p>{ui("workspaces.inviteHint")}</p></div>
                     {!currentInvitationsLoading && !currentInvitationFailure &&
-                      <span>{currentPendingInvitations.length} pending</span>}
+                      <span>{currentPendingInvitations.length} {ui("inbox.waitingCount")}</span>}
                   </div>
                   <form className="workspace-invite-form" onSubmit={handleInvite}>
-                    <label htmlFor="workspace-invite-username">Username</label>
+                    <label htmlFor="workspace-invite-username">{ui("auth.username")}</label>
                     <div>
-                      <input id="workspace-invite-username" value={username}
+                      <CharacterCount field="username" value={username}><input id="workspace-invite-username" value={username}
                         onChange={(event) => {
                           setUsername(event.target.value);
                           if (currentInvitationFailure) setInvitationFailure("");
-                        }} placeholder="Username" disabled={inviting} required />
-                      <button className="primary-button" disabled={!username.trim() || inviting} type="submit">
-                        {inviting ? "Sending..." : "Invite member"}
+                        }} placeholder={ui("auth.username")} disabled={inviting} required /></CharacterCount>
+                      <button className="primary-button" disabled={!validText(username, "username") || inviting} type="submit">
+                        {inviting ? ui("auth.resending") : ui("workspaces.invite")}
                       </button>
                     </div>
                   </form>
@@ -581,13 +580,13 @@ export default function WorkspaceDetailPage() {
                     role="alert">{currentInvitationFailure}</p>}
                   {invitationNotice && <p className="workspace-section-notice" role="status">{invitationNotice}</p>}
                   {currentInvitationsLoading ? (
-                    <div className="workspace-compact-state"><LoadingSpinner text="Loading invitations..." /></div>
+                    <div className="workspace-compact-state"><LoadingSpinner text={ui("inbox.loadingInvites")} /></div>
                   ) : currentInvitationFailure && currentInvitations.length === 0 ? (
                     <div className="workspace-compact-state"><button className="secondary-button"
-                      onClick={() => void loadInvitations()} type="button">Try again</button></div>
+                      onClick={() => void loadInvitations()} type="button">{ui("common.tryAgain")}</button></div>
                   ) : currentInvitations.length === 0 ? (
-                    <div className="workspace-empty-row"><strong>No pending invitations</strong>
-                      <span>Invite a member when you are ready to grow this workspace.</span></div>
+                    <div className="workspace-empty-row"><strong>{ui("inbox.emptyInvites")}</strong>
+                      <span>{ui("workspaces.inviteEmpty")}</span></div>
                   ) : (
                     <div className="workspace-invitation-groups">
                       {[
@@ -609,11 +608,11 @@ export default function WorkspaceDetailPage() {
                                     <h5>{invitation.invitedUserName}</h5>
                                     <span className={`workspace-invitation-status workspace-invitation-status--${displayStatus.toLowerCase()}`}>
                                       {displayStatus}</span>
-                                  </div><p>Invited {formatDate(invitation.createdAt)}</p>
-                                    {invitation.expiresAt && <p>Expires {formatDate(invitation.expiresAt)}</p>}</div>
+                                  </div><p>{ui("workspaces.invited")} {formatDate(invitation.createdAt, { dateStyle: "medium" }, language)}</p>
+                                    {invitation.expiresAt && <p>{ui("inbox.expires")} {formatDate(invitation.expiresAt, { dateStyle: "medium" }, language)}</p>}</div>
                                   {canCancel && <button className="secondary-button" disabled={cancelBusy}
                                     onClick={() => void handleCancelInvitation(invitation)} type="button">
-                                    {cancelBusy ? "Cancelling..." : "Cancel invitation"}
+                                    {cancelBusy ? ui("workspaceFeedback.cancelling") : ui("workspaceFeedback.cancelInvite")}
                                   </button>}
                                 </article>
                               );
@@ -631,29 +630,29 @@ export default function WorkspaceDetailPage() {
               <section id="workspace-settings" className="workspace-product-section workspace-settings-section"
                 aria-labelledby="workspace-settings-title">
                 <div className="workspace-section-heading">
-                  <div><p className="eyebrow">Owner controls</p>
-                    <h2 id="workspace-settings-title">Settings</h2>
-                    <p>Manage workspace-level details.</p></div>
+                  <div><p className="eyebrow">{ui("workspaces.ownerControls")}</p>
+                    <h2 id="workspace-settings-title">{ui("common.settings")}</h2>
+                    <p>{ui("workspaces.manageDetails")}</p></div>
                 </div>
                 <div className="workspace-settings-row" aria-labelledby="workspace-name-title">
-                  <div><h3 id="workspace-name-title">Workspace name</h3>
-                    <p>Keep the workspace name clear for everyone.</p></div>
+                  <div><h3 id="workspace-name-title">{ui("workspaces.name")}</h3>
+                    <p>{ui("workspaces.nameHint")}</p></div>
                   {!editingName && <button className="secondary-button" onClick={beginRename}
-                    type="button">Rename workspace</button>}
+                    type="button">{ui("workspaces.rename")}</button>}
                 </div>
                 {editingName && (
                   <form className="workspace-rename-form" onSubmit={handleRename}>
-                    <label htmlFor="workspace-rename-name">Workspace name</label>
-                    <input id="workspace-rename-name" autoFocus disabled={renaming} maxLength={150}
+                    <label htmlFor="workspace-rename-name">{ui("workspaces.name")}</label>
+                    <CharacterCount field="workspaceName" value={workspaceName}><input id="workspace-rename-name" autoFocus disabled={renaming}
                       onChange={(event) => {
                         setWorkspaceName(event.target.value);
                         if (renameFailure) setRenameFailure("");
-                      }} value={workspaceName} />
+                      }} value={workspaceName} /></CharacterCount>
                     <div className="workspace-rename-actions">
-                      <button className="primary-button" disabled={renaming || !workspaceName.trim()}
-                        type="submit">{renaming ? "Saving..." : "Save name"}</button>
+                      <button className="primary-button" disabled={renaming || !validText(workspaceName, "workspaceName")}
+                        type="submit">{renaming ? ui("workspaceFeedback.saving") : ui("workspaceFeedback.saveName")}</button>
                       <button className="secondary-button" disabled={renaming} onClick={cancelRename}
-                        type="button">Cancel</button>
+                        type="button">{ui("common.cancel")}</button>
                     </div>
                   </form>
                 )}
