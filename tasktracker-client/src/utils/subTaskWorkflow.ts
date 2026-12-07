@@ -1,5 +1,6 @@
-export function subTaskLink(taskId: number, subTaskId: number) {
-  return `/tasks/task-detail/${taskId}?subtask=${subTaskId}`;
+export function subTaskLink(taskId: number, subTaskId: number, submissionId?: number | null) {
+  const path = `/tasks/task-detail/${taskId}?subtask=${subTaskId}`;
+  return submissionId == null ? path : `${path}&submission=${submissionId}`;
 }
 
 export function parentAllowsSubTaskChanges(status: string) {

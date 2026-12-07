@@ -1,5 +1,13 @@
 import axiosClient from "./axiosClient";
-import type { SubTask, SubTaskActivity, SubTaskDecision, SubTaskFields, SubTaskSubmission } from "../types/subTask";
+import type {
+  SubTask,
+  SubTaskActivity,
+  SubTaskDecision,
+  SubTaskFields,
+  SubTaskParticipationConsent,
+  SubTaskSubmission,
+  UpdateSubTaskParticipationConsentRequest,
+} from "../types/subTask";
 import type { TaskAttachment } from "../types/taskAttachment";
 import { downloadAttachment } from "./taskAttachmentService";
 
@@ -37,8 +45,13 @@ export async function downloadSubTaskFile(item: SubTask, file: TaskAttachment) {
   await downloadAttachment(`${resource(item)}/submissions/${file.subTaskSubmissionId}/files/${file.id}/download`, file.fileName);
 }
 
-export async function createSubTask(taskId: number, fields: SubTaskFields, assigneeUserId?: number): Promise<SubTask> {
-  return (await axiosClient.post(collection(taskId), { ...withOffset(fields), assigneeUserId })).data;
+export async function createSubTask(taskId: number, fields: SubTaskFields, assignees?: number | number[]): Promise<SubTask> {
+  const assignment = Array.isArray(assignees) ? { assigneeUserIds: assignees } : { assigneeUserId: assignees };
+  return (await axiosClient.post(collection(taskId), { ...withOffset(fields), ...assignment })).data;
+}
+
+export async function setSubTaskAssignments(item: SubTask, userIds: number[], removalReason: string): Promise<void> {
+  await axiosClient.put(`${resource(item)}/assignments`, { version: item.version, userIds, removalReason });
 }
 
 export async function updateSubTask(item: SubTask, fields: SubTaskFields): Promise<void> {
@@ -49,12 +62,12 @@ export async function deleteSubTask(item: SubTask): Promise<void> {
   await axiosClient.delete(resource(item), { params: { version: item.version } });
 }
 
-export async function subTaskAction(item: SubTask, action: "start" | "complete" | "cancel" | "reopen" | "unassign"): Promise<void> {
-  await axiosClient.post(`${resource(item)}/${action}`, { version: item.version });
+export async function subTaskAction(item: SubTask, action: "start" | "complete" | "cancel" | "reopen" | "unassign", removalReason?: string): Promise<void> {
+  await axiosClient.post(`${resource(item)}/${action}`, { version: item.version, ...(removalReason ? { removalReason } : {}) });
 }
 
-export async function assignSubTask(item: SubTask, assigneeUserId: number): Promise<void> {
-  await axiosClient.post(`${resource(item)}/assign`, { version: item.version, assigneeUserId });
+export async function assignSubTask(item: SubTask, assigneeUserId: number, removalReason?: string): Promise<void> {
+  await axiosClient.post(`${resource(item)}/assign`, { version: item.version, assigneeUserId, ...(removalReason ? { removalReason } : {}) });
 }
 
 export async function submitSubTask(
@@ -78,8 +91,31 @@ export async function submitSubTask(
   })).data;
 }
 
-export async function reviewSubTask(item: SubTask, decision: SubTaskDecision, feedback: string): Promise<void> {
-  if (item.currentSubmissionId == null) throw new Error("There is no current subtask submission to review.");
-  await axiosClient.post(`${resource(item)}/submissions/${item.currentSubmissionId}/review`,
+export async function reviewSubTask(item: SubTask, submissionId: number, decision: SubTaskDecision, feedback: string): Promise<void> {
+  await axiosClient.post(`${resource(item)}/submissions/${submissionId}/review`,
     { version: item.version, decision, feedback: feedback.trim() || null });
+}
+
+export async function getSubTaskParticipationConsent(
+  taskId: number,
+  subTaskId: number,
+  signal?: AbortSignal,
+  assignmentId?: number
+): Promise<SubTaskParticipationConsent> {
+  const params = assignmentId != null ? { assignmentId } : undefined;
+  return (await axiosClient.get<SubTaskParticipationConsent>(
+    `${collection(taskId)}/${subTaskId}/participation-consent`,
+    { signal, params }
+  )).data;
+}
+
+export async function updateSubTaskParticipationConsent(
+  taskId: number,
+  subTaskId: number,
+  payload: UpdateSubTaskParticipationConsentRequest
+): Promise<SubTaskParticipationConsent> {
+  return (await axiosClient.put<SubTaskParticipationConsent>(
+    `${collection(taskId)}/${subTaskId}/participation-consent`,
+    payload
+  )).data;
 }

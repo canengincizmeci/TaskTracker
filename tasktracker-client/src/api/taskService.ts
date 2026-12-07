@@ -40,8 +40,10 @@ async function updateTask(data: UpdateTaskRequest): Promise<string> {
   return response.data;
 }
 
-export async function updateTaskMlConsent(taskId: number, granted: boolean, version: number): Promise<void> {
-  await axiosClient.put(`/TaskRequest/${taskId}/ml-consent`, { granted, version });
+export async function updateTaskMlConsent(taskId: number, granted: boolean, version: number,
+  policyVersion?: string): Promise<void> {
+  await axiosClient.put(`/TaskRequest/${taskId}/ml-consent`,
+    policyVersion ? { granted, version, policyVersion } : { granted, version });
 }
 
 export async function updateTaskCollaborativeMlConsent(taskId: number, granted: boolean, version: number,
@@ -53,8 +55,8 @@ async function assignTask(taskId: number, assigneeUserId: number, version: numbe
   return (await axiosClient.post(`/TaskRequest/${taskId}/assign`, { assigneeUserId, version })).data;
 }
 
-async function taskAction(taskId: number, action: "unassign" | "start" | "complete" | "cancel" | "reopen", version: number): Promise<string> {
-  return (await axiosClient.post(`/TaskRequest/${taskId}/${action}`, { version })).data;
+async function taskAction(taskId: number, action: "unassign" | "start" | "complete" | "cancel" | "reopen", version: number, reason?: string): Promise<string> {
+  return (await axiosClient.post(`/TaskRequest/${taskId}/${action}`, { version, reason })).data;
 }
 
 async function getTaskSubmissions(taskId: number): Promise<TaskSubmission[]> {

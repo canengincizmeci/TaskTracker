@@ -1,30 +1,20 @@
+import { messages } from "../i18n/catalog";
+import type { Language } from "../i18n/language";
+import { translate, useLocale } from "../i18n/localeContext";
+import { formatDate } from "../i18n/format";
+import { useUiText } from "../i18n/uiText";
 import type { TaskActivity } from "../types/taskCollaboration";
 
-function activityText(activity: TaskActivity): string {
+function activityText(activity: TaskActivity, language: Language): string {
   const actor = activity.actorUserName;
-  const target = activity.targetUserName ?? "a collaborator";
-  switch (activity.activityType) {
-    case "TaskCreated": return `${actor} created the task`;
-    case "TaskDetailsUpdated": return `${actor} updated task details`;
-    case "UserInvited": return `${actor} invited ${target}`;
-    case "InvitationAccepted": return `${actor} accepted the invitation`;
-    case "InvitationRejected": return `${actor} rejected the invitation`;
-    case "InvitationCancelled": return `${actor} cancelled the invitation for ${target}`;
-    case "UserAssigned": return `${actor} assigned ${target}`;
-    case "UserUnassigned": return `${actor} unassigned ${target}`;
-    case "ResponsibilityReset": return `${actor} reset progress to Not started after responsibility changed`;
-    case "WorkStarted": return `${actor} started work`;
-    case "SubmissionCreated": return `${actor} submitted ${activity.revisionNumber ? `revision ${activity.revisionNumber}` : "work"} for review`;
-    case "ChangesRequested": return `${actor} requested changes${activity.revisionNumber ? ` to revision ${activity.revisionNumber}` : ""}`;
-    case "SubmissionApproved": return `${actor} approved ${activity.revisionNumber ? `revision ${activity.revisionNumber}` : "the submission"}`;
-    case "TaskCompleted": return `${actor} completed the task`;
-    case "TaskCancelled": return `${actor} cancelled the task`;
-    case "TaskReopened": return `${actor} reopened the task`;
-    case "ParticipantRemoved": return `${actor} removed task access for ${target}`;
-    case "ParticipantPermissionChanged": return `${actor} changed task access for ${target}`;
-    case "TaskDeleted": return `${actor} deleted the task`;
-    default: return `${actor} · Task activity`;
-  }
+  const target = activity.targetUserName ?? translate(language, "activity", "Target");
+  const revision = activity.revisionNumber;
+  const type = activity.activityType;
+  if (revision && (type === "SubmissionCreated" || type === "ChangesRequested" || type === "SubmissionApproved"))
+    return translate(language, "activity", `${type}Revision`, { actor, revision });
+
+  const key = type !== "Target" && Object.hasOwn(messages.activity, type) ? type as keyof typeof messages.activity : "Unknown";
+  return translate(language, "activity", key, { actor, target });
 }
 
 export default function TaskActivityTimeline({ activities, loading, error }: {
@@ -32,16 +22,19 @@ export default function TaskActivityTimeline({ activities, loading, error }: {
   loading: boolean;
   error: string;
 }) {
+  const ui = useUiText();
+  const { language } = useLocale();
   return <section className="tw-activity" aria-labelledby="task-activity-title">
-    <h2 id="task-activity-title">Activity</h2>
-    {activities.length >= 100 && <p>Showing the latest 100 events.</p>}
+    <h2 id="task-activity-title">{ui("common.activity")}</h2>
+    {activities.length >= 100 && <p>{ui("tasks.latestActivity")}</p>}
     {error && <p role="alert" className="error-message">{error}</p>}
-    {loading && <p>Loading activity...</p>}
-    {!loading && !error && activities.length === 0 && <p>No recorded activity yet.</p>}
+    {loading && <p>{ui("tasks.loadingActivity")}</p>}
+    {!loading && !error && activities.length === 0 && <p>{ui("tasks.emptyActivity")}</p>}
     <ol>
       {activities.slice().reverse().map((activity) => <li key={activity.id}>
-        <span>{activityText(activity)}</span>
-        <time dateTime={activity.createdAt}>{new Date(activity.createdAt).toLocaleString()}</time>
+        <span>{activityText(activity, language)}</span>
+        {activity.reopeningReason && <p>{activity.reopeningReason}</p>}
+        <time dateTime={activity.createdAt}>{formatDate(activity.createdAt, { dateStyle: "medium", timeStyle: "short" }, language)}</time>
       </li>)}
     </ol>
   </section>;

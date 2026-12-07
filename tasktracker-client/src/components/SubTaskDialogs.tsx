@@ -1,9 +1,13 @@
+import { useUiText } from "../i18n/uiText";
+import CharacterCount from "./CharacterCount";
+import { normalizeText, validText } from "../validation/text";
 import { useEffect, useState, type RefObject } from "react";
 import { getParticipants } from "../api/taskCollaborationService";
 import { getWorkspaceMembers } from "../api/workspaceService";
 import type { Task } from "../types/task";
 import { subTaskPriorities, type SubTask, type SubTaskFields } from "../types/subTask";
 import { localCalendarDate } from "../utils/localCalendarDate";
+import SubTaskAssigneePicker, { type AssigneeCandidate } from "./SubTaskAssigneePicker";
 import { TaskDialog } from "./TaskEditDialog";
 
 export type SubTaskDialogState = {
@@ -18,20 +22,22 @@ export type SubTaskDialogState = {
 function Actions({ state, label, allowed = true, danger = false }: {
   state: SubTaskDialogState; label: string; allowed?: boolean; danger?: boolean;
 }) {
+  const ui = useUiText();
   return <>
     {state.error && <p role="alert" className="tw-notice tw-notice--error">{state.error}</p>}
     <div className="tw-dialog-actions">
-      <button type="button" className="tw-control" disabled={state.busy} onClick={state.onClose}>Go back</button>
+      <button type="button" className="tw-control" disabled={state.busy} onClick={state.onClose}>{ui("common.back")}</button>
       <button type="submit" className={`tw-control tw-control--${danger ? "danger" : "primary"}`}
-        disabled={state.busy || state.blocked || !allowed}>{state.busy ? "Saving…" : label}</button>
+        disabled={state.busy || state.blocked || !allowed}>{state.busy ? ui("common.saving") : label}</button>
     </div>
   </>;
 }
 
 export function SubTaskFieldsDialog({ item, state, onSave, assignment }: {
-  item?: SubTask; state: SubTaskDialogState; onSave: (fields: SubTaskFields, assigneeUserId?: number) => void;
+  item?: SubTask; state: SubTaskDialogState; onSave: (fields: SubTaskFields, assigneeUserId?: number | number[]) => void;
   assignment?: { task: Task; revision: string };
 }) {
+  const ui = useUiText();
   const [fields, setFields] = useState<SubTaskFields>(() => ({
     title: item?.title ?? "", description: item?.description ?? "",
     priority: item?.priority ?? "Medium", dueDate: item?.dueDate ?? null,
@@ -39,41 +45,45 @@ export function SubTaskFieldsDialog({ item, state, onSave, assignment }: {
   const set = <K extends keyof SubTaskFields>(key: K, value: SubTaskFields[K]) =>
     setFields(current => ({ ...current, [key]: value }));
   const today = localCalendarDate();
-  const [choice, setChoice] = useState("");
+  const [selected, setSelected] = useState<AssigneeCandidate[]>([]);
   const { candidates, retry } = useEligibleAssignees(assignment?.task, assignment?.revision ?? "");
-  const validChoice = !choice || candidates?.some(person => String(person.userId) === choice);
+  const validChoice = selected.every(person => candidates?.some(candidate => candidate.userId === person.userId));
   const oldDate = fields.dueDate === item?.dueDate && fields.dueDate != null && fields.dueDate < today;
-  const valid = Boolean(validChoice && fields.title.trim() && fields.description.trim() &&
+  const valid = Boolean(validChoice && validText(fields.title, "subTaskTitle") && validText(fields.description, "subTaskDescription") &&
     (!fields.dueDate || oldDate || fields.dueDate >= today));
-  return <TaskDialog title={item ? "Edit subtask" : "Create subtask"} {...state}>
+  return <TaskDialog title={item ? ui("subtasks.edit") : ui("subtasks.create")} {...state}>
     <form className="tw-edit-form" onSubmit={event => {
       event.preventDefault();
       if (!state.busy && !state.blocked && valid)
-        onSave({ ...fields, title: fields.title.trim(), description: fields.description.trim() }, choice ? Number(choice) : undefined);
+        onSave({ ...fields, title: normalizeText(fields.title), description: normalizeText(fields.description) },
+          selected.length > 1 ? selected.map(person => person.userId) : selected[0]?.userId);
     }}>
       <fieldset disabled={state.busy}>
-        <label>Title<input required autoFocus maxLength={150} value={fields.title} onChange={event => set("title", event.target.value)} /></label>
-        <label>Description<textarea required rows={4} maxLength={10000} value={fields.description}
-          onChange={event => set("description", event.target.value)} /></label>
+        <label>{ui("common.title")}<CharacterCount field="subTaskTitle" value={fields.title}>
+          <input required autoFocus value={fields.title} onChange={event => set("title", event.target.value)} />
+        </CharacterCount></label>
+        <label>{ui("common.description")}<CharacterCount field="subTaskDescription" value={fields.description}>
+          <textarea required rows={4} value={fields.description} onChange={event => set("description", event.target.value)} />
+        </CharacterCount></label>
         <div className="tw-edit-pair">
-          <label>Priority<select value={fields.priority} onChange={event => {
+          <label>{ui("common.priority")}<select value={fields.priority} onChange={event => {
             const value = subTaskPriorities.find(priority => priority === event.target.value);
             if (value) set("priority", value);
-          }}>{subTaskPriorities.map(value => <option key={value}>{value}</option>)}</select></label>
-          <label>Due date<input type="date" min={oldDate ? undefined : today} value={fields.dueDate ?? ""}
+          }}>{subTaskPriorities.map(value => <option key={value} value={value}>{ui(`priority.${value}`)}</option>)}</select></label>
+          <label>{ui("common.date")}<input type="date" min={oldDate ? undefined : today} value={fields.dueDate ?? ""}
             onChange={event => set("dueDate", event.target.value || null)} /></label>
         </div>
-        {assignment && <AssigneeChoices choice={choice} setChoice={setChoice} candidates={candidates} retry={retry} task={assignment.task} />}
+        {assignment && <SubTaskAssigneePicker candidates={candidates} selected={selected} onChange={setSelected}
+          ownerId={assignment.task.ownerId} workspace={assignment.task.workspaceId != null} retry={retry} />}
       </fieldset>
-      <Actions state={state} label={item ? "Save changes" : "Create subtask"} allowed={valid} />
+      <Actions state={state} label={item ? ui("subtasks.saveChanges") : ui("subtasks.create")} allowed={valid} />
     </form>
   </TaskDialog>;
 }
 
-type Candidate = { userId: number; userName: string };
 function useEligibleAssignees(task: Task | undefined, revision: string) {
   const [attempt, retry] = useState(0);
-  const [roster, setRoster] = useState<{ key: string; candidates: Candidate[] | null }>();
+  const [roster, setRoster] = useState<{ key: string; candidates: AssigneeCandidate[] | null }>();
   const id = task?.id;
   const workspaceId = task?.workspaceId;
   const ownerId = task?.ownerId;
@@ -94,41 +104,39 @@ function useEligibleAssignees(task: Task | undefined, revision: string) {
   return { candidates, retry: () => retry(value => value + 1) };
 }
 
-function AssigneeChoices({ task, choice, setChoice, candidates, retry }: {
-  task: Task; choice: string; setChoice: (value: string) => void; candidates: Candidate[] | null | undefined; retry: () => void;
+export function SubTaskParticipantsDialog({ task, item, state, revision, onSave }: {
+  task: Task; item: SubTask; state: SubTaskDialogState; revision: string;
+  onSave: (ids: number[], reason: string) => void;
 }) {
-  return <>
-    <label>Assignee<select value={choice} disabled={!candidates} onChange={event => setChoice(event.target.value)}>
-      <option value="">Unassigned</option>
-      {choice && !candidates?.some(person => String(person.userId) === choice) &&
-        <option value={choice} disabled>Previously selected assignee is unavailable</option>}
-      {candidates?.map(person => <option key={person.userId} value={person.userId}>{person.userName}</option>)}
-    </select></label>
-    {candidates === undefined && <p role="status" className="wf-muted">Loading eligible assignees…</p>}
-    {candidates === null && <p role="alert" className="wf-muted">Eligible assignees could not be loaded.
-      <button type="button" className="tw-inline-action" onClick={retry}>Retry</button></p>}
-    <p className="wf-muted">{task.workspaceId != null ? "Assignees must be active workspace members." :
-      "Assign the task owner or a collaborator with accepted Edit access. View-only collaborators and pending invitees are ineligible."}</p>
-  </>;
-}
-
-export function SubTaskAssigneeDialog({ task, item, state, revision, onSave }: {
-  task: Task; item: SubTask; state: SubTaskDialogState; revision: string; onSave: (userId: number | null) => void;
-}) {
-  const [choice, setChoice] = useState(item.assigneeUserId?.toString() ?? "");
+  const ui = useUiText();
+  const legacy = item.participants == null;
+  const [initial] = useState<AssigneeCandidate[]>(() => item.participants ??
+    (item.assigneeUserId == null ? [] : [{ userId: item.assigneeUserId, userName: item.assigneeUserName ?? "Current assignee" }]));
+  const [selected, setSelected] = useState(initial);
+  const [reason, setReason] = useState("");
   const personalTaskVersion = task.workspaceId == null ? task.version : "";
   const { candidates, retry } = useEligibleAssignees(task, `${revision}:${personalTaskVersion}`);
-  const valid = Boolean(candidates && (!choice || candidates.some(person => String(person.userId) === choice)) &&
-    choice !== (item.assigneeUserId?.toString() ?? ""));
-  return <TaskDialog title={item.assigneeUserId != null ? "Change subtask assignee" : "Assign subtask"} {...state}>
+  const ids = selected.map(person => person.userId);
+  const removing = initial.some(person => !ids.includes(person.userId));
+  const changed = removing || selected.length !== initial.length;
+  const valid = Boolean(candidates && changed &&
+    ids.every(id => candidates.some(person => person.userId === id)) && (!removing || validText(reason, "removalReason", true)));
+  const title = legacy ? (initial.length ? "Change subtask assignee" : "Assign subtask") : "Manage subtask assignees";
+  const label = legacy ? (ids.length ? "Save assignment" : "Unassign subtask") : "Save assignments";
+  return <TaskDialog title={title} {...state}>
     <form className="tw-edit-form" onSubmit={event => {
       event.preventDefault();
-      if (valid && !state.busy && !state.blocked) onSave(choice ? Number(choice) : null);
+      if (valid && !state.busy && !state.blocked) onSave(ids, removing ? normalizeText(reason) : "");
     }}>
-      <fieldset disabled={state.busy}><AssigneeChoices task={task} choice={choice} setChoice={setChoice}
-        candidates={candidates} retry={retry} /></fieldset>
-      {item.status === "InProgress" && <p className="wf-muted">Changing or removing the assignee resets this subtask to Not started. Its history stays available.</p>}
-      <Actions state={state} label={choice ? "Save assignment" : "Unassign subtask"} allowed={valid} />
+      <fieldset disabled={state.busy}>
+        <SubTaskAssigneePicker candidates={candidates} selected={selected} onChange={setSelected}
+          ownerId={task.ownerId} workspace={task.workspaceId != null} retry={retry} limit={legacy ? 1 : 20} />
+        {removing && <label>{ui("subtasks.removalReason")}<CharacterCount field="removalReason" value={reason}>
+          <textarea required rows={3} value={reason} onChange={event => setReason(event.target.value)} />
+        </CharacterCount></label>}
+      </fieldset>
+      {legacy && item.status === "InProgress" && <p className="st-muted">{ui("subtasks.assignmentReset")}</p>}
+      <Actions state={state} label={label} allowed={valid} />
     </form>
   </TaskDialog>;
 }

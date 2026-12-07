@@ -1,8 +1,13 @@
-import { useRef, useState } from "react";
+import { useUiText } from "../i18n/uiText";
+import { useLayoutEffect, useRef, useState } from "react";
 import type { ChangeEvent, FormEvent } from "react";
 import type { TaskPriority } from "../types/CreateTaskRequest";
 import type { TaskCreationFormValue } from "../types/taskCreationForm";
-import { localCalendarDate, maxTaskCategoryLength } from "../utils/localCalendarDate";
+import { localCalendarDate } from "../utils/localCalendarDate";
+import CharacterCount from "./CharacterCount";
+import { normalizeText, textCapacityIssue, validText } from "../validation/text";
+import { validationContract } from "../validation/contract.generated";
+import { useTranslation } from "../i18n/localeContext";
 import MlConsentCheckbox from "./MlConsentCheckbox";
 
 export type TaskCreationAssignee = {
@@ -41,11 +46,24 @@ export default function TaskCreationForm({
   description,
   embedded = false,
 }: TaskCreationFormProps) {
-  const [validationError, setValidationError] = useState("");
+  const ui = useUiText();
+  const validationText = useTranslation("validation");
+  const [validationError, setValidationError] = useState<"title" | "description" | "category" | "dueDate">();
+  const errorId = `${idPrefix}-validation-error`;
   const titleRef = useRef<HTMLInputElement>(null);
   const descriptionRef = useRef<HTMLTextAreaElement>(null);
   const categoryRef = useRef<HTMLInputElement>(null);
   const dueDateRef = useRef<HTMLInputElement>(null);
+
+  useLayoutEffect(() => {
+    if (!validationError) return;
+    const fields = { title: titleRef, description: descriptionRef, category: categoryRef, dueDate: dueDateRef };
+    fields[validationError].current?.focus();
+  }, [validationError]);
+
+  const invalidField = (field: NonNullable<typeof validationError>) => validationError === field
+    ? { "aria-invalid": true, "aria-describedby": errorId }
+    : {};
 
   const updateField = (event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) => {
     const { name, value: fieldValue } = event.target;
@@ -55,7 +73,7 @@ export default function TaskCreationForm({
         ? fieldValue ? Number(fieldValue) : null
         : name === "dueDate" ? fieldValue || null : fieldValue,
     });
-    if (validationError) setValidationError("");
+    if (validationError) setValidationError(undefined);
     if (error) onClearError?.();
   };
 
@@ -63,37 +81,37 @@ export default function TaskCreationForm({
     event.preventDefault();
     const normalized: TaskCreationFormValue = {
       ...value,
-      title: value.title.trim(),
-      description: value.description.trim(),
-      category: value.category.trim(),
+      title: normalizeText(value.title),
+      description: normalizeText(value.description),
+      category: normalizeText(value.category),
     };
 
-    if (normalized.title.length < 3) {
-      setValidationError("Title must contain at least 3 characters.");
-      titleRef.current?.focus();
+    if (!validText(normalized.title, "taskTitle")) {
+      setValidationError("title");
       return;
     }
-    if (normalized.description.length < 5) {
-      setValidationError("Description must contain at least 5 characters.");
-      descriptionRef.current?.focus();
+    if (!validText(normalized.description, "taskDescription")) {
+      setValidationError("description");
       return;
     }
-    if (!normalized.category || normalized.category.length > maxTaskCategoryLength) {
-      setValidationError("Category must contain 1 to 150 characters.");
-      categoryRef.current?.focus();
+    if (!validText(normalized.category, "taskCategory")) {
+      setValidationError("category");
       return;
     }
-    if (normalized.dueDate && normalized.dueDate < localCalendarDate()) {
-      setValidationError("Due date cannot be in the past.");
-      dueDateRef.current?.focus();
+    if (normalized.dueDate && (normalized.dueDate < localCalendarDate() || normalized.dueDate > validationContract.lastTaskDueDate)) {
+      setValidationError("dueDate");
       return;
     }
 
-    setValidationError("");
+    setValidationError(undefined);
     void onSubmit(normalized);
   };
 
-  const displayedError = validationError || error;
+  const field = validationError === "title" ? "taskTitle" : validationError === "description" ? "taskDescription" : "taskCategory";
+  const capacityError = validationError && validationError !== "dueDate" ? textCapacityIssue(value[validationError], field) : undefined;
+  const displayedError = capacityError ? validationText(capacityError, { max: validationContract.fields[field].max })
+    : validationError === "dueDate" && value.dueDate && value.dueDate > validationContract.lastTaskDueDate ? validationText("dateRange")
+      : validationError ? ui(`taskValidation.${validationError}`) : error;
 
   return (
     <form className={`task-creation-form${embedded ? " task-creation-form--embedded" : ""}`}
@@ -106,53 +124,56 @@ export default function TaskCreationForm({
       )}
 
       <div className="task-creation-form__field">
-        <label htmlFor={`${idPrefix}-title`}>Title <span aria-hidden="true">*</span></label>
-        <input ref={titleRef} id={`${idPrefix}-title`} name="title" value={value.title} maxLength={100}
-          minLength={3} onChange={updateField} disabled={submitting} required
-          placeholder="What needs to be done?" />
+        <label htmlFor={`${idPrefix}-title`}>{ui("common.title")} <span aria-hidden="true">*</span></label>
+        <CharacterCount field="taskTitle" value={value.title}>
+          <input ref={titleRef} id={`${idPrefix}-title`} name="title" {...invalidField("title")} value={value.title}
+            onChange={updateField} disabled={submitting} required placeholder={ui("tasks.titlePrompt")} />
+        </CharacterCount>
       </div>
 
       <div className="task-creation-form__field">
-        <label htmlFor={`${idPrefix}-description`}>Description <span aria-hidden="true">*</span></label>
-        <textarea ref={descriptionRef} id={`${idPrefix}-description`} name="description" value={value.description}
-          maxLength={1000} minLength={5} onChange={updateField} disabled={submitting}
-          rows={4} required placeholder="Add the details someone needs to complete this task." />
+        <label htmlFor={`${idPrefix}-description`}>{ui("common.description")} <span aria-hidden="true">*</span></label>
+        <CharacterCount field="taskDescription" value={value.description}>
+          <textarea ref={descriptionRef} id={`${idPrefix}-description`} name="description" {...invalidField("description")} value={value.description}
+            onChange={updateField} disabled={submitting} rows={4} required placeholder={ui("tasks.detailsPrompt")} />
+        </CharacterCount>
       </div>
 
       <section className="task-creation-form__planning" aria-labelledby={`${idPrefix}-planning-title`}>
         <div className="task-creation-form__planning-heading">
-          <h3 id={`${idPrefix}-planning-title`}>Planning details</h3>
-          <p>Group the task, set its urgency, and establish a realistic deadline.</p>
+          <h3 id={`${idPrefix}-planning-title`}>{ui("tasks.plan")}</h3>
+          <p>{ui("tasks.planHint")}</p>
         </div>
 
         <div className="task-creation-form__planning-grid">
           <div className="task-creation-form__field">
-            <label htmlFor={`${idPrefix}-category`}>Category <span aria-hidden="true">*</span></label>
-            <input ref={categoryRef} id={`${idPrefix}-category`} name="category" value={value.category}
-              onChange={updateField} disabled={submitting} required maxLength={maxTaskCategoryLength}
-              placeholder="Example: Product, Operations, School" />
+            <label htmlFor={`${idPrefix}-category`}>{ui("common.category")} <span aria-hidden="true">*</span></label>
+            <CharacterCount field="taskCategory" value={value.category}>
+              <input ref={categoryRef} id={`${idPrefix}-category`} name="category" {...invalidField("category")} value={value.category}
+                onChange={updateField} disabled={submitting} required placeholder={ui("tasks.categoryExample")} />
+            </CharacterCount>
           </div>
 
           <div className="task-creation-form__field">
-            <label htmlFor={`${idPrefix}-priority`}>Priority</label>
+            <label htmlFor={`${idPrefix}-priority`}>{ui("common.priority")}</label>
             <select id={`${idPrefix}-priority`} name="priority" value={value.priority}
               onChange={updateField} disabled={submitting}>
-              {priorities.map((priority) => <option key={priority} value={priority}>{priority}</option>)}
+              {priorities.map((priority) => <option key={priority} value={priority}>{ui(`priority.${priority}`)}</option>)}
             </select>
           </div>
 
           <div className="task-creation-form__field">
-            <label htmlFor={`${idPrefix}-due-date`}>Due date <span className="task-creation-form__optional">Optional</span></label>
-            <input ref={dueDateRef} id={`${idPrefix}-due-date`} name="dueDate" type="date"
-              value={value.dueDate ?? ""} min={localCalendarDate()} onChange={updateField} disabled={submitting} />
+            <label htmlFor={`${idPrefix}-due-date`}>{ui("common.date")} <span className="task-creation-form__optional">{ui("common.optional")}</span></label>
+            <input ref={dueDateRef} id={`${idPrefix}-due-date`} name="dueDate" {...invalidField("dueDate")} type="date"
+              value={value.dueDate ?? ""} min={localCalendarDate()} max={validationContract.lastTaskDueDate} onChange={updateField} disabled={submitting} />
           </div>
 
           {assignees && (
             <div className="task-creation-form__field">
-              <label htmlFor={`${idPrefix}-assignee`}>Assignee <span className="task-creation-form__optional">Optional</span></label>
+              <label htmlFor={`${idPrefix}-assignee`}>{ui("common.assignee")} <span className="task-creation-form__optional">{ui("common.optional")}</span></label>
               <select id={`${idPrefix}-assignee`} name="assigneeUserId"
                 value={value.assigneeUserId ?? ""} onChange={updateField} disabled={submitting}>
-                <option value="">Unassigned</option>
+                <option value="">{ui("tasks.optionUnassigned")}</option>
                 {assignees.map((assignee) => (
                   <option key={assignee.id} value={assignee.id}>{assignee.label}</option>
                 ))}
@@ -165,14 +186,12 @@ export default function TaskCreationForm({
       <MlConsentCheckbox checked={value.mlConsentGranted} disabled={submitting}
         onChange={mlConsentGranted => onChange({ ...value, mlConsentGranted })} />
 
-      {displayedError && <p className="task-creation-form__error" role="alert">{displayedError}</p>}
+      {displayedError && <p id={errorId} className="task-creation-form__error" role="alert">{displayedError}</p>}
 
       <div className="task-creation-form__actions">
-        <button className="secondary-button" disabled={submitting} onClick={onCancel} type="button">
-          Cancel
-        </button>
+        <button className="secondary-button" disabled={submitting} onClick={onCancel} type="button">{ui("common.cancel")}        </button>
         <button className="primary-button" disabled={submitting} type="submit">
-          {submitting ? "Creating..." : "Create task"}
+          {submitting ? ui("feedback.creating") : ui("common.createTask")}
         </button>
       </div>
     </form>

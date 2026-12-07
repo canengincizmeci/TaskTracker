@@ -4,5 +4,3 @@ export function localCalendarDate(now = new Date()): string {
   const day = String(now.getDate()).padStart(2, "0");
   return `${year}-${month}-${day}`;
 }
-
-export const maxTaskCategoryLength = 150;

@@ -1,3 +1,6 @@
+import { translate } from "../i18n/localeContext";
+import { documentLanguage } from "../i18n/language";
+import { uiText } from "../i18n/uiText";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { isAxiosError } from "axios";
 import { errorMessage } from "../api/errorMessage";
@@ -10,11 +13,11 @@ export function subTaskResponseStatus(error: unknown) {
 
 export function subTaskMutationError(error: unknown) {
   const status = subTaskResponseStatus(error);
-  if (status === 403) return "Your current permissions do not allow this subtask action.";
-  if (status === 404) return "This subtask or its parent is no longer available.";
-  if (status === 409) return `${errorMessage(error, "The subtask changed.")} Check the latest state before trying again.`;
-  if (status == null || status >= 500) return "The server could not confirm this action. Check the latest state before trying again.";
-  return errorMessage(error, "Could not save the subtask.");
+  if (status === 403) return uiText("feedback.childPermission");
+  if (status === 404) return uiText("feedback.childMissing");
+  if (status === 409) return translate(documentLanguage(), "workflowFeedback", "conflictWithDetail", { detail: errorMessage(error, uiText("feedback.childChanged")) });
+  if (status == null || status >= 500) return uiText("feedback.childUnconfirmed");
+  return errorMessage(error, uiText("feedback.childSaveFailed"));
 }
 
 export function subTaskDetailRefreshKey(item: SubTask, taskStatus: string, currentUserPermission?: string | null,

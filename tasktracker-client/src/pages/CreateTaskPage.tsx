@@ -1,9 +1,16 @@
+import { uiText, useUiText } from "../i18n/uiText";
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import toast from "react-hot-toast";
 
 import { errorMessage } from "../api/errorMessage";
 import { createTask } from "../api/taskService";
+import {
+  trackFeatureAbandoned,
+  trackFeatureOpened,
+  trackFeatureUsed,
+  trackFormLifecycle,
+} from "../analytics/productAnalytics";
 import TaskCreationForm from "../components/TaskCreationForm";
 import type { CreateTaskRequest } from "../types/CreateTaskRequest";
 import {
@@ -12,6 +19,7 @@ import {
 } from "../types/taskCreationForm";
 
 function CreateTaskPage() {
+  const ui = useUiText();
   const navigate = useNavigate();
   const [draft, setDraft] = useState<TaskCreationFormValue>(createEmptyTaskCreationValue);
   const [submitting, setSubmitting] = useState(false);
@@ -19,13 +27,28 @@ function CreateTaskPage() {
   const requestId = useRef(0);
   const createInProgress = useRef(false);
   const mounted = useRef(true);
+  const formStartedRef = useRef(false);
+  const formSubmittedRef = useRef(false);
 
   useEffect(() => {
     mounted.current = true;
+    trackFeatureOpened("create_task");
     return () => {
       mounted.current = false;
+      if (formStartedRef.current && !formSubmittedRef.current) {
+        trackFormLifecycle("form_abandoned", "create_task");
+        trackFeatureAbandoned("create_task");
+      }
     };
   }, []);
+
+  const handleDraftChange = (next: TaskCreationFormValue) => {
+    if (!formStartedRef.current && (next.title.trim() || next.description.trim() || next.category.trim())) {
+      formStartedRef.current = true;
+      trackFormLifecycle("form_started", "create_task");
+    }
+    setDraft(next);
+  };
 
   const handleSubmit = async (value: TaskCreationFormValue) => {
     if (createInProgress.current) return;
@@ -47,12 +70,15 @@ function CreateTaskPage() {
     try {
       await createTask(request);
       if (!isCurrent()) return;
+      formSubmittedRef.current = true;
+      trackFormLifecycle("form_submitted", "create_task");
+      trackFeatureUsed("create_task");
       navigate("/dashboard?scope=owned", {
-        state: { successMessage: "Task created successfully." },
+        state: { successMessage: uiText("feedback.taskCreate") },
       });
     } catch (reason: unknown) {
       if (!isCurrent()) return;
-      const message = errorMessage(reason, "Task could not be created.");
+      const message = errorMessage(reason, uiText("feedback.taskCreateFailed"));
       setError(message);
       toast.error(message);
     } finally {
@@ -67,15 +93,15 @@ function CreateTaskPage() {
     <main className="create-task-page">
       <section className="create-task-page__card">
         <div className="create-task-page__header">
-          <p className="create-task-page__eyebrow">My Work</p>
-          <h1>Create a task</h1>
-          <p>Define the work and its plan now. You can manage assignment and collaboration after creation.</p>
+          <p className="create-task-page__eyebrow">{ui("nav.myWork")}</p>
+          <h1>{ui("tasks.createTitle")}</h1>
+          <p>{ui("tasks.createDescription")}</p>
         </div>
 
         <TaskCreationForm
           idPrefix="personal-task"
           value={draft}
-          onChange={setDraft}
+          onChange={handleDraftChange}
           onSubmit={handleSubmit}
           onCancel={() => navigate("/dashboard")}
           submitting={submitting}

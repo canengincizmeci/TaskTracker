@@ -1,3 +1,4 @@
+import { useUiText, type UiKey } from "../i18n/uiText";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { isAxiosError } from "axios";
 import { Link, useLocation, useParams } from "react-router-dom";
@@ -10,21 +11,22 @@ import TaskCollaborationPanel from "../components/TaskCollaborationPanel";
 import { useAuth } from "../context/AuthContext";
 import type { Task } from "../types/task";
 
-type Failure = { title: string; message: string; retry?: boolean };
+type Failure = { title: UiKey; message: UiKey; retry?: boolean };
 
 function loadFailure(error: unknown): Failure {
   const status = isAxiosError(error) ? error.response?.status : undefined;
   const message = errorMessage(error, "");
-  if (status === 401 || status === 403 || (status === 400 && message === "Yetkiniz Yok")) {
-    return { title: "Task unavailable", message: "You no longer have access to this task." };
+  if (status === 401 || status === 403 || (status === 400 && ["Yetkiniz Yok", "You do not have permission to perform this action.", "Bu işlemi yapma yetkiniz yok."].includes(message))) {
+    return { title: "tasks.unavailable", message: "tasks.noAccess" };
   }
-  if (status === 404 || (status === 400 && message === "Veri bulunamadı")) {
-    return { title: "Task not found", message: "This task may have been removed." };
+  if (status === 404 || (status === 400 && ["Veri bulunamadı", "The requested record was not found.", "İstenen kayıt bulunamadı."].includes(message))) {
+    return { title: "tasks.notFound", message: "tasks.mayBeRemoved" };
   }
-  return { title: "Could not load task", message: "Check your connection and try again.", retry: true };
+  return { title: "tasks.loadFailed", message: "tasks.checkConnection", retry: true };
 }
 
 function TaskRoute({ id }: { id: number }) {
+  const ui = useUiText();
   const location = useLocation();
   const [task, setTask] = useState<Task | null>(null);
   const [failure, setFailure] = useState<Failure | null>(null);
@@ -66,14 +68,14 @@ function TaskRoute({ id }: { id: number }) {
     generation.current++;
     latest.current = null;
     setTask(null);
-    setFailure({ title: "Access removed", message: "Your access to this task has been removed." });
+    setFailure({ title: "tasks.accessRemoved", message: "tasks.accessRemovedDetail" });
   }, []);
 
   if (!task) return <main className="task-detail-page tw-state">
-    {failure ? <section role="alert"><h1>{failure.title}</h1><p>{failure.message}</p>
+    {failure ? <section role="alert"><h1>{ui(failure.title)}</h1><p>{ui(failure.message)}</p>
       <div className="tw-state-actions">{failure.retry && <button type="button" className="tw-control"
-        onClick={() => { setFailure(null); void refreshTask().catch(() => undefined); }}>Try again</button>}
-        <Link to="/dashboard">Back to My Work</Link></div></section> : <LoadingSpinner text="Loading task…" />}
+        onClick={() => { setFailure(null); void refreshTask().catch(() => undefined); }}>{ui("common.tryAgain")}</button>}
+        <Link to="/dashboard">{ui("tasks.back")}</Link></div></section> : <LoadingSpinner text={ui("tasks.loadingOne")} />}
   </main>;
 
   const view = getWorkspaceView(location, Boolean(task.canViewParticipants));
@@ -83,11 +85,12 @@ function TaskRoute({ id }: { id: number }) {
 }
 
 export default function TaskDetailPage() {
+  const ui = useUiText();
   const { taskId } = useParams();
   const { token } = useAuth();
   const id = Number(taskId);
   if (!Number.isSafeInteger(id) || id <= 0) return <main className="task-detail-page tw-state">
-    <section><h1>Task not found</h1><p>This task address is invalid.</p><Link to="/dashboard">Back to My Work</Link></section>
+    <section><h1>{ui("tasks.notFound")}</h1><p>{ui("tasks.badAddress")}</p><Link to="/dashboard">{ui("tasks.back")}</Link></section>
   </main>;
   return <TaskRoute key={`${taskId}:${token}`} id={id} />;
 }

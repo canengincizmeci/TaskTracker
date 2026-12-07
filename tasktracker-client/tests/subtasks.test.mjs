@@ -195,6 +195,23 @@ async function fill(element, value) {
   });
 }
 
+test("a completed task requires a reason before the owner can reopen it", async () => {
+  const requests = mockApi({ mutate: () => "Task reopened." });
+  await workspace({ status: "Completed" });
+  await click(document.querySelector('button[aria-label="More task actions"]'));
+  await click(button("Reopen task"));
+  assert.equal(button("Reopen task", dialog()).disabled, true);
+  await fill(field("Reopening reason", dialog()), "   ");
+  assert.equal(button("Reopen task", dialog()).disabled, true);
+  assert.deepEqual(writes(requests), []);
+  await fill(field("Reopening reason", dialog()), " Add final verification ");
+  await click(button("Reopen task", dialog()));
+  assert.deepEqual(writes(requests).map(({ url, body }) => ({ url, body })), [{
+    url: `/TaskRequest/${taskId}/reopen`,
+    body: { version: initialParent.version, reason: "Add final verification" },
+  }]);
+});
+
 test("creates and displays a subtask, preserves zero-subtask parent controls, and restores dialog focus on Escape", async () => {
   const children = [];
   const requests = mockApi({ children, mutate: ({ body }) => {
@@ -232,6 +249,13 @@ test("creates and displays a subtask, preserves zero-subtask parent controls, an
   assert.ok(document.activeElement === button("Check citations"), "Closing details restores focus to the row");
 });
 
+const assigneeOptions = () => [...dialog().querySelectorAll("[role=option]")].map(option => option.textContent);
+const removeAssignee = name => dialog().querySelector(`button[aria-label="Remove ${name}"]`);
+async function pickAssignee(name) {
+  await fill(field("Assignees", dialog()), name);
+  await click([...dialog().querySelectorAll("[role=option]")].find(option => option.textContent === name));
+}
+
 test("assignment lists eligible users and sends the child version for assignment and unassignment", async () => {
   const children = [item()];
   const requests = mockApi({ children, extra: { [`/TaskShare/task-participants/${taskId}`]: [
@@ -243,19 +267,22 @@ test("assignment lists eligible users and sends the child version for assignment
   await workspace({}, route + "?subtask=" + id);
   await until(() => assert.equal(button("Assign subtask")?.disabled, false));
   await click(button("Assign subtask"));
-  await until(() => assert.equal(field("Assignee", dialog())?.disabled, false));
-  assert.deepEqual([...field("Assignee", dialog()).options].map(option => option.text), ["Unassigned", "Owner", "Editor"]);
-  await fill(field("Assignee", dialog()), "4");
+  await until(() => assert.equal(field("Assignees", dialog())?.disabled, false));
+  await click(field("Assignees", dialog()));
+  assert.deepEqual(assigneeOptions(), ["Owner", "Editor"]);
+  await pickAssignee("Editor");
   await click(button("Save assignment", dialog()));
   await until(() => assert.equal(button("Change assignee")?.disabled, false));
   assert.match(detail().textContent, /Editor/);
   await click(button("Change assignee"));
-  await until(() => assert.equal(field("Assignee", dialog())?.disabled, false));
-  await fill(field("Assignee", dialog()), "");
+  await until(() => assert.equal(field("Assignees", dialog())?.disabled, false));
+  await click(removeAssignee("Editor"));
+  assert.equal(button("Unassign subtask", dialog()).disabled, true);
+  await fill(field("Reason for removal", dialog()), "Legacy assignment ended");
   await click(button("Unassign subtask", dialog()));
   assert.deepEqual(writes(requests).map(({ url, body }) => [url, body]), [
     [resource + "/assign", { version: 3, assigneeUserId: 4 }],
-    [resource + "/unassign", { version: 4 }],
+    [resource + "/unassign", { version: 4, removalReason: "Legacy assignment ended" }],
   ]);
 });
 
@@ -276,8 +303,9 @@ test("an open subtask assignee list refreshes after an Edit invitation is accept
 
   await until(() => assert.equal(button("Assign subtask")?.disabled, false));
   await click(button("Assign subtask"));
-  const assignees = () => [...field("Assignee", dialog()).options].map(option => option.text);
-  await until(() => assert.deepEqual(assignees(), ["Unassigned", "Owner"]));
+  await until(() => assert.equal(field("Assignees", dialog())?.disabled, false));
+  await click(field("Assignees", dialog()));
+  await until(() => assert.deepEqual(assigneeOptions(), ["Owner"]));
   const initialParentReads = reads(requests, taskDetail).length;
 
   participants.push({ userId: 4, userName: "New editor", permission: "Edit" });
@@ -287,7 +315,7 @@ test("an open subtask assignee list refreshes after an Edit invitation is accept
   await act(async () => taskChanged(taskId));
 
   await until(() => assert.ok(reads(requests, taskDetail).length > initialParentReads));
-  await until(() => assert.deepEqual(assignees(), ["Unassigned", "Owner", "New editor"]));
+  await until(() => assert.deepEqual(assigneeOptions(), ["Owner", "New editor"]));
   assert.equal(reads(requests, roster).length, 2);
 });
 
@@ -303,15 +331,71 @@ test("creating with an eligible assignee uses a single request", async () => {
   await workspace();
   await until(() => assert.equal(button("New subtask")?.disabled, false));
   await click(button("New subtask"));
-  await until(() => assert.equal(field("Assignee", dialog())?.disabled, false));
+  await until(() => assert.equal(field("Assignees", dialog())?.disabled, false));
   assert.match(dialog().textContent, /View-only collaborators and pending invitees are ineligible/);
-  assert.ok(![...field("Assignee", dialog()).options].some(option => option.text === "Viewer"));
+  await click(field("Assignees", dialog()));
+  assert.ok(!assigneeOptions().includes("Viewer"));
   await fill(field("Title", dialog()), "Assigned at creation");
   await fill(field("Description", dialog()), "Assigned with the first save");
-  await fill(field("Assignee", dialog()), "4");
+  await pickAssignee("Editor");
   await click(button("Create subtask", dialog()));
   await until(() => assert.match(detail()?.textContent ?? "", /Editor/));
   assert.deepEqual(writes(requests).map(({ url, body }) => [url, body.assigneeUserId]), [[collection, 4]]);
+});
+
+test("the searchable picker supports multiple assignees, removes chips, blocks duplicates, and sends plural IDs", async () => {
+  const requests = mockApi({ extra: { [`/TaskShare/task-participants/${taskId}`]: [
+    { userId: 4, userName: "Editor Alpha", permission: "Edit" },
+    { userId: 5, userName: "Editor Bravo", permission: "Edit" },
+  ] }, mutate: ({ body }) => item(body) });
+  await workspace();
+  await until(() => assert.equal(button("New subtask")?.disabled, false));
+  await click(button("New subtask"));
+  const input = field("Assignees", dialog());
+  await until(() => assert.equal(input.disabled, false));
+  await pickAssignee("Editor Alpha");
+  await fill(input, "alpha");
+  assert.deepEqual(assigneeOptions(), []);
+  assert.match(dialog().textContent, /No matching assignees/);
+  await click(removeAssignee("Editor Alpha"));
+  await pickAssignee("Owner");
+  await fill(input, "bravo");
+  assert.equal(dialog().querySelector("[role=option]").getAttribute("aria-disabled"), "true");
+  await click(removeAssignee("Owner"));
+  await pickAssignee("Editor Alpha");
+  await pickAssignee("Editor Bravo");
+  assert.match(dialog().textContent, /2 selected/);
+  await fill(field("Title", dialog()), "Parallel work");
+  await fill(field("Description", dialog()), "Two contributions");
+  await click(button("Create subtask", dialog()));
+  assert.deepEqual(writes(requests).map(({ url, body }) => [url, body.assigneeUserIds, body.assigneeUserId]),
+    [[collection, [4, 5], undefined]]);
+});
+
+test("the assignment picker starts with active participants and saves version and removal justification only on confirmation", async () => {
+  const participants = [
+    { assignmentId: 10, userId: 4, userName: "Editor Alpha", status: "InProgress", latestSubmissionId: null },
+    { assignmentId: 11, userId: 5, userName: "Editor Bravo", status: "Pending", latestSubmissionId: null },
+  ];
+  const requests = mockApi({ children: [item({ participants })], extra: { [`/TaskShare/task-participants/${taskId}`]:
+    participants.map(person => ({ ...person, permission: "Edit" })) } });
+  await workspace({}, route + "?subtask=" + id);
+  await until(() => assert.equal(button("Manage assignees")?.disabled, false));
+  await click(button("Manage assignees"));
+  assert.ok(removeAssignee("Editor Alpha") && removeAssignee("Editor Bravo"));
+  assert.equal(button("Save assignments", dialog()).disabled, true);
+  await click(removeAssignee("Editor Alpha"));
+  assert.equal(button("Save assignments", dialog()).disabled, true);
+  await click(button("Go back", dialog()));
+  assert.deepEqual(writes(requests), []);
+  await click(button("Manage assignees"));
+  assert.ok(removeAssignee("Editor Alpha"));
+  await click(removeAssignee("Editor Alpha"));
+  await fill(field("Reason for removal", dialog()), "  Work transferred  ");
+  await until(() => assert.equal(button("Save assignments", dialog()).disabled, false));
+  await click(button("Save assignments", dialog()));
+  assert.deepEqual(writes(requests).map(({ url, body }) => [url, body]),
+    [[resource + "/assignments", { version: 3, userIds: [5], removalReason: "Work transferred" }]]);
 });
 
 test("delegated submission retains its draft across selection and a 409, then sends only after an explicit retry", async () => {
@@ -393,6 +477,44 @@ test("review actions name revisions and use the child's current submission even 
     [resource + "/submissions/125/review", { version: 3, decision: "ChangesRequested", feedback: "One citation still needs a page number" }],
     [resource + "/submissions/126/review", { version: 6, decision: "Approved", feedback: null }],
   ]);
+});
+
+test("participant progress counts only their own approved submission", async () => {
+  const participants = [
+    { assignmentId: 10, userId: 4, userName: "Editor Alpha", status: "Completed", latestSubmissionId: 121 },
+    { assignmentId: 11, userId: 5, userName: "Editor Bravo", status: "InProgress", latestSubmissionId: 122, needsRevision: true },
+  ];
+  const submissions = participants.map((person, index) => ({
+    id: person.latestSubmissionId, assignmentId: person.assignmentId, revisionNumber: index + 1, participantRevision: 1,
+    submittedByUserName: person.userName, content: "Synthetic work", createdAt: "2026-11-19T10:00:00Z",
+    review: { decision: index === 0 ? "Approved" : "ChangesRequested", createdAt: "2026-11-19T11:00:00Z" },
+  }));
+  mockApi({ children: [item({ participants, status: "InProgress" })], revisions: { [id]: submissions } });
+  await workspace({}, route + "?subtask=" + id);
+  const progress = () => detail()?.querySelector('[aria-label="Participant progress"]');
+  await until(() => assert.match(progress()?.textContent ?? "", /1 of 2 participants approved/));
+  const rows = [...progress().querySelectorAll("li")].map(row => row.textContent);
+  assert.match(rows[0], /Editor AlphaApproved/);
+  assert.match(rows[1], /Editor BravoRevision required/);
+});
+
+test("a participant review opens the linked submission even when another is newer", async () => {
+  const first = { id: 121, revisionNumber: 1, participantRevision: 1, submittedByUserName: "Editor",
+    createdAt: "2026-11-19T10:00:00Z", content: "First participant", review: null };
+  const second = { ...first, id: 125, revisionNumber: 2, submittedByUserName: "Contributor", content: "Second participant" };
+  const participants = [
+    { assignmentId: 10, userId: 2, userName: "Editor", status: "InReview", latestSubmissionId: first.id },
+    { assignmentId: 11, userId: 3, userName: "Contributor", status: "InReview", latestSubmissionId: second.id },
+  ];
+  const children = [item({ status: "InReview", currentSubmissionId: null, participants, capabilities: { canReview: true } })];
+  const requests = mockApi({ children, revisions: { [id]: [second, first] } });
+  await workspace({}, route + "?subtask=" + id + "&submission=" + first.id);
+  await until(() => assert.equal(button("Approve subtask")?.disabled, false));
+  assert.equal(field("Submission to review").value, String(first.id));
+  await click(button("Approve subtask"));
+  assert.match(dialog().textContent, /selected participant/);
+  await click(button("Confirm approval", dialog()));
+  await until(() => assert.equal(writes(requests)[0]?.url, resource + "/submissions/121/review"));
 });
 
 test("403 refreshes capabilities, removes unauthorized controls and explains the denial", async () => {

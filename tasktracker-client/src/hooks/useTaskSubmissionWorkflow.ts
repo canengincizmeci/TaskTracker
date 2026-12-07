@@ -1,3 +1,7 @@
+import { normalizeText, validText } from "../validation/text";
+import { translate } from "../i18n/localeContext";
+import { documentLanguage } from "../i18n/language";
+import { uiText } from "../i18n/uiText";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { isAxiosError } from "axios";
 import { getTaskSubmissions, reviewSubmission, submitTask } from "../api/taskService";
@@ -56,7 +60,7 @@ export function useTaskSubmissionWorkflow(task: Task, onChanged: () => Promise<n
         return;
       }
       if (mounted.current && sequence === request.current) setHistory(previous => ({
-        version: task.version, items: previous?.items ?? [], error: errorMessage(reason, "Could not load submissions."),
+        version: task.version, items: previous?.items ?? [], error: errorMessage(reason, uiText("feedback.submissionsLoad")),
       }));
     }).finally(() => {
       if (historyRead.current?.response === response) historyRead.current = undefined;
@@ -115,7 +119,7 @@ export function useTaskSubmissionWorkflow(task: Task, onChanged: () => Promise<n
   const failedWrite = async (reason: unknown, fallback: string) => {
     if (!mounted.current) return;
     setActionFailure(isAxiosError(reason) && reason.response?.status === 409
-      ? "The task changed while you were working. Check the latest state before trying again."
+      ? uiText("deliveryFeedback.taskStale")
       : errorMessage(reason, fallback));
     await sync();
   };
@@ -126,9 +130,9 @@ export function useTaskSubmissionWorkflow(task: Task, onChanged: () => Promise<n
   };
 
   const submit = async () => {
-    if (!task.canSubmit || !content.trim() || !begin("submit")) return;
+    if (!task.canSubmit || !validText(content, "submission", true) || !begin("submit")) return;
     try {
-      const submission = await submitTask(task.id, task.version, content.trim());
+      const submission = await submitTask(task.id, task.version, normalizeText(content));
       if (!mounted.current) return;
       setDeliveryDraft({ scope: "", content: "", file: null });
       setPendingUpload(undefined);
@@ -141,7 +145,7 @@ export function useTaskSubmissionWorkflow(task: Task, onChanged: () => Promise<n
             reason: errorMessage(reason, "The upload could not be confirmed.") });
         }
       }
-      await confirmWrite(`Revision ${submission.revisionNumber} was sent for review.`);
+      await confirmWrite(translate(documentLanguage(), "workflowFeedback", "revisionSent", { revision: submission.revisionNumber }));
     } catch (reason) {
       await failedWrite(reason, "Could not confirm the submission. Check the latest revision before retrying.");
     } finally { finish(); }
@@ -152,7 +156,7 @@ export function useTaskSubmissionWorkflow(task: Task, onChanged: () => Promise<n
     ? { id: latest.id, version: task.version, files: deliveryFileIds(attachments.files, latest.id) } : undefined;
   const review = async (decision: SubmissionReview["decision"], expected = reviewSnapshot()) => {
     if (!task.canReview || !latest || latest.review || !expected || !reviewFilesReady ||
-        (decision === "ChangesRequested" && !feedback.trim())) return;
+        !validText(feedback, "reviewFeedback", decision === "ChangesRequested")) return;
     if (!begin(decision === "Approved" ? "approve" : "requestChanges")) return;
     try {
       setReviewFileNotice(undefined);
@@ -164,16 +168,16 @@ export function useTaskSubmissionWorkflow(task: Task, onChanged: () => Promise<n
       }
       if (!mounted.current) return;
       if (!sameFiles(expected.files, currentFiles)) {
-        setReviewFileNotice({ id: latest.id, message: "The delivery files changed. Check the updated files before sending your decision." });
+        setReviewFileNotice({ id: latest.id, message: uiText("deliveryFeedback.reviewFilesChanged") });
         return;
       }
       if (expected.id !== latest.id || expected.version !== task.version) {
-        setReviewFileNotice({ id: latest.id, message: "The task changed. Check the latest delivery before confirming your decision again." });
+        setReviewFileNotice({ id: latest.id, message: uiText("deliveryFeedback.reviewTaskChanged") });
         return;
       }
-      await reviewSubmission(task.id, latest.id, expected.version, decision, feedback.trim());
+      await reviewSubmission(task.id, latest.id, expected.version, decision, normalizeText(feedback));
       if (mounted.current) setReviewDraft({ revisionId: 0, value: "" });
-      await confirmWrite(decision === "Approved" ? "Revision approved. The task is complete."
+      await confirmWrite(decision === "Approved" ? uiText("deliveryFeedback.reviewApproved")
         : "Changes requested. The task is back in progress.");
     } catch (reason) {
       await failedWrite(reason, "Could not confirm the decision. Check the latest review before retrying.");
@@ -188,7 +192,7 @@ export function useTaskSubmissionWorkflow(task: Task, onChanged: () => Promise<n
       await uploadSubmissionAttachment(task.id, latest.id, retryFile);
       if (!mounted.current) return;
       setPendingUpload(undefined);
-      await confirmWrite(`File attached to revision ${latest.revisionNumber}.`);
+      await confirmWrite(translate(documentLanguage(), "workflowFeedback", "revisionFileAdded", { revision: latest.revisionNumber }));
     } catch (reason) {
       if (mounted.current) setPendingUpload({ submission: latest, file: retryFile,
         reason: errorMessage(reason, "Could not confirm the file upload. Check the connection and try again.") });

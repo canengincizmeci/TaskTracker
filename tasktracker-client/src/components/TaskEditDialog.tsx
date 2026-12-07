@@ -1,22 +1,26 @@
+import { uiText, useUiText } from "../i18n/uiText";
 import { useId, useRef, useState, type FormEvent, type ReactNode, type RefObject } from "react";
 import { isAxiosError } from "axios";
 import { updateTask } from "../api/taskService";
 import { errorMessage } from "../api/errorMessage";
 import type { Task } from "../types/task";
-import { localCalendarDate, maxTaskCategoryLength } from "../utils/localCalendarDate";
+import { localCalendarDate } from "../utils/localCalendarDate";
+import CharacterCount from "./CharacterCount";
+import { normalizeText, validText } from "../validation/text";
 import { useModalFocus } from "../hooks/useModalFocus";
 
 export function TaskDialog({ title, children, busy, onClose, opener, fallback }: {
   title: string; children: ReactNode; busy?: boolean; onClose: () => void; opener?: RefObject<HTMLElement | null>;
   fallback?: RefObject<HTMLElement | null>;
 }) {
+  const ui = useUiText();
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
   useModalFocus(ref, opener, fallback);
   return <dialog className="tw-dialog" ref={ref} aria-labelledby={titleId}
     onCancel={event => { event.preventDefault(); if (!busy) onClose(); }}>
     <div className="tw-edit-dialog-head"><h2 id={titleId}>{title}</h2>
-      <button type="button" className="tw-control tw-icon-button" aria-label="Close dialog" disabled={busy}
+      <button type="button" className="tw-control tw-icon-button" aria-label={ui("common.closeDialog")} disabled={busy}
         onClick={onClose}><span aria-hidden="true">×</span></button></div>
     {children}
   </dialog>;
@@ -33,6 +37,7 @@ export default function TaskEditDialog({ task, onClose, onSaved, refreshTask, op
   task: Task; onClose: () => void; onSaved: () => Promise<void>; refreshTask: () => Promise<number | undefined>;
   opener: RefObject<HTMLElement | null>;
 }) {
+  const ui = useUiText();
   const [initial] = useState(() => taskFields(task));
   const [draft, setDraft] = useState(initial);
   const [busy, setBusy] = useState(false);
@@ -48,15 +53,15 @@ export default function TaskEditDialog({ task, onClose, onSaved, refreshTask, op
     event.preventDefault();
     if (!task.canEdit || sending.current || needsRefresh) return;
     const merged = { ...latest };
-    for (const key of changed) merged[key] = draft[key].trim();
-    if (merged.title.length < 3 || merged.description.length < 5 || !merged.category) {
-      setError("Enter a title of at least 3 characters, a description of at least 5, and a category."); return;
+    for (const key of changed) merged[key] = normalizeText(draft[key]);
+    if (!validText(merged.title, "taskTitle") || !validText(merged.description, "taskDescription")) {
+      setError(uiText("feedback.taskEditFields")); return;
     }
-    if (merged.category.length > maxTaskCategoryLength) {
-      setError("Category must contain at most 150 characters."); return;
+    if (!validText(merged.category, "taskCategory")) {
+      setError(uiText("feedback.categoryLength")); return;
     }
     if (merged.dueDate && merged.dueDate !== latest.dueDate && merged.dueDate < localCalendarDate()) {
-      setError("Choose today or a future due date."); return;
+      setError(uiText("feedback.dueDate")); return;
     }
     sending.current = true; setBusy(true); setError("");
     try {
@@ -64,10 +69,10 @@ export default function TaskEditDialog({ task, onClose, onSaved, refreshTask, op
       await onSaved();
     } catch (reason) {
       if (isAxiosError(reason) && reason.response?.status === 409) {
-        setError("The task changed while you were editing. Check the latest values before saving.");
+        setError(uiText("feedback.taskEditStale"));
         try { await refreshTask(); } catch { setNeedsRefresh(true); }
       } else {
-        setError(errorMessage(reason, "Could not save task details."));
+        setError(errorMessage(reason, uiText("feedback.taskSaveFailed")));
         void refreshTask().catch(() => undefined);
       }
     } finally { sending.current = false; setBusy(false); }
@@ -75,28 +80,32 @@ export default function TaskEditDialog({ task, onClose, onSaved, refreshTask, op
   const change = (key: typeof fields[number], value: string) => {
     setDraft(previous => ({ ...previous, [key]: value })); setError("");
   };
-  return <TaskDialog title="Edit task" busy={busy} onClose={onClose} opener={opener}>
+  return <TaskDialog title={ui("tasks.edit")} busy={busy} onClose={onClose} opener={opener}>
     <form className="tw-edit-form" onSubmit={save}>
       <fieldset disabled={busy || !task.canEdit}>
-        <label>Title<input required minLength={3} maxLength={100} value={draft.title} onChange={e => change("title", e.target.value)} /></label>
-        <label>Description<textarea required minLength={5} maxLength={1000} rows={5} value={draft.description}
-          onChange={e => change("description", e.target.value)} /></label>
-        <label>Category<input required maxLength={maxTaskCategoryLength} value={draft.category} onChange={e => change("category", e.target.value)} /></label>
-        <div className="tw-edit-pair"><label>Priority<select value={draft.priority} onChange={e => change("priority", e.target.value)}>
-          {["Low", "Medium", "High", "Critical"].map(value => <option key={value}>{value}</option>)}
+        <label>{ui("common.title")}<CharacterCount field="taskTitle" value={draft.title}>
+          <input required value={draft.title} onChange={e => change("title", e.target.value)} />
+        </CharacterCount></label>
+        <label>{ui("common.description")}<CharacterCount field="taskDescription" value={draft.description}>
+          <textarea required rows={5} value={draft.description} onChange={e => change("description", e.target.value)} />
+        </CharacterCount></label>
+        <label>{ui("common.category")}<CharacterCount field="taskCategory" value={draft.category}>
+          <input required value={draft.category} onChange={e => change("category", e.target.value)} />
+        </CharacterCount></label>
+        <div className="tw-edit-pair"><label>{ui("common.priority")}<select value={draft.priority} onChange={e => change("priority", e.target.value)}>
+          {(["Low", "Medium", "High", "Critical"] as const).map(value => <option key={value} value={value}>{ui(`priority.${value}`)}</option>)}
         </select></label>
-          <label>Due date<input type="date" value={draft.dueDate}
+          <label>{ui("common.date")}<input type="date" value={draft.dueDate}
             min={draft.dueDate === latest.dueDate && latest.dueDate < localCalendarDate() ? undefined : localCalendarDate()}
             onChange={e => change("dueDate", e.target.value)} /></label></div>
       </fieldset>
-      {conflicts.length > 0 && <div className="tw-notice" role="status">Saving will replace these updated values.
-        <dl>{conflicts.map(key => <div key={key}><dt>{names[key]}</dt><dd>{latest[key] || "None"}</dd></div>)}</dl></div>}
-      {!task.canEdit && <p className="tw-notice" role="status">This task can no longer be edited. You can still copy your draft.</p>}
+      {conflicts.length > 0 && <div className="tw-notice" role="status">{ui("tasks.overwrite")}        <dl>{conflicts.map(key => <div key={key}><dt>{names[key]}</dt><dd>{latest[key] || "None"}</dd></div>)}</dl></div>}
+      {!task.canEdit && <p className="tw-notice" role="status">{ui("tasks.readonlyDraft")}</p>}
       {error && <p className="tw-notice tw-notice--error" role="alert">{error}</p>}
-      <div className="tw-dialog-actions"><button type="button" className="tw-control" disabled={busy} onClick={onClose}>Cancel</button>
-        {needsRefresh ? <button type="button" className="tw-control" onClick={() => void refreshTask().then(() => setNeedsRefresh(false)).catch(() => setError("Could not refresh. Try again."))}>Reload latest values</button> :
+      <div className="tw-dialog-actions"><button type="button" className="tw-control" disabled={busy} onClick={onClose}>{ui("common.cancel")}</button>
+        {needsRefresh ? <button type="button" className="tw-control" onClick={() => void refreshTask().then(() => setNeedsRefresh(false)).catch(() => setError(uiText("feedback.refreshFailed")))}>{ui("tasks.reloadLatest")}</button> :
           <button type="submit" className="tw-control tw-control--primary" disabled={busy || !changed.length || !task.canEdit}>
-            {busy ? "Saving…" : conflicts.length ? "Save my changes" : "Save changes"}</button>}</div>
+            {busy ? ui("common.saving") : conflicts.length ? ui("tasks.saveMyChanges") : ui("subtasks.saveChanges")}</button>}</div>
     </form>
   </TaskDialog>;
 }

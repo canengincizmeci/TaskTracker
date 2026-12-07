@@ -20,6 +20,7 @@ export interface Task {
     grantedAt: string | null;
     revokedAt: string | null;
     policyVersion: string | null;
+    currentPolicyVersion?: string;
   } | null;
   collaborativeMlConsent?: { granted: boolean; currentPolicyVersion: string } | null;
   isOwner?: boolean;

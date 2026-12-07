@@ -1,17 +1,26 @@
+import CharacterCount from "./CharacterCount";
+import { normalizeText, validText } from "../validation/text";
+import { formatDate } from "../i18n/format";
+import { useLocale, useTranslation } from "../i18n/localeContext";
+import { uiText, useUiText } from "../i18n/uiText";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type MouseEvent } from "react";
 import { isAxiosError } from "axios";
 import { errorMessage } from "../api/errorMessage";
-import { assignSubTask, deleteSubTask, downloadSubTaskFile, reviewSubTask, submitSubTask, subTaskAction,
+import { assignSubTask, deleteSubTask, downloadSubTaskFile, reviewSubTask, setSubTaskAssignments, submitSubTask, subTaskAction,
   updateSubTask } from "../api/subTaskService";
 import { subTaskMutationError, subTaskResponseStatus, useSubTaskDetails } from "../hooks/useSubTasks";
-import type { SubTask, SubTaskFields } from "../types/subTask";
+import { useTaskConversation } from "../hooks/useTaskConversation";
+import type { SubTask, SubTaskFields, SubTaskParticipant, SubTaskSubmission } from "../types/subTask";
 import type { Task } from "../types/task";
 import type { TaskAttachment } from "../types/taskAttachment";
 import type { DiscussionAttachmentSettings } from "../types/taskCollaboration";
-import { taskStatusLabel } from "../utils/taskDisplay";
-import { SubTaskAssigneeDialog, SubTaskConfirmation, SubTaskFieldsDialog, type SubTaskDialogState } from "./SubTaskDialogs";
+import { useTaskStatusLabel } from "../utils/taskDisplay";
+import { SubTaskConfirmation, SubTaskFieldsDialog, SubTaskParticipantsDialog,
+  type SubTaskDialogState } from "./SubTaskDialogs";
 import SubTaskHistory, { SubTaskRevision } from "./SubTaskHistory";
+import SubTaskParticipationConsentSection from "./SubTaskParticipationConsentSection";
 import { DiscussionFilePicker, type SelectedDiscussionFile } from "./TaskFileControls";
+import { Avatar } from "./TaskPeopleViews";
 
 const dialogCapability = {
   edit: "canEdit", assign: "canAssign", delete: "canDelete", cancel: "canCancel", approve: "canReview",
@@ -28,31 +37,71 @@ function newDeliveryId() {
 }
 
 export function SubTaskMetadata({ item }: { item: SubTask }) {
+  const t = useTranslation("subtasks");
+  const { language } = useLocale();
+  const ui = useUiText();
+  const taskStatusLabel = useTaskStatusLabel();
   return <div className="st-meta">
     <span className={`tw-status tw-status--${item.status.toLowerCase()}`}>{taskStatusLabel(item.status)}</span>
-    <span>{item.assigneeUserName || (item.assigneeUserId == null ? "Unassigned" : "Assigned")}</span>
-    <span>{item.priority} priority</span>
-    {item.dueDate ? <time dateTime={item.dueDate}>Due {new Date(item.dueDate + "T00:00:00").toLocaleDateString(undefined,
-      { dateStyle: "medium" })}</time> : <span>No due date</span>}
+    {item.participants?.length ? <span className="st-assignee-avatars"
+      role="img" aria-label={item.participants.map(person => person.userName).join(", ")}
+      title={item.participants.map(person => person.userName).join(", ")}>
+      {item.participants.slice(0, 3).map(person => <Avatar key={person.assignmentId} name={person.userName} />)}
+      {item.participants.length > 3 && <span>+{item.participants.length - 3}</span>}
+    </span> : <span>{item.assigneeUserName || (item.assigneeUserId == null ? ui("tasks.optionUnassigned") : ui("feedback.childAssignmentPresent"))}</span>}
+    <span>{t("priority", { priority: ui(`priority.${item.priority}`) })}</span>
+    {item.dueDate ? <time dateTime={item.dueDate}>{ui("common.due")} {formatDate(item.dueDate, { dateStyle: "medium" }, language)}</time> : <span>{ui("tasks.noDeadline")}</span>}
   </div>;
 }
 
-export default function SubTaskDetail({ task, id, panelId, refreshKey, rosterRevision, parentLocked, active, disabled: parentBusy,
+function ParticipantProgress({ participants, submissions }: {
+  participants: SubTaskParticipant[];
+  submissions: SubTaskSubmission[];
+}) {
+  const ui = useUiText();
+  const taskStatusLabel = useTaskStatusLabel();
+  const t = useTranslation("subtasks");
+  const rows = participants.map(person => {
+    const latest = submissions.find(submission => submission.id === person.latestSubmissionId);
+    const approved = person.status === "Completed" && latest?.review?.decision === "Approved";
+    const status = approved ? ui("subtasks.approvedBadge") : person.needsRevision ? ui("subtasks.needsRevision") :
+      person.status === "InReview" ? ui("subtasks.submittedReview") : taskStatusLabel(person.status);
+    return { person, status, approved };
+  });
+  return <section className="st-participants" aria-label={ui("subtasks.progress")}>
+    {rows.length > 1 && <p className="st-participant-count">
+      {t("approved", { approved: rows.filter(row => row.approved).length, total: rows.length })}
+    </p>}
+    <ul>
+      {rows.map(({ person, status, approved }) => <li key={person.assignmentId}>
+        <span>{person.userName}</span>
+        <span className={approved ? "tw-status tw-status--completed" : "st-muted"}>{status}</span>
+      </li>)}
+    </ul>
+  </section>;
+}
+
+export default function SubTaskDetail({ task, id, reviewSubmissionId, panelId, refreshKey, rosterRevision, parentLocked, active, disabled: parentBusy,
   draft, setDraft, selectedFiles, setSelectedFiles, feedbackFor, saveFeedback, reload, refreshParent, onClose, onDeleted }: {
-  task: Task; id: number; panelId: string; refreshKey: string; rosterRevision: number; parentLocked: boolean; disabled: boolean;
+  task: Task; id: number; reviewSubmissionId?: number; panelId: string; refreshKey: string; rosterRevision: number; parentLocked: boolean; disabled: boolean;
   active: boolean; draft: string; setDraft: (value: string) => void;
   selectedFiles: SelectedDiscussionFile[]; setSelectedFiles: (value: SelectedDiscussionFile[]) => void;
   feedbackFor: (submissionId: number) => string; saveFeedback: (submissionId: number, value: string) => void;
   reload: () => void; refreshParent: () => Promise<unknown>;
   onClose: () => void; onDeleted: () => void;
 }) {
+  const feedback = useTranslation("workflowFeedback");
+  const revisionText = useTranslation("subtasks");
+  const ui = useUiText();
   const details = useSubTaskDetails(task.id, id, refreshKey, reload);
+  const { currentUserId } = useTaskConversation();
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState<number>();
   const [retryId, setRetryId] = useState<string>();
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
-  const [dialog, setDialog] = useState<{ mode: Dialog; item: SubTask; invalidated?: boolean }>();
+  const [dialog, setDialog] = useState<{ mode: Dialog; item: SubTask; submissionId?: number; invalidated?: boolean }>();
+  const [selectedSubmissionId, setSelectedSubmissionId] = useState(reviewSubmissionId);
   const doing = useRef(false);
   const sending = useRef<AbortController | null>(null);
   const focused = useRef(false);
@@ -63,8 +112,15 @@ export default function SubTaskDetail({ task, id, panelId, refreshKey, rosterRev
   const item = details.data?.item;
   const capabilities = parentLocked ? null : item?.capabilities;
   const disabled = !active || parentBusy || busy || details.loading || Boolean(details.error);
-  const current = details.data?.submissions.find(submission => submission.id === item?.currentSubmissionId && !submission.review);
-  const latest = details.data?.submissions[0];
+  const ownAssignment = item?.participants?.find(person => person.userId === currentUserId);
+  const pendingIds = item?.participants?.length
+    ? item.participants.filter(person => item.status === "InReview" && person.status === "InReview" &&
+      (capabilities?.canReview || person === ownAssignment)).map(person => person.latestSubmissionId)
+    : [item?.currentSubmissionId];
+  const pending = details.data?.submissions.filter(submission => pendingIds.includes(submission.id) && !submission.review) ?? [];
+  const current = pending.find(submission => submission.id === selectedSubmissionId) ?? pending[0];
+  const latest = ownAssignment ? details.data?.submissions.find(submission => submission.id === ownAssignment.latestSubmissionId)
+    : details.data?.submissions[0];
   const visibleRevision = current ?? (latest?.review ? latest : undefined);
   const message = current ? feedbackFor(current.id) : "";
   const files = details.data?.files;
@@ -77,7 +133,7 @@ export default function SubTaskDetail({ task, id, panelId, refreshKey, rosterRev
     maxTotalBytes: files?.maxTotalBytes ?? 40 * 1024 * 1024,
   };
   const canSubmitDelivery = Boolean(capabilities?.canSubmit) &&
-    Boolean(draft.trim() || selectedFiles.length > 0) &&
+    validText(draft, "submission", selectedFiles.length === 0) &&
     (selectedFiles.length === 0 || uploadSettings.uploadsEnabled || Boolean(retryId));
 
   useLayoutEffect(() => {
@@ -92,7 +148,7 @@ export default function SubTaskDetail({ task, id, panelId, refreshKey, rosterRev
   function openDialog(mode: Dialog, event: MouseEvent<HTMLButtonElement>) {
     if (!item || disabled || !capabilities?.[dialogCapability[mode]]) return;
     opener.current = event.currentTarget;
-    setError(""); setNotice(""); setDialog({ mode, item });
+    setError(""); setNotice(""); setDialog({ mode, item, submissionId: mode === "approve" ? current?.id : undefined });
   }
 
   async function perform(action: () => Promise<void>, success: string, after?: () => void) {
@@ -128,7 +184,7 @@ export default function SubTaskDetail({ task, id, panelId, refreshKey, rosterRev
     doing.current = true;
     setBusy(true); setProgress(undefined); setError(""); setNotice("");
     try {
-      await submitSubTask(item, deliveryId, draft.trim(), selectedFiles.map(entry => entry.file), request.signal, percent => {
+      await submitSubTask(item, deliveryId, normalizeText(draft), selectedFiles.map(entry => entry.file), request.signal, percent => {
         if (!request.signal.aborted) setProgress(percent);
       });
       if (request.signal.aborted) return;
@@ -136,7 +192,7 @@ export default function SubTaskDetail({ task, id, panelId, refreshKey, rosterRev
       setDraft("");
       setSelectedFiles([]);
       setRetryId(undefined);
-      setNotice(hadFiles ? "Subtask delivery and attachments submitted." : "Subtask work submitted.");
+      setNotice(hadFiles ? uiText("feedback.childWithFiles") : uiText("feedback.childSubmitted"));
       reload();
       if (article.current?.contains(document.activeElement)) heading.current?.focus({ preventScroll: true });
     } catch (failure) {
@@ -147,18 +203,18 @@ export default function SubTaskDetail({ task, id, panelId, refreshKey, rosterRev
       const knownUnavailable = code === "subtask_upload_unavailable" || code === "file_scan_unavailable";
       if (!response || (status != null && status >= 500 && !knownUnavailable)) {
         setRetryId(deliveryId);
-        setError("Delivery could not be confirmed. Submit for review again to recover it without submitting twice.");
+        setError(uiText("feedback.childUncertain"));
         reload();
         details.reload();
         void refreshParent().catch(() => undefined);
       } else if (status === 413) {
-        setError(errorMessage(failure, "The attachments exceed the upload size limit."));
+        setError(errorMessage(failure, uiText("feedback.filesTooLarge")));
       } else if (status === 400 || status === 503) {
-        setError(errorMessage(failure, "Could not submit the subtask delivery."));
+        setError(errorMessage(failure, uiText("feedback.childSubmitFailed")));
       } else {
         setRetryId(undefined);
         setError(code === "delivery_conflict"
-          ? errorMessage(failure, "This delivery identifier was already used for a different submission.")
+          ? errorMessage(failure, uiText("feedback.childRetries"))
           : subTaskMutationError(failure));
         if (status === 409 || status === 403 || status === 404) {
           reload();
@@ -174,52 +230,55 @@ export default function SubTaskDetail({ task, id, panelId, refreshKey, rosterRev
   }
 
   const staleDialog = dialog && (dialog.invalidated || !item || item.version !== dialog.item.version ||
-    item.currentSubmissionId !== dialog.item.currentSubmissionId);
+    (dialog.submissionId != null && current?.id !== dialog.submissionId));
   const dialogState: SubTaskDialogState | undefined = (active && dialog) ? {
     busy, blocked: disabled || Boolean(staleDialog) || !capabilities?.[dialogCapability[dialog.mode]] ||
-      (dialog.mode === "approve" && (!current || !evidenceCurrent)),
-    error: error || (staleDialog ? "The subtask changed. Close and reopen this dialog to use its latest state." :
-      !details.loading && !capabilities?.[dialogCapability[dialog.mode]] ? "This action is no longer available." : ""),
+      (dialog.mode === "approve" && (!current || !evidenceCurrent || !validText(message, "reviewFeedback"))),
+    error: error || (staleDialog ? ui("feedback.childDialogStale") :
+      !details.loading && !capabilities?.[dialogCapability[dialog.mode]] ? ui("feedback.childActionUnavailable") : ""),
     onClose: () => { setDialog(undefined); setError(""); },
     opener, fallback: heading,
   } : undefined;
   function saveFields(fields: SubTaskFields) {
-    if (dialog && !dialogState?.blocked) void perform(() => updateSubTask(dialog.item, fields), "Subtask updated.");
+    if (dialog && !dialogState?.blocked) void perform(() => updateSubTask(dialog.item, fields), uiText("feedback.childUpdated"));
   }
 
   return <article ref={article} id={panelId} className="st-detail" aria-labelledby={label}>
     <div className="st-heading">
-      <h3 ref={heading} id={label} tabIndex={-1}>{item?.title ?? "Subtask details"}</h3>
-      <button type="button" className="tw-control" onClick={onClose}>Close details</button>
+      <h3 ref={heading} id={label} tabIndex={-1}>{item?.title ?? ui("feedback.childDetails")}</h3>
+      <button type="button" className="tw-control" onClick={onClose}>{ui("subtasks.closeDetail")}</button>
     </div>
     {notice && <p className="tw-notice" role="status">{notice}</p>}
     {error && !dialog && <p className="tw-notice tw-notice--error" role="alert">{error}</p>}
-    {details.loading && <p className="st-muted" role="status">{item ? "Refreshing subtask…" : "Loading subtask…"}</p>}
+    {details.loading && <p className="st-muted" role="status">{item ? ui("feedback.childRefreshing") : ui("feedback.childLoading")}</p>}
     {details.error && <p className="tw-notice tw-notice--error" role="alert">{details.error}
-      <button type="button" className="tw-inline-action" onClick={() => { reload(); details.reload(); }}>Reload subtask</button></p>}
+      <button type="button" className="tw-inline-action" onClick={() => { reload(); details.reload(); }}>{ui("subtasks.reload")}</button></p>}
     {item && details.data && <>
       <SubTaskMetadata item={item} />
+      {item.participants && item.participants.length > 0 &&
+        <ParticipantProgress participants={item.participants} submissions={details.data.submissions} />}
       <p className="st-description">{item.description}</p>
       {capabilities && <div className="st-actions">
         {capabilities.canStart && <button type="button" className="tw-control tw-control--primary" disabled={disabled}
-          onClick={() => void perform(() => subTaskAction(item, "start"), "Subtask started.")}>Start subtask</button>}
+          onClick={() => void perform(() => subTaskAction(item, "start"), uiText("feedback.childStarted"))}>{ui("subtasks.start")}</button>}
         {capabilities.canComplete && <button type="button" className="tw-control tw-control--primary" disabled={disabled}
-          onClick={() => void perform(() => subTaskAction(item, "complete"), "Subtask completed.")}>Complete subtask</button>}
+          onClick={() => void perform(() => subTaskAction(item, "complete"), uiText("feedback.childCompleted"))}>{ui("subtasks.complete")}</button>}
         {capabilities.canReopen && <button type="button" className="tw-control tw-control--primary" disabled={disabled}
-          onClick={() => void perform(() => subTaskAction(item, "reopen"), "Subtask reopened.")}>Reopen subtask</button>}
+          onClick={() => void perform(() => subTaskAction(item, "reopen"), uiText("feedback.childReopened"))}>{ui("subtasks.reopen")}</button>}
         {capabilities.canEdit && <button type="button" className="tw-control" disabled={disabled}
-          onClick={event => openDialog("edit", event)}>Edit subtask</button>}
+          onClick={event => openDialog("edit", event)}>{ui("subtasks.edit")}</button>}
         {capabilities.canAssign && <button type="button" className="tw-control" disabled={disabled}
-          onClick={event => openDialog("assign", event)}>{item.assigneeUserId == null ? "Assign subtask" : "Change assignee"}</button>}
+          onClick={event => openDialog("assign", event)}>{item.participants ? ui("subtasks.manage") :
+            item.assigneeUserId == null ? ui("feedback.childAssign") : ui("feedback.childChangeAssignee")}</button>}
         {capabilities.canCancel && <button type="button" className="tw-control" disabled={disabled}
-          onClick={event => openDialog("cancel", event)}>Cancel subtask</button>}
+          onClick={event => openDialog("cancel", event)}>{ui("subtasks.cancel")}</button>}
         {capabilities.canDelete && <button type="button" className="tw-control" disabled={disabled}
-          onClick={event => openDialog("delete", event)}>Delete subtask</button>}
+          onClick={event => openDialog("delete", event)}>{ui("subtasks.delete")}</button>}
       </div>}
       {capabilities?.canSubmit && <form className="wf-form st-delivery" onSubmit={submitDelivery}>
-        <label>Subtask work summary<textarea rows={4} maxLength={10000} disabled={disabled}
-          placeholder="Describe what you completed or attach delivery files…"
-          value={draft} onChange={event => { setDraft(event.target.value); setRetryId(undefined); setError(""); setNotice(""); }} /></label>
+        <label>{ui("subtasks.summary")}<CharacterCount field="submission" value={draft}><textarea rows={4} disabled={disabled}
+          placeholder={ui("subtasks.summaryHint")}
+          value={draft} onChange={event => { setDraft(event.target.value); setRetryId(undefined); setError(""); setNotice(""); }} /></CharacterCount></label>
         <div className="tc-composer-tools">
           <div className="tc-discussion-picker">
             {(uploadSettings.uploadsEnabled || selectedFiles.length > 0) && <DiscussionFilePicker
@@ -227,67 +286,95 @@ export default function SubTaskDetail({ task, id, panelId, refreshKey, rosterRev
               settings={uploadSettings}
               disabled={disabled}
               onChange={next => { setSelectedFiles(next); setRetryId(undefined); setError(""); setNotice(""); }} />}
-            {files && !uploadSettings.uploadsEnabled && <p className="st-muted">Subtask delivery file uploads are unavailable.</p>}
+            {files && !uploadSettings.uploadsEnabled && <p className="st-muted">{ui("subtasks.uploadUnavailable")}</p>}
           </div>
           <div className="st-actions"><button type="submit" className="tw-control tw-control--primary"
-            disabled={disabled || !canSubmitDelivery}>{busy ? "Submitting…" : "Submit for review"}</button></div>
+            disabled={disabled || !canSubmitDelivery}>{busy ? uiText("deliveryFeedback.submitting") : ui("subtasks.submit")}</button></div>
         </div>
         {busy && selectedFiles.length > 0 && <div className="tc-upload-progress">
-          <progress value={progress} max={100} aria-label="Attachment upload progress" />
-          <span role="status">{progress === 100 ? "Checking files and saving submission…" :
-            progress == null ? "Uploading attachments…" : `Uploading attachments… ${progress}%`}</span>
+          <progress value={progress} max={100} aria-label={ui("files.uploadProgress")} />
+          <span role="status">{progress === 100 ? ui("feedback.uploadChecking") :
+            progress == null ? ui("feedback.uploading") : feedback("uploadProgress", { progress })}</span>
         </div>}
       </form>}
       {(draft || selectedFiles.length > 0) && !capabilities?.canSubmit && <details className="st-draft">
-        <summary>Unsent subtask draft</summary>
+        <summary>{ui("subtasks.draft")}</summary>
         {draft && <p className="st-description">{draft}</p>}
         {selectedFiles.length > 0 && <p className="st-muted">{selectedFiles.map(entry => entry.file.name).join(", ")}</p>}
       </details>}
-      {capabilities?.canReview && !current && !details.loading && <p className="tw-notice" role="status">
-        The current revision could not be confirmed.
-        <button type="button" className="tw-inline-action" onClick={() => { reload(); details.reload(); }}>Reload subtask</button></p>}
-      {visibleRevision && <section className="st-delivery" aria-label="Latest subtask submission">
-        <h4>{current ? capabilities?.canReview ? "Review revision" : "Awaiting review · Revision" :
-          visibleRevision.review?.decision === "Approved" ? "Approved revision" : "Changes requested · Revision"} {visibleRevision.revisionNumber}</h4>
+      {capabilities?.canReview && !current && !details.loading && <p className="tw-notice" role="status">{ui("subtasks.revisionError")}        <button type="button" className="tw-inline-action" onClick={() => { reload(); details.reload(); }}>{ui("subtasks.reload")}</button></p>}
+      {capabilities?.canReview && current && pending.length > 1 && <label>{ui("subtasks.reviewChoice")}        <select value={current.id} disabled={disabled} onChange={event => setSelectedSubmissionId(Number(event.target.value))}>
+          {pending.map(submission => <option key={submission.id} value={submission.id}>
+            {submission.submittedByUserName} · {revisionText("revision", { revision: submission.participantRevision ?? submission.revisionNumber })}
+          </option>)}
+        </select>
+      </label>}
+      {visibleRevision && <section className="st-delivery" aria-label={ui("subtasks.latest")}>
+        <h4>{feedback(current ? capabilities?.canReview ? "reviewRevision" : "awaitingRevision" :
+          visibleRevision.review?.decision === "Approved" ? "approvedRevision" : "requestedRevision",
+          { revision: visibleRevision.participantRevision ?? visibleRevision.revisionNumber })}</h4>
         <SubTaskRevision item={visibleRevision} files={files?.files ?? []} download={download} />
-        {capabilities?.canReview && !evidenceCurrent && !details.loading && <p className="tw-notice" role="status">
-          The delivery files changed. <button type="button" className="tw-inline-action" onClick={() => { reload(); details.reload(); }}>Reload revision</button></p>}
+        {capabilities?.canReview && !evidenceCurrent && !details.loading && <p className="tw-notice" role="status">{ui("subtasks.filesChanged")} <button type="button" className="tw-inline-action" onClick={() => { reload(); details.reload(); }}>{ui("subtasks.reloadRevision")}</button></p>}
         {capabilities?.canReview && current && <form className="wf-form" onSubmit={event => {
           event.preventDefault();
-          if (message.trim() && evidenceCurrent) void perform(() => reviewSubTask(item, "ChangesRequested", message),
-            "Changes requested.", () => saveFeedback(current.id, ""));
+          if (validText(message, "reviewFeedback", true) && evidenceCurrent) void perform(() => reviewSubTask(item, current.id, "ChangesRequested", normalizeText(message)),
+            ui("feedback.childRevisionRequested"), () => saveFeedback(current.id, ""));
         }}>
-          <label>Subtask review feedback<textarea rows={3} maxLength={5000} disabled={disabled}
-            value={message} onChange={event => saveFeedback(current.id, event.target.value)} /></label>
+          <label>{ui("subtasks.feedback")}<CharacterCount field="reviewFeedback" value={message}><textarea rows={3} disabled={disabled}
+            value={message} onChange={event => saveFeedback(current.id, event.target.value)} /></CharacterCount></label>
           <div className="st-actions">
-            <button type="button" className="tw-control tw-control--primary" disabled={disabled || !evidenceCurrent}
-              onClick={event => openDialog("approve", event)}>Approve subtask</button>
-            <button type="submit" className="tw-control" disabled={disabled || !evidenceCurrent || !message.trim()}>Request changes</button>
+            <button type="button" className="tw-control tw-control--primary" disabled={disabled || !evidenceCurrent || !validText(message, "reviewFeedback")}
+              onClick={event => openDialog("approve", event)}>{ui("subtasks.approve")}</button>
+            <button type="submit" className="tw-control" disabled={disabled || !evidenceCurrent || !validText(message, "reviewFeedback", true)}>{ui("subtasks.changes")}</button>
           </div>
         </form>}
       </section>}
+      <SubTaskParticipationConsentSection
+        taskId={task.id}
+        subTask={item}
+        currentUserId={currentUserId}
+        refreshKey={refreshKey}
+        disabled={disabled}
+        onConsentChanged={() => {
+          reload();
+          details.reload();
+          void refreshParent().catch(() => undefined);
+        }}
+      />
       <SubTaskHistory submissions={details.data.submissions} activities={details.data.activities}
         files={files?.files ?? []} download={download} />
     </>}
     {dialog?.mode === "edit" && dialogState && <SubTaskFieldsDialog item={dialog.item} state={dialogState} onSave={saveFields} />}
-    {dialog?.mode === "assign" && dialogState && <SubTaskAssigneeDialog task={task} item={dialog.item} state={dialogState}
-      revision={`${refreshKey}:${rosterRevision}`} onSave={userId => {
-        if (!dialogState.blocked) void perform(() => userId == null ? subTaskAction(dialog.item, "unassign") :
-          assignSubTask(dialog.item, userId), userId == null ? "Subtask unassigned." : "Subtask assigned.");
+    {dialog?.mode === "assign" && dialogState && <SubTaskParticipantsDialog
+      task={task} item={dialog.item} state={dialogState} revision={`${refreshKey}:${rosterRevision}`}
+      onSave={(ids, reason) => {
+        if (dialogState.blocked) return;
+        if (dialog.item.participants) {
+          void perform(() => setSubTaskAssignments(dialog.item, ids, reason), uiText("feedback.childAssignmentsUpdated"));
+        } else {
+          const [userId] = ids;
+          void perform(() => userId == null ? subTaskAction(dialog.item, "unassign", reason) :
+            assignSubTask(dialog.item, userId, reason), userId == null ? ui("feedback.childUnassigned") : ui("feedback.childAssigned"));
+        }
       }} />}
     {dialog?.mode === "cancel" && dialogState && <SubTaskConfirmation state={dialogState}
-      title="Cancel this subtask?" explanation="Work will stop. You can reopen this subtask later."
-      label="Cancel subtask" danger onConfirm={() => void perform(() => subTaskAction(dialog.item, "cancel"), "Subtask cancelled.")} />}
+      title={ui("subtasks.cancelConfirm")} explanation={ui("feedback.childCancelHint")}
+      label={ui("subtasks.cancel")} danger onConfirm={() => void perform(() => subTaskAction(dialog.item, "cancel"), uiText("feedback.childCancelled"))} />}
     {dialog?.mode === "delete" && dialogState && <SubTaskConfirmation state={dialogState}
-      title="Delete this subtask?" explanation="This subtask and its history will be hidden from the task workspace."
-      label="Delete subtask" danger onConfirm={() => void perform(() => deleteSubTask(dialog.item), "Subtask deleted.", () => {
+      title={ui("subtasks.deleteConfirm")} explanation={ui("feedback.childDeleteHint")}
+      label={ui("subtasks.delete")} danger onConfirm={() => void perform(() => deleteSubTask(dialog.item), uiText("feedback.childDeleted"), () => {
         if (article.current?.isConnected) onDeleted();
       })} />}
     {dialog?.mode === "approve" && dialogState && <SubTaskConfirmation state={dialogState}
-      title="Approve this subtask submission?" explanation="This completes the subtask. The parent task keeps its current status."
-      label="Confirm approval" onConfirm={() => void perform(() => reviewSubTask(dialog.item, "Approved", message),
-        "Subtask approved and completed.", () => {
-          if (dialog.item.currentSubmissionId != null) saveFeedback(dialog.item.currentSubmissionId, "");
-        })} />}
+      title={ui("subtasks.approveConfirm")} explanation={(dialog.item.participants?.length ?? 0) > 1
+        ? ui("feedback.approveParticipant")
+        : ui("feedback.approveChild")}
+      label={ui("subtasks.confirmApproval")} onConfirm={() => {
+        const submissionId = dialog.submissionId;
+        if (submissionId != null) void perform(
+          () => reviewSubTask(dialog.item, submissionId, "Approved", normalizeText(feedbackFor(submissionId))),
+          (dialog.item.participants?.length ?? 0) > 1 ? ui("feedback.childApproved") : ui("feedback.childApprovedAndCompleted"),
+          () => saveFeedback(submissionId, ""));
+      }} />}
   </article>;
 }
