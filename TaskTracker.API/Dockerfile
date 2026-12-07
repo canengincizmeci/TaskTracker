@@ -63,7 +63,14 @@ USER $APP_UID
 
 ENTRYPOINT ["./efbundle"]
 
-FROM runtime-base AS runtime
+FROM build AS worker-build
+COPY TaskTracker.Messaging/ TaskTracker.Messaging/
+COPY TaskTracker.Messaging.Worker/ TaskTracker.Messaging.Worker/
+COPY TaskTracker.Analytics.Worker/ TaskTracker.Analytics.Worker/
+RUN dotnet publish TaskTracker.Messaging.Worker/TaskTracker.Messaging.Worker.csproj -c Release -o /app/messaging \
+    && dotnet publish TaskTracker.Analytics.Worker/TaskTracker.Analytics.Worker.csproj -c Release -o /app/analytics
+
+FROM runtime-base AS http-runtime
 
 RUN apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15 \
         update --error-on=any \
@@ -72,7 +79,18 @@ RUN apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=15 -o Acquire::https
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
+USER $APP_UID
 
+FROM http-runtime AS messaging
+COPY --from=worker-build /app/messaging .
+ENTRYPOINT ["dotnet", "TaskTracker.Messaging.Worker.dll"]
+
+FROM http-runtime AS analytics
+COPY --from=worker-build /app/analytics .
+ENTRYPOINT ["dotnet", "TaskTracker.Analytics.Worker.dll"]
+
+FROM http-runtime AS runtime
+USER root
 COPY --from=build /app/publish .
 RUN install -d -m 0700 -o "$APP_UID" /app/App_Data/task-files
 

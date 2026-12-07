@@ -60,6 +60,113 @@ services:
     logging: *bounded-logging
     restart: unless-stopped
 
+  rabbitmq:
+    image: ${TASKTRACKER_RABBITMQ_IMAGE:-rabbitmq:4.4.1-management}
+    hostname: tasktracker-rabbit
+    networks: [broker]
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+      - ./deploy/rabbitmq/10-tasktracker.conf:/etc/rabbitmq/conf.d/10-tasktracker.conf:ro
+      - type: bind
+        source: ${TASKTRACKER_RABBITMQ_DEFINITIONS_FILE:?Set a private RabbitMQ definitions file}
+        target: /run/tasktracker-rabbit/definitions.json
+        read_only: true
+        bind: { create_host_path: false }
+    healthcheck:
+      test: ["CMD-SHELL", "rabbitmq-diagnostics -q check_running && rabbitmq-diagnostics -q check_port_connectivity && rabbitmq-diagnostics -q check_local_alarms"]
+      interval: 15s
+      timeout: 10s
+      retries: 8
+      start_period: 30s
+    stop_grace_period: 60s
+    mem_limit: ${TASKTRACKER_RABBITMQ_MEMORY:-1g}
+    pids_limit: 384
+    security_opt: ["no-new-privileges:true"]
+    logging: *bounded-logging
+    restart: unless-stopped
+
+  messaging:
+    profiles: [workers]
+    build:
+      context: .
+      dockerfile: TaskTracker.API/Dockerfile
+      target: messaging
+      args: *dotnet-build-args
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      TASKTRACKER_SECRETS_DIRECTORY: /run/tasktracker-secrets
+      ClientApp__BaseUrl: "https://${TASKTRACKER_HOSTNAME:?Set the public hostname}"
+      RabbitMq__Host: rabbitmq
+      RabbitMq__Port: ${TASKTRACKER_RABBITMQ_PORT:-5672}
+      RabbitMq__UseTls: ${TASKTRACKER_RABBITMQ_USE_TLS:-false}
+      RabbitMq__VirtualHost: tasktracker_business
+      RabbitMq__Username: tasktracker_messaging
+      Smtp__Host: ${SMTP_HOST:?Set the SMTP endpoint}
+      Smtp__Port: ${SMTP_PORT:-587}
+      Smtp__FromEmail: ${SMTP_FROM_EMAIL:?Set the SMTP sender address}
+    volumes:
+      - type: bind
+        source: ${TASKTRACKER_MESSAGING_SECRETS_DIR:?Set a private Messaging Worker secrets directory}
+        target: /run/tasktracker-secrets
+        read_only: true
+        bind: { create_host_path: false }
+    networks: [database, broker, mail_egress]
+    depends_on:
+      api: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "http://127.0.0.1:9188/health/ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 8
+      start_period: 15s
+    stop_grace_period: 45s
+    read_only: true
+    tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 128
+    mem_limit: ${TASKTRACKER_MESSAGING_MEMORY:-512m}
+    logging: *bounded-logging
+    restart: unless-stopped
+
+  analytics:
+    profiles: [workers]
+    build:
+      context: .
+      dockerfile: TaskTracker.API/Dockerfile
+      target: analytics
+      args: *dotnet-build-args
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      TASKTRACKER_SECRETS_DIRECTORY: /run/tasktracker-secrets
+      AnalyticsWorker__DeliveredRetentionDays: ${TASKTRACKER_ANALYTICS_DELIVERED_RETENTION_DAYS:-0}
+      AnalyticsWorker__SuppressedRetentionDays: ${TASKTRACKER_ANALYTICS_SUPPRESSED_RETENTION_DAYS:-0}
+    volumes:
+      - type: bind
+        source: ${TASKTRACKER_ANALYTICS_SECRETS_DIR:?Set a private Analytics Worker secrets directory}
+        target: /run/tasktracker-secrets
+        read_only: true
+        bind: { create_host_path: false }
+    networks: [database]
+    depends_on:
+      api: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "http://127.0.0.1:9187/health/ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 8
+      start_period: 15s
+    stop_grace_period: 45s
+    read_only: true
+    tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 128
+    mem_limit: ${TASKTRACKER_ANALYTICS_MEMORY:-512m}
+    logging: *bounded-logging
+    restart: unless-stopped
+
   migrate:
     profiles: [migration]
     build:
@@ -120,7 +227,7 @@ services:
         target: /run/tasktracker-secrets
         read_only: true
         bind: { create_host_path: false }
-    networks: [edge, database, scanner]
+    networks: [edge, database, product_analytics_db, scanner, mail_egress]
     depends_on:
       db: { condition: service_healthy }
       clamav: { condition: service_healthy }
@@ -173,6 +280,108 @@ services:
     logging: *bounded-logging
     restart: unless-stopped
 
+  product-analytics-db:
+    build:
+      context: ./deploy/images
+      target: postgres
+      args:
+        POSTGRES_BASE_IMAGE: ${TASKTRACKER_POSTGRES_IMAGE:-postgres:16.16-trixie}
+        GOSU_BUILD_IMAGE: ${TASKTRACKER_GOSU_BUILD_IMAGE:-golang:1.27.4-alpine3.24}
+    environment:
+      POSTGRES_DB: ${PRODUCT_ANALYTICS_DB:-tasktracker_product_analytics}
+      POSTGRES_USER: ${PRODUCT_ANALYTICS_ADMIN_USER:-postgres}
+      POSTGRES_PASSWORD_FILE: /run/secrets/product_analytics_postgres_password
+    volumes:
+      - product_analytics_data:/var/lib/postgresql/data
+      - type: bind
+        source: ${TASKTRACKER_PRODUCT_ANALYTICS_DB_ADMIN_PASSWORD_FILE:?Set a private Product Analytics PostgreSQL bootstrap password file}
+        target: /run/secrets/product_analytics_postgres_password
+        read_only: true
+        bind: { create_host_path: false }
+    networks: [product_analytics_db]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
+    shm_size: 128m
+    mem_limit: ${TASKTRACKER_PRODUCT_ANALYTICS_DB_MEMORY:-1g}
+    pids_limit: 256
+    security_opt: ["no-new-privileges:true"]
+    logging: *bounded-logging
+    restart: unless-stopped
+
+  product-analytics-migrate:
+    profiles: [migration]
+    build:
+      context: .
+      dockerfile: TaskTracker.ProductAnalytics.Worker/Dockerfile
+      args: *dotnet-build-args
+    command: ["--migrate"]
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      TASKTRACKER_SECRETS_DIRECTORY: /run/tasktracker-secrets
+    volumes:
+      - type: bind
+        source: ${TASKTRACKER_PRODUCT_ANALYTICS_MIGRATION_SECRETS_DIR:?Set a private Product Analytics migration secrets directory}
+        target: /run/tasktracker-secrets
+        read_only: true
+        bind: { create_host_path: false }
+    networks: [product_analytics_db]
+    depends_on:
+      product-analytics-db: { condition: service_healthy }
+    read_only: true
+    tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 128
+    mem_limit: 256m
+    logging: *bounded-logging
+    restart: "no"
+
+  product-analytics-worker:
+    profiles: [workers]
+    build:
+      context: .
+      dockerfile: TaskTracker.ProductAnalytics.Worker/Dockerfile
+      args: *dotnet-build-args
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      TASKTRACKER_SECRETS_DIRECTORY: /run/tasktracker-secrets
+      RabbitMq__Host: rabbitmq
+      RabbitMq__Port: ${TASKTRACKER_RABBITMQ_PORT:-5672}
+      RabbitMq__UseTls: ${TASKTRACKER_RABBITMQ_USE_TLS:-false}
+      RabbitMq__VirtualHost: tasktracker_business
+      RabbitMq__Username: tasktracker_product_analytics
+      ProductAnalyticsWorker__RawRetentionDays: ${TASKTRACKER_PRODUCT_ANALYTICS_RAW_RETENTION_DAYS:-0}
+    volumes:
+      - type: bind
+        source: ${TASKTRACKER_PRODUCT_ANALYTICS_SECRETS_DIR:?Set a private Product Analytics Worker secrets directory}
+        target: /run/tasktracker-secrets
+        read_only: true
+        bind: { create_host_path: false }
+    networks: [database, product_analytics_db, broker]
+    depends_on:
+      api: { condition: service_healthy }
+      product-analytics-db: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "http://127.0.0.1:9189/health/ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 8
+      start_period: 15s
+    stop_grace_period: 45s
+    read_only: true
+    tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 128
+    mem_limit: ${TASKTRACKER_PRODUCT_ANALYTICS_MEMORY:-512m}
+    logging: *bounded-logging
+    restart: unless-stopped
+
 networks:
   edge:
     ipam:
@@ -180,9 +389,16 @@ networks:
         - subnet: ${TASKTRACKER_EDGE_SUBNET:?Set an unused edge subnet}
   database:
     internal: true
+  product_analytics_db:
+    internal: true
+  broker:
+    internal: true
+  mail_egress: {}
   scanner: {} # FreshClam needs outbound access to the signature CDN.
 
 volumes:
   postgres_data:
+  product_analytics_data:
+  rabbitmq_data:
   clamav_data:
   task_files:

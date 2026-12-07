@@ -61,6 +61,8 @@ services:
       start_period: 10s
     environment:
       ConnectionStrings__PostgreSql: "Host=db;Port=5432;Database=${POSTGRES_DB};Username=${POSTGRES_USER};Password=${POSTGRES_PASSWORD}"
+      ConnectionStrings__ProductAnalyticsPostgreSql: "Host=product-analytics-db;Port=5432;Database=${PRODUCT_ANALYTICS_DB:-tasktracker_product_analytics};Username=${PRODUCT_ANALYTICS_USER:-postgres};Password=${PRODUCT_ANALYTICS_PASSWORD:-${POSTGRES_PASSWORD}}"
+      ProductAnalytics__PseudonymizationSecret: ${PRODUCT_ANALYTICS_PSEUDONYMIZATION_SECRET:-dev-product-analytics-hmac-secret-change-in-production}
       TokenOptions__SecurityKey: ${TOKEN_SECURITY_KEY}
       PasswordRecovery__HmacSecret: ${PASSWORD_RECOVERY_HMAC_SECRET}
       Smtp__Host: ${SMTP_HOST}
@@ -94,7 +96,7 @@ services:
         VITE_API_BASE_URL: /api
     restart: unless-stopped
     ports:
-      - "${CLIENT_BIND_ADDRESS:-127.0.0.1}:8080:8080"
+      - "${CLIENT_BIND_ADDRESS:-127.0.0.1}:${CLIENT_HOST_PORT:-8080}:8080"
     healthcheck:
       test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:8080/_health"]
       interval: 15s
@@ -103,9 +105,122 @@ services:
     depends_on:
       api:
         condition: service_healthy
-   
+
+  rabbitmq:
+    image: rabbitmq:4-management
+    environment:
+      RABBITMQ_DEFAULT_VHOST: tasktracker_business
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-tasktracker}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-${POSTGRES_PASSWORD}}
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
+    restart: unless-stopped
+
+  messaging:
+    build:
+      context: .
+      dockerfile: TaskTracker.API/Dockerfile
+      target: messaging
+    environment:
+      ASPNETCORE_ENVIRONMENT: ${ASPNETCORE_ENVIRONMENT:-Development}
+      ConnectionStrings__PostgreSql: "Host=db;Port=5432;Database=${POSTGRES_DB};Username=${POSTGRES_USER};Password=${POSTGRES_PASSWORD}"
+      ClientApp__BaseUrl: ${CLIENT_APP_BASE_URL}
+      RabbitMq__Host: rabbitmq
+      RabbitMq__Port: 5672
+      RabbitMq__UseTls: "false"
+      RabbitMq__VirtualHost: tasktracker_business
+      RabbitMq__Username: ${RABBITMQ_USER:-tasktracker}
+      RabbitMq__Password: ${RABBITMQ_PASSWORD:-${POSTGRES_PASSWORD}}
+      Smtp__Host: ${SMTP_HOST}
+      Smtp__Port: ${SMTP_PORT}
+      Smtp__User: ${SMTP_USER}
+      Smtp__Pass: ${SMTP_PASS}
+      Smtp__FromEmail: ${SMTP_FROM_EMAIL}
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "http://127.0.0.1:9188/health/ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 8
+      start_period: 15s
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+      rabbitmq:
+        condition: service_healthy
+    restart: unless-stopped
+
+  product-analytics-db:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: ${PRODUCT_ANALYTICS_DB:-tasktracker_product_analytics}
+      POSTGRES_USER: ${PRODUCT_ANALYTICS_USER:-postgres}
+      POSTGRES_PASSWORD: ${PRODUCT_ANALYTICS_PASSWORD:-${POSTGRES_PASSWORD}}
+    volumes:
+      - product_analytics_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 5s
+    restart: unless-stopped
+
+  product-analytics-migrate:
+    build:
+      context: .
+      dockerfile: TaskTracker.ProductAnalytics.Worker/Dockerfile
+    command: ["--migrate"]
+    environment:
+      ConnectionStrings__ProductAnalyticsPostgreSql: "Host=product-analytics-db;Port=5432;Database=${PRODUCT_ANALYTICS_DB:-tasktracker_product_analytics};Username=${PRODUCT_ANALYTICS_USER:-postgres};Password=${PRODUCT_ANALYTICS_PASSWORD:-${POSTGRES_PASSWORD}}"
+    depends_on:
+      product-analytics-db:
+        condition: service_healthy
+    restart: "no"
+
+  product-analytics-worker:
+    build:
+      context: .
+      dockerfile: TaskTracker.ProductAnalytics.Worker/Dockerfile
+    environment:
+      ConnectionStrings__OperationalPostgreSql: "Host=db;Port=5432;Database=${POSTGRES_DB};Username=${POSTGRES_USER};Password=${POSTGRES_PASSWORD}"
+      ConnectionStrings__ProductAnalyticsPostgreSql: "Host=product-analytics-db;Port=5432;Database=${PRODUCT_ANALYTICS_DB:-tasktracker_product_analytics};Username=${PRODUCT_ANALYTICS_USER:-postgres};Password=${PRODUCT_ANALYTICS_PASSWORD:-${POSTGRES_PASSWORD}}"
+      RabbitMq__Host: rabbitmq
+      RabbitMq__Port: 5672
+      RabbitMq__UseTls: "false"
+      RabbitMq__VirtualHost: tasktracker_business
+      RabbitMq__Username: ${RABBITMQ_USER:-tasktracker}
+      RabbitMq__Password: ${RABBITMQ_PASSWORD:-${POSTGRES_PASSWORD}}
+      ProductAnalyticsWorker__RawRetentionDays: ${PRODUCT_ANALYTICS_RAW_RETENTION_DAYS:-0}
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "http://127.0.0.1:9189/health/ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 8
+      start_period: 15s
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+      product-analytics-db:
+        condition: service_healthy
+      product-analytics-migrate:
+        condition: service_completed_successfully
+      rabbitmq:
+        condition: service_healthy
+    restart: unless-stopped
 
 volumes:
   postgres_data:
+  product_analytics_data:
+  rabbitmq_data:
   clamav_data:
   task_files:

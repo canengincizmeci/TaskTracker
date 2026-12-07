@@ -1,0 +1,13 @@
+{
+  "users": [
+    {"name":"tasktracker_admin","password_hash":"REPLACE_WITH_RABBITMQ_SALTED_HASH","hashing_algorithm":"rabbit_password_hashing_sha256","tags":["administrator"]},
+    {"name":"tasktracker_messaging","password_hash":"REPLACE_WITH_RABBITMQ_SALTED_HASH","hashing_algorithm":"rabbit_password_hashing_sha256","tags":[]},
+    {"name":"tasktracker_product_analytics","password_hash":"REPLACE_WITH_RABBITMQ_SALTED_HASH","hashing_algorithm":"rabbit_password_hashing_sha256","tags":[]}
+  ],
+  "vhosts": [{"name":"tasktracker_business"}],
+  "permissions": [
+    {"user":"tasktracker_admin","vhost":"tasktracker_business","configure":".*","write":".*","read":".*"},
+    {"user":"tasktracker_messaging","vhost":"tasktracker_business","configure":"^tasktracker[.](events|email[.](dead|invitation[.](v1|dlq)))$","write":"^tasktracker[.](events|email[.](dead|invitation[.](v1|dlq)))$","read":"^tasktracker[.](events|email[.](dead|invitation[.](v1|dlq)))$"},
+    {"user":"tasktracker_product_analytics","vhost":"tasktracker_business","configure":"^tasktracker[.]product_analytics([.](dead|dlq|ingest[.]v1))?$","write":"^tasktracker[.]product_analytics([.](dead|dlq|ingest[.]v1))?$","read":"^tasktracker[.]product_analytics([.](dead|dlq|ingest[.]v1))?$"}
+  ]
+}
