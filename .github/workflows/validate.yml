@@ -19,6 +19,16 @@ jobs:
         options: >-
           --health-cmd pg_isready --health-interval 5s
           --health-timeout 5s --health-retries 10
+      rabbitmq:
+        image: rabbitmq:4.4.1-management
+        env:
+          RABBITMQ_DEFAULT_USER: ci_worker
+          RABBITMQ_DEFAULT_PASS: disposable-ci-rabbitmq
+        ports:
+          - 5672/tcp
+        options: >-
+          --health-cmd "rabbitmq-diagnostics -q check_port_connectivity"
+          --health-interval 5s --health-timeout 5s --health-retries 15 --health-start-period 15s
     env:
       NuGetAuditMode: all
       WarningsAsErrors: NU1903;NU1904
@@ -33,6 +43,19 @@ jobs:
       - run: dotnet test TaskTracker.slnx -c Release --no-restore
         env:
           TASKTRACKER_TEST_DATABASE: Host=127.0.0.1;Port=${{ job.services.postgres.ports[5432] }};Username=postgres;Password=disposable-ci-postgres
+          TASKTRACKER_TEST_RABBIT_PORT: ${{ job.services.rabbitmq.ports[5672] }}
+          TASKTRACKER_TEST_RABBIT_USER: ci_worker
+          TASKTRACKER_TEST_RABBIT_PASSWORD: disposable-ci-rabbitmq
+          TASKTRACKER_TEST_RABBIT_VHOST: /
+      - run: dotnet tool install --global dotnet-ef --version 10.0.8
+      - run: |
+          export PATH="$HOME/.dotnet/tools:$PATH"
+          dotnet ef migrations has-pending-model-changes \
+            --project TaskTracker.Core/TaskTracker.Core.csproj \
+            --startup-project TaskTracker.API/TaskTracker.API.csproj \
+            --context TaskTrackerDbContext \
+            --configuration Release \
+            --no-build
 
   frontend:
     runs-on: ubuntu-24.04
@@ -52,6 +75,7 @@ jobs:
       - run: npm install --global --ignore-scripts --no-audit --no-fund npm@11.21.3
       - run: npm ci
       - run: npm audit --audit-level=high
+      - run: npm run i18n:check
       - run: npm run lint
       - run: node --test --test-timeout=15000 --test-concurrency=1 tests/*.test.mjs
       - run: npm run build
@@ -64,5 +88,10 @@ jobs:
         with:
           persist-credentials: false
       - run: docker compose --env-file .env.example config --quiet
-      - run: docker compose --env-file .env.production.example -f compose.production.yaml --profile migration config --quiet
-      - run: docker compose --env-file .env.production.example -f compose.production.yaml --profile migration build
+      - shell: pwsh
+        run: ./deploy/Validate-ProductionConfig.ps1 -EnvFile .env.production.example -TemplateOnly
+      - shell: pwsh
+        run: ./deploy/Test-ProductionConfigValidation.ps1
+      - run: docker compose --env-file .env.production.example -f compose.production.yaml --profile migration --profile workers build
+      - shell: pwsh
+        run: ./deploy/Test-CiMigrations.ps1
