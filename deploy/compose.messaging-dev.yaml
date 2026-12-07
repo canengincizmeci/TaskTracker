@@ -1,0 +1,131 @@
+name: tasktracker-messaging-dev
+
+x-dev-database: &database 'Host=postgres;Database=tasktracker_messaging_dev;Username=postgres;Password=${TT_DEV_POSTGRES_PASSWORD:?Run Start-MessagingDev.ps1}'
+
+x-dev-mail: &mail
+  Smtp__Host: mailpit
+  Smtp__Port: "1025"
+  Smtp__User: ""
+  Smtp__Pass: ""
+  Smtp__FromEmail: tasktracker@example.test
+  SSL_CERT_FILE: /mailpit-trust/cert.pem
+
+x-mailpit-trust: &mailpit-trust
+  type: bind
+  source: ../artifacts/mailpit-tls/cert.pem
+  target: /mailpit-trust/cert.pem
+  read_only: true
+  bind: { create_host_path: false }
+
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: tasktracker_messaging_dev
+      POSTGRES_PASSWORD: ${TT_DEV_POSTGRES_PASSWORD:?Run Start-MessagingDev.ps1}
+    ports: ["127.0.0.1:15432:5432"]
+    volumes: [postgres:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-d", "tasktracker_messaging_dev"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  rabbitmq:
+    image: rabbitmq:4-management@sha256:1c70aa901955dff9c3c86975cf77a9498a6e3448336a2e049dde888b44f9b977
+    hostname: messaging-dev-rabbit
+    environment:
+      RABBITMQ_DEFAULT_USER: dev_admin
+      RABBITMQ_DEFAULT_PASS: ${TT_DEV_RABBIT_ADMIN_PASSWORD:?Run Start-MessagingDev.ps1}
+      RABBITMQ_DEFAULT_VHOST: tasktracker_dev
+      TT_DEV_RABBIT_APP_PASSWORD: ${TT_DEV_RABBIT_APP_PASSWORD:?Run Start-MessagingDev.ps1}
+    ports: ["127.0.0.1:55672:5672", "127.0.0.1:55673:15672"]
+    volumes: [rabbitmq:/var/lib/rabbitmq]
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_listener", "5672"]
+      interval: 3s
+      timeout: 5s
+      retries: 30
+
+  mailpit:
+    image: axllent/mailpit@sha256:aef2aacc11f075ec0fb6874275ee4a421e688e11a96ebb296134d1735c7761ce
+    environment:
+      MP_SMTP_TLS_CERT: /tls/cert.pem
+      MP_SMTP_TLS_KEY: /tls/key.pem
+      MP_SMTP_REQUIRE_STARTTLS: "true"
+      MP_SMTP_ALLOWED_RECIPIENTS: '(?i)@example\.test$'
+      MP_ALLOWED_HOSTS: "127.0.0.1,localhost"
+      MP_MAX_MESSAGES: "100"
+    ports: ["127.0.0.1:15825:8025"]
+    volumes:
+      - type: bind
+        source: ../artifacts/mailpit-tls
+        target: /tls
+        read_only: true
+        bind: { create_host_path: false }
+
+  migrate:
+    build:
+      context: ..
+      dockerfile: TaskTracker.API/Dockerfile
+      target: migrations
+    environment:
+      ConnectionStrings__PostgreSql: *database
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  api:
+    image: mcr.microsoft.com/dotnet/aspnet:10.0
+    working_dir: /app
+    command: ["dotnet", "TaskTracker.API.dll"]
+    environment:
+      <<: *mail
+      ASPNETCORE_ENVIRONMENT: Development
+      ASPNETCORE_HTTP_PORTS: "8080"
+      AllowedHosts: "localhost;127.0.0.1"
+      ClientApp__BaseUrl: http://localhost:5173
+      ConnectionStrings__PostgreSql: *database
+      TokenOptions__SecurityKey: ${TT_DEV_JWT_KEY:?Run Start-MessagingDev.ps1}
+      PasswordRecovery__HmacSecret: ${TT_DEV_HMAC_KEY:?Run Start-MessagingDev.ps1}
+    ports: ["127.0.0.1:15880:8080"]
+    volumes:
+      - *mailpit-trust
+      - type: bind
+        source: ../TaskTracker.API/bin/Debug/net10.0
+        target: /app
+        read_only: true
+        bind: { create_host_path: false }
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      mailpit: { condition: service_healthy }
+
+  worker:
+    image: mcr.microsoft.com/dotnet/aspnet:10.0
+    working_dir: /app
+    command: ["dotnet", "TaskTracker.Messaging.Worker.dll"]
+    stop_grace_period: 40s
+    environment:
+      <<: *mail
+      DOTNET_ENVIRONMENT: Development
+      ClientApp__BaseUrl: http://localhost:5173
+      ConnectionStrings__PostgreSql: *database
+      RabbitMq__Host: rabbitmq
+      RabbitMq__Port: "5672"
+      RabbitMq__VirtualHost: tasktracker_dev
+      RabbitMq__Username: dev_worker
+      RabbitMq__Password: ${TT_DEV_RABBIT_APP_PASSWORD:?Run Start-MessagingDev.ps1}
+    volumes:
+      - *mailpit-trust
+      - type: bind
+        source: ../TaskTracker.Messaging.Worker/bin/Debug/net10.0
+        target: /app
+        read_only: true
+        bind: { create_host_path: false }
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      rabbitmq: { condition: service_healthy }
+      mailpit: { condition: service_healthy }
+
+volumes:
+  postgres:
+  rabbitmq:
