@@ -1,3 +1,4 @@
+import { useTranslation } from "../i18n/localeContext";
 import { useRef, useState, type FormEvent, type RefObject } from "react";
 import { isAxiosError } from "axios";
 import { updateTaskCollaborativeMlConsent, updateTaskMlConsent } from "../api/taskService";
@@ -13,7 +14,10 @@ export default function TaskMlConsentDialog({ task, onClose, onSaved, refreshTas
   opener: RefObject<HTMLElement | null>;
   collaborative?: boolean;
 }) {
-  const policyVersion = collaborative ? task.collaborativeMlConsent?.currentPolicyVersion : undefined;
+  const t = useTranslation("privacy");
+  const policyVersion = collaborative
+    ? task.collaborativeMlConsent?.currentPolicyVersion
+    : (task.mlConsent?.currentPolicyVersion ?? "1.0");
   const [initial] = useState(() => ({
     granted: (collaborative ? task.collaborativeMlConsent?.granted : task.mlConsent?.granted) === true,
     version: task.version, policyVersion,
@@ -33,17 +37,17 @@ export default function TaskMlConsentDialog({ task, onClose, onSaved, refreshTas
     setBusy(true);
     setError("");
     try {
-      if (initial.policyVersion)
+      if (collaborative && initial.policyVersion)
         await updateTaskCollaborativeMlConsent(task.id, granted, initial.version, initial.policyVersion);
       else
-        await updateTaskMlConsent(task.id, granted, initial.version);
+        await updateTaskMlConsent(task.id, granted, initial.version, granted ? initial.policyVersion : undefined);
       await onSaved();
     } catch (reason) {
       if (isAxiosError(reason) && reason.response?.status === 409) {
         setStale(true);
         await refreshTask().catch(() => undefined);
       } else {
-        setError("Veri kullanım izni kaydedilemedi. Görev durumunu kontrol edip tekrar deneyin.");
+        setError("saveFailed");
       }
     } finally {
       sending.current = false;
@@ -51,19 +55,19 @@ export default function TaskMlConsentDialog({ task, onClose, onSaved, refreshTas
     }
   }
 
-  return <TaskDialog title={collaborative ? "İşbirlikli ML veri kullanım izni" : "Makine öğrenmesi veri kullanım izni"}
+  return <TaskDialog title={t(collaborative ? "collaborativeName" : "ownerName")}
     onClose={onClose} opener={opener} busy={busy}>
-    <form onSubmit={save} lang="tr">
+    <form onSubmit={save}>
       <MlConsentCheckbox collaborative={collaborative} checked={granted} disabled={busy || changed} onChange={setGranted} />
-      {collaborative && task.isOwner && <p>Dışa aktarım için görev sahibinin veri kullanım izni ve katkıda bulunan herkesin işbirlikli kullanım izni gerekir.</p>}
-      <p>Daha önce indirilmiş veri setleri ve eğitilmiş modeller otomatik olarak güncellenmez.</p>
+      {collaborative && task.isOwner && <p>{t("exportRequirements")}</p>}
+      <p>{t("historical")}</p>
       {(error || changed) && <p className="tw-notice tw-notice--error" role="alert">
-        {changed ? "Görev değişti. Güncel izni görmek için bu pencereyi kapatıp yeniden açın." : error}
+        {t(changed ? "stale" : "saveFailed")}
       </p>}
       <div className="tw-dialog-actions">
-        <button className="tw-control" type="button" disabled={busy} onClick={onClose}>Vazgeç</button>
+        <button className="tw-control" type="button" disabled={busy} onClick={onClose}>{t("cancel")}</button>
         <button className="tw-control tw-control--primary" type="submit"
-          disabled={busy || changed || granted === initial.granted}>{busy ? "Kaydediliyor…" : "İzni kaydet"}</button>
+          disabled={busy || changed || granted === initial.granted}>{t(busy ? "saving" : "save")}</button>
       </div>
     </form>
   </TaskDialog>;

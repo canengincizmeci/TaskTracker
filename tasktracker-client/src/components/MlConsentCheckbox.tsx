@@ -1,3 +1,4 @@
+import { useTranslation } from "../i18n/localeContext";
 import { useId } from "react";
 
 export default function MlConsentCheckbox({ checked, disabled, onChange, collaborative = false }: {
@@ -6,18 +7,15 @@ export default function MlConsentCheckbox({ checked, disabled, onChange, collabo
   onChange: (checked: boolean) => void;
   collaborative?: boolean;
 }) {
+  const t = useTranslation("privacy");
   const description = useId();
 
-  return <div className="task-ml-consent" lang="tr">
+  return <div className="task-ml-consent">
     <label>
       <input type="checkbox" name={collaborative ? "collaborativeMlConsent" : "mlConsentGranted"} checked={checked} disabled={disabled}
         aria-describedby={description} onChange={event => onChange(event.currentTarget.checked)} />
-      <span>{collaborative
-        ? "Bu göreve yaptığım ve yapacağım katkılardan elde edilen yapılandırılmış verilerin, kimlik bilgilerim çıkarılarak makine öğrenmesi modellerini geliştirmek ve değerlendirmek için kullanılmasına izin veriyorum."
-        : "Bu görevdeki verilerimin, kimlik bilgilerim ayıklanarak makine öğrenmesi modellerinin geliştirilmesi ve değerlendirilmesi amacıyla kullanılmasına izin veriyorum."}</span>
+      <span>{t(collaborative ? "collaborativeChoice" : "ownerChoice")}</span>
     </label>
-    <p id={description}>{collaborative
-      ? "Bu seçim görev erişiminizi etkilemez. İzninizi görev ayarlarından geri çekebilirsiniz. Geri çekme sonraki dışa aktarımlara uygulanır."
-      : "Bu izin isteğe bağlıdır. Verileriniz için geçerlidir ve görev ayarlarından geri çekilebilir. Geri çekme, sonraki dışa aktarımlarda geçerli olur."}</p>
+    <p id={description}>{t(collaborative ? "collaborativeScope" : "ownerScope")}</p>
   </div>;
 }

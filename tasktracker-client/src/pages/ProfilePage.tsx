@@ -1,3 +1,4 @@
+import { useUiText } from "../i18n/uiText";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { getProfile } from "../api/authService";
@@ -5,6 +6,7 @@ import AccountLocalNav from "../components/AccountLocalNav";
 import { useAuth } from "../context/AuthContext";
 
 export default function ProfilePage() {
+  const ui = useUiText();
   const { user, token } = useAuth();
   const firstLetter = user?.name?.charAt(0).toUpperCase() ?? user?.email?.charAt(0).toUpperCase() ?? "?";
 
@@ -13,14 +15,12 @@ export default function ProfilePage() {
       <div className="account-shell">
         <header className="account-header">
           <div>
-            <p className="eyebrow">ACCOUNT</p>
-            <h1>Profile</h1>
-            <p>Review the identity and account type connected to your sign-in.</p>
+            <p className="eyebrow">{ui("account.heading")}</p>
+            <h1>{ui("account.profile")}</h1>
+            <p>{ui("account.profileIntro")}</p>
           </div>
           {user?.role === "Admin" && (
-            <Link to="/admin-dashboard" className="secondary-button">
-              Admin dashboard
-            </Link>
+            <Link to="/admin-dashboard" className="secondary-button">{ui("admin.dashboard")}            </Link>
           )}
         </header>
 
@@ -32,28 +32,24 @@ export default function ProfilePage() {
               {firstLetter}
             </div>
             <div className="account-identity__copy">
-              <p className="eyebrow">SIGNED-IN IDENTITY</p>
+              <p className="eyebrow">{ui("account.identity")}</p>
               <h2 id="account-identity-title">{user?.name ?? "Account"}</h2>
-              <p>{user?.email ?? "Email unavailable"}</p>
+              <p>{user?.email ?? ui("account.emailUnavailable")}</p>
             </div>
             <span className="account-role">{user?.role ?? "User"} account</span>
           </div>
 
           <ProfileUsername key={token} />
 
-          <p className="account-readonly-note">
-            This information comes from your authenticated account and is read-only here.
-          </p>
+          <p className="account-readonly-note">{ui("account.readonly")}          </p>
 
           <dl className="account-detail-list">
-            <div><dt>Email address</dt><dd>{user?.email ?? "Unavailable"}</dd></div>
-            <div><dt>Account type</dt><dd>{user?.role ?? "User"}</dd></div>
+            <div><dt>{ui("account.email")}</dt><dd>{user?.email ?? ui("account.unavailable")}</dd></div>
+            <div><dt>{ui("account.type")}</dt><dd>{user?.role ?? "User"}</dd></div>
           </dl>
 
           <div className="account-section__actions">
-            <Link to="/settings/security" className="primary-button">
-              Manage security
-            </Link>
+            <Link to="/settings/security" className="primary-button">{ui("account.manageSecurity")}            </Link>
           </div>
         </section>
       </div>
@@ -62,6 +58,7 @@ export default function ProfilePage() {
 }
 
 function ProfileUsername() {
+  const ui = useUiText();
   const [username, setUsername] = useState("");
   const [attempt, setAttempt] = useState(0);
   const [failure, setFailure] = useState(false);
@@ -87,16 +84,16 @@ function ProfileUsername() {
   }
 
   return <div className="account-username">
-    <p className="eyebrow">TASKTRACKER USERNAME</p>
+    <p className="eyebrow">{ui("account.username")}</p>
     {username ? <>
       <div className="account-username__row">
         <strong>{username}</strong>
-        <button type="button" className="secondary-button" onClick={() => void copyUsername()}>Copy username</button>
+        <button type="button" className="secondary-button" onClick={() => void copyUsername()}>{ui("account.copyUsername")}</button>
       </div>
-      <p>Share this exact username to receive task invitations.</p>
+      <p>{ui("account.usernameHint")}</p>
       <span role="status">{copyStatus}</span>
-    </> : failure ? <p role="alert">Could not load your username.{" "}
-      <button type="button" className="secondary-button" onClick={() => { setFailure(false); setAttempt(value => value + 1); }}>Retry</button>
-    </p> : <p role="status">Loading username…</p>}
+    </> : failure ? <p role="alert">{ui("account.cannotLoadUsername")}{" "}
+      <button type="button" className="secondary-button" onClick={() => { setFailure(false); setAttempt(value => value + 1); }}>{ui("common.retry")}</button>
+    </p> : <p role="status">{ui("account.loadingUsername")}</p>}
   </div>;
 }
