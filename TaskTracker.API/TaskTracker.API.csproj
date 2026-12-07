@@ -32,6 +32,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="TaskTracker.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\TaskTracker.Bussiness\TaskTracker.Bussiness.csproj" />
     <ProjectReference Include="..\TaskTracker.Core\TaskTracker.Core.csproj" />
     <ProjectReference Include="..\TaskTracker.DataAccess\TaskTracker.DataAccess.csproj" />

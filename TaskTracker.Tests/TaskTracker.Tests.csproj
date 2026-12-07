@@ -21,6 +21,8 @@
     <ProjectReference Include="..\TaskTracker.Analytics.Worker\TaskTracker.Analytics.Worker.csproj" />
     <ProjectReference Include="..\TaskTracker.API\TaskTracker.API.csproj" />
     <ProjectReference Include="..\TaskTracker.Bussiness\TaskTracker.Bussiness.csproj" />
+    <ProjectReference Include="..\TaskTracker.Messaging.Worker\TaskTracker.Messaging.Worker.csproj" />
+    <ProjectReference Include="..\TaskTracker.ProductAnalytics.Worker\TaskTracker.ProductAnalytics.Worker.csproj" />
   </ItemGroup>
 
 </Project>

@@ -1,3 +1,7 @@
+using Microsoft.AspNetCore.Localization;
+using System.Text.Json.Serialization.Metadata;
+using System.Globalization;
+using TaskTracker.Core.Localization;
 using Autofac;
 using Autofac.Extensions.DependencyInjection;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
@@ -13,6 +17,7 @@ using TaskTracker.API.Services;
 using TaskTracker.Bussiness.Abstract;
 using TaskTracker.Bussiness.DependencyResolvers.Autofac;
 using TaskTracker.Bussiness.ValidationRules.FluentValidation;
+using TaskTracker.Bussiness.Concrete;
 using TaskTracker.Core.DataAccess;
 using TaskTracker.Core.Extensions;
 
@@ -32,6 +37,32 @@ if (string.IsNullOrWhiteSpace(passwordRecoveryHmacSecret) || passwordRecoveryHma
 {
     throw new InvalidOperationException(
         "Password recovery HMAC secret is missing or must contain at least 32 characters.");
+}
+
+var tokenSecurityKey = builder.Configuration["TokenOptions:SecurityKey"];
+if (string.IsNullOrWhiteSpace(tokenSecurityKey) || tokenSecurityKey.Length < 32)
+{
+    throw new InvalidOperationException(
+        "TokenOptions:SecurityKey is missing or must contain at least 32 characters.");
+}
+
+if (builder.Environment.IsProduction())
+{
+    if (tokenSecurityKey.Length < 64)
+    {
+        throw new InvalidOperationException(
+            "Production TokenOptions:SecurityKey must contain at least 64 characters for HmacSha512Signature.");
+    }
+
+    var paSecret = builder.Configuration["ProductAnalytics:PseudonymizationSecret"]
+        ?? builder.Configuration["ProductAnalytics:PseudonymKey"];
+    if (string.IsNullOrWhiteSpace(paSecret) || paSecret.Length < 32 ||
+        string.Equals(paSecret, "dev-product-analytics-hmac-secret-change-in-production", StringComparison.Ordinal) ||
+        string.Equals(paSecret, "tasktracker-default-pa-pseudonym-key", StringComparison.Ordinal))
+    {
+        throw new InvalidOperationException(
+            "Production ProductAnalytics:PseudonymizationSecret must be a dedicated secret of at least 32 characters.");
+    }
 }
 
 builder.Host.UseServiceProviderFactory(new AutofacServiceProviderFactory());
@@ -60,7 +91,7 @@ builder.Services.AddCors(options =>
             )
             .AllowAnyHeader()
             .AllowAnyMethod()
-            .WithExposedHeaders("Retry-After")
+            .WithExposedHeaders("Retry-After", "X-Next-Before-Id", "X-Export-Sha256", "X-Correlation-Id")
             .AllowCredentials();
     });
 });
@@ -68,6 +99,10 @@ builder.Services.AddCors(options =>
 builder.Services.AddScoped<TaskRequestValidator>();
 builder.Services.AddSingleton<MlDatasetResourceFilter>();
 builder.Services.AddTaskFileServices(builder.Configuration, builder.Environment);
+builder.Services.Configure<PersonalDataExportOptions>(
+    builder.Configuration.GetSection(PersonalDataExportOptions.SectionName));
+builder.Services.AddSingleton<IPersonalDataExportStore, PrivatePersonalDataExportStore>();
+builder.Services.AddHostedService<PersonalDataExportBackgroundService>();
 var tokenOptions = builder.Configuration.GetSection("TokenOptions");
 
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
@@ -96,27 +131,36 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
             OnTokenValidated = async context =>
             {
                 var db = context.HttpContext.RequestServices.GetRequiredService<TaskTrackerDbContext>();
-                if (!await SessionValidation.IsActiveAsync(db, context.Principal, context.HttpContext.RequestAborted))
+                var session = await SessionValidation.GetActiveSessionLanguageAsync(db, context.Principal, context.HttpContext.RequestAborted);
+                if (session is null)
                     context.Fail("The session is no longer active.");
+                else
+                    context.HttpContext.Features.Set(session);
             }
         };
     });
 builder.Services
-    .AddControllers()
+    .AddControllers(options => options.Filters.Add<ApiMessageLocalization>())
+    .ConfigureApiBehaviorOptions(options => options.InvalidModelStateResponseFactory = ValidationResponse.InvalidModelState)
     .AddJsonOptions(options =>
     {
         options.JsonSerializerOptions.Converters.Add(new JsonStringEnumConverter());
+        options.JsonSerializerOptions.TypeInfoResolver = new DefaultJsonTypeInfoResolver
+        {
+            Modifiers = { ApiMessageLocalization.ConfigureResultMessage }
+        };
     });
 
 builder.Services.AddDbContext<TaskTrackerDbContext>(options =>
     options.UseNpgsql(builder.Configuration.GetConnectionString("PostgreSql")));
+builder.Services.AddScoped<NotificationInbox>();
 
 builder.Services.AddSingleton<SessionHubFilter>();
 builder.Services.AddHostedService(services => services.GetRequiredService<SessionHubFilter>());
 builder.Services.AddSignalR(options => options.AddFilter<SessionHubFilter>());
 builder.Services.AddAuthRateLimits();
 builder.Services.AddTrustedProxyHeaders(builder.Configuration);
-builder.Services.AddHealthChecks();
+builder.Services.AddHealthChecks().AddCheck<OperationalDatabaseHealth>("operational_database");
 
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen(c =>
@@ -153,13 +197,38 @@ if (app.Environment.IsDevelopment())
     });
 }
 
-app.UseMiddleware<ExceptionMiddleware>();
 
+
+app.UseMiddleware<RequestObservabilityMiddleware>();
+app.UseMiddleware<ExceptionMiddleware>();
 app.UseHttpsRedirection();
 app.UseRouting();
 app.UseCors("AllowFrontend");
 app.UseRateLimiter();
 app.UseAuthentication();
+app.Use(async (context, next) =>
+{
+    var previous = CultureInfo.CurrentUICulture;
+    var language = context.Request.GetTypedHeaders().AcceptLanguage
+        .Where(value => value.Quality.GetValueOrDefault(1) > 0)
+        .OrderByDescending(value => value.Quality.GetValueOrDefault(1))
+        .Select(value => ApplicationLanguage.Normalize(value.Value.Value))
+        .FirstOrDefault(value => value is not null) ?? ApplicationLanguage.English;
+    if (context.User.Identity?.IsAuthenticated == true)
+        language = ApplicationLanguage.Normalize(context.Features.Get<SessionLanguage>()?.PreferredLanguage) ?? language;
+    CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo(language);
+    context.Features.Set<IRequestCultureFeature>(
+        new RequestCultureFeature(new RequestCulture(CultureInfo.CurrentCulture, CultureInfo.CurrentUICulture), null));
+    try
+    {
+        await next(context);
+    }
+    finally
+    {
+        CultureInfo.CurrentUICulture = previous;
+    }
+});
+
 app.UseAuthorization();
 app.MapControllers();
 app.MapHub<NotificationHub>("/hubs/notifications", options => options.CloseOnAuthenticationExpiration = true);
