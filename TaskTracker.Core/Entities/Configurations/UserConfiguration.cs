@@ -1,4 +1,4 @@
-﻿using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 using System;
 using System.Collections.Generic;
@@ -12,7 +12,9 @@ namespace TaskTracker.Core.Entities.Configurations
     {
         public void Configure(EntityTypeBuilder<User> builder)
         {
-            builder.ToTable("Users");
+            builder.ToTable("Users", table => table.HasCheckConstraint("CK_Users_PreferredLanguage",
+                "\"PreferredLanguage\" IN ('en', 'tr')"));
+            builder.Property(user => user.PreferredLanguage).HasMaxLength(2);
 
             builder.HasKey(u => u.Id);
             builder.Property(u => u.Id).ValueGeneratedOnAdd();
