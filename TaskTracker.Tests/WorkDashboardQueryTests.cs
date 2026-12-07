@@ -128,6 +128,7 @@ public class WorkDashboardQueryTests
     [InlineData(0, 20)]
     [InlineData(1, 0)]
     [InlineData(1, 101)]
+    [InlineData(102, 100)]
     public async Task Invalid_pagination_is_rejected(int page, int pageSize)
     {
         using var db = new TestDatabase();
@@ -137,6 +138,14 @@ public class WorkDashboardQueryTests
             .GetTasksAsync(new() { Page = page, PageSize = pageSize });
 
         Assert.False(result.Success);
+    }
+
+    [Fact]
+    public void Work_offset_accepts_the_window_boundary()
+    {
+        var query = new WorkTaskQueryDto { Page = 101, PageSize = 100 };
+        Assert.True(query.TryGetOffset(out var offset));
+        Assert.Equal(WorkTaskQueryDto.MaxOffset, offset);
     }
 
     [Fact]

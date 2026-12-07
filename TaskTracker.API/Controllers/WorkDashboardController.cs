@@ -2,6 +2,8 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using TaskTracker.Bussiness.Abstract;
 using TaskTracker.Entities.DTOs;
+using TaskTracker.API.Services;
+using TaskTracker.Core.Utilities.Results;
 
 namespace TaskTracker.API.Controllers;
 
@@ -21,6 +23,7 @@ public class WorkDashboardController(IWorkDashboardService workDashboardService)
     public async Task<IActionResult> Tasks([FromQuery] WorkTaskQueryDto query)
     {
         var result = await workDashboardService.GetTasksAsync(query);
+        if (result is IInputValidationResult validation) return ValidationResponse.BadRequest(HttpContext, validation.Failures);
         return result.Success ? Ok(result.Data) : BadRequest(result.Message);
     }
 }

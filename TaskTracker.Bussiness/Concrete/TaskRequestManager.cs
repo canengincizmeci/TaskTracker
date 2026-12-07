@@ -28,11 +28,12 @@ public class TaskRequestManager : ITaskRequestService
     private readonly ITaskCollaborationService _collaboration;
     private readonly INotificationService _notifications;
     private readonly ILogger<TaskRequestManager> _logger;
+    private readonly IProductAnalyticsService? _productAnalytics;
 
     public TaskRequestManager(IUnitOfWork unitOfWork, ITaskShareDal taskShareDal, ITaskRequestDal taskRequestDal,
         IWorkspaceDal workspaceDal,
         ITaskActivityWriter activityWriter, ITaskCollaborationService collaboration, INotificationService notifications,
-        ILogger<TaskRequestManager> logger, ISubTaskDal subTaskDal)
+        ILogger<TaskRequestManager> logger, ISubTaskDal subTaskDal, IProductAnalyticsService? productAnalytics = null)
     {
         _unitOfWork = unitOfWork;
         _taskShareDal = taskShareDal;
@@ -43,15 +44,22 @@ public class TaskRequestManager : ITaskRequestService
         _collaboration = collaboration;
         _notifications = notifications;
         _logger = logger;
+        _productAnalytics = productAnalytics;
     }
+
+    private const string OwnerPolicyChanged = "The ML consent policy changed. Refresh and review it before giving consent.";
 
     [ValidationAspect(typeof(TaskRequestCreateDtoValidator))]
     public async Task<IResult> AddTaskRequestAsync(TaskRequestCreateDto dto, int currentUserId)
     {
+        if (dto.MlConsentGranted && dto.MlConsentPolicyVersion is not null &&
+            dto.MlConsentPolicyVersion != TaskMlConsentEvent.CurrentPolicyVersion)
+            return new ConflictResult(OwnerPolicyChanged);
+
         var now = DateTime.UtcNow;
         var task = new TaskRequest
         {
-            Title = dto.Title, Description = dto.Description, Category = dto.Category,
+            Title = dto.Title.Trim(), Description = dto.Description.Trim(), Category = dto.Category.Trim(),
             Priority = dto.Priority, Status = TaskStatus.Pending, DueDate = dto.DueDate,
             OwnerId = currentUserId, Activity = true, Visibility = TaskVisibility.Private,
             CreatedAt = now, SharedCount = 0
@@ -65,8 +73,13 @@ public class TaskRequestManager : ITaskRequestService
             CreatePlanningSnapshot(task, dto.UtcOffsetMinutes, now));
         var activity = await _activityWriter.WriteAsync(task, currentUserId, TaskActivityType.TaskCreated,
             createdAt: now);
+        await WorkingAccessEpochWriter.RecordTransitionAsync(_unitOfWork, _subTaskDal, task, currentUserId,
+            TaskWorkingAccessEpoch.TaskCreated, now, closesEpoch: false);
         await _unitOfWork.SaveChangesAsync();
         await _collaboration.PublishActivityAsync(activity);
+        if (_productAnalytics is not null)
+            await _productAnalytics.EmitAuthoritativeAsync("task_created", currentUserId, null,
+                new Dictionary<string, string?> { ["taskId"] = task.Id.ToString() });
         return new SuccessResult(Messages.DataAdded);
     }
 
@@ -87,11 +100,15 @@ public class TaskRequestManager : ITaskRequestService
                 return new ConflictDataResult<TaskRequestDto>("Assignee must be an active member of this workspace.");
         }
 
+        if (dto.MlConsentGranted && dto.MlConsentPolicyVersion is not null &&
+            dto.MlConsentPolicyVersion != TaskMlConsentEvent.CurrentPolicyVersion)
+            return new ConflictDataResult<TaskRequestDto>(OwnerPolicyChanged);
+
         var now = DateTime.UtcNow;
         var task = new TaskRequest
         {
             WorkspaceId = workspaceId, OwnerId = currentUserId, AssigneeUserId = dto.AssigneeUserId,
-            Title = dto.Title, Description = dto.Description, Category = dto.Category,
+            Title = dto.Title.Trim(), Description = dto.Description.Trim(), Category = dto.Category.Trim(),
             Priority = dto.Priority, Status = TaskStatus.Pending, DueDate = dto.DueDate,
             Activity = true, Visibility = TaskVisibility.Private, CreatedAt = now, SharedCount = 0
         };
@@ -108,6 +125,12 @@ public class TaskRequestManager : ITaskRequestService
         if (dto.AssigneeUserId.HasValue)
             assignmentActivity = await _activityWriter.WriteAsync(task, currentUserId,
                 TaskActivityType.UserAssigned, dto.AssigneeUserId.Value, createdAt: now);
+        await WorkingAccessEpochWriter.RecordTransitionAsync(_unitOfWork, _subTaskDal, task, currentUserId,
+            TaskWorkingAccessEpoch.TaskCreated, now, closesEpoch: false);
+        if (dto.AssigneeUserId.HasValue && dto.AssigneeUserId.Value != currentUserId)
+            await WorkingAccessEpochWriter.RecordTransitionAsync(_unitOfWork, _subTaskDal, task, dto.AssigneeUserId.Value,
+                TaskWorkingAccessEpoch.WorkspaceJoined, now, closesEpoch: false,
+                "WorkspaceMembers", assigneeMembership?.Id);
         _workspaceDal.TouchMembership(creator);
         if (assigneeMembership is not null && assigneeMembership.Id != creator.Id)
             _workspaceDal.TouchMembership(assigneeMembership);
@@ -116,6 +139,9 @@ public class TaskRequestManager : ITaskRequestService
         { return new ConflictDataResult<TaskRequestDto>(WorkspaceMessages.ConcurrentChange); }
         await _collaboration.PublishActivityAsync(activity);
         if (assignmentActivity is not null) await _collaboration.PublishActivityAsync(assignmentActivity);
+        if (_productAnalytics is not null)
+            await _productAnalytics.EmitAuthoritativeAsync("task_created", currentUserId, null,
+                new Dictionary<string, string?> { ["taskId"] = task.Id.ToString(), ["workspaceId"] = workspaceId.ToString() });
         return await GetTaskById(task.Id, currentUserId);
     }
 
@@ -175,8 +201,10 @@ public class TaskRequestManager : ITaskRequestService
             Activity = task.Activity, DueDate = task.DueDate, Visibility = task.Visibility.ToString(),
             CreatedAt = task.CreatedAt, IsOwner = isOwner, IsAssignee = task.AssigneeUserId == currentUserId,
             MlConsent = isOwner ? new TaskMlConsentDto(
-                task.MlConsentGranted && task.MlConsentPolicyVersion == TaskMlConsentEvent.CurrentPolicyVersion,
-                task.MlConsentGrantedAt, task.MlConsentRevokedAt, task.MlConsentPolicyVersion) : null,
+                task.MlConsentGranted && task.MlConsentPolicyVersion == TaskMlConsentEvent.CurrentPolicyVersion &&
+                IsOwnerAccessEpochValid(task, workspaceMembership?.JoinedAt),
+                task.MlConsentGrantedAt, task.MlConsentRevokedAt, task.MlConsentPolicyVersion,
+                TaskMlConsentEvent.CurrentPolicyVersion) : null,
             CollaborativeMlConsent = collaborativeMlConsent,
             CanView = canView, CanEdit = canEdit,
             CanShare = isOwner && task.WorkspaceId is null,
@@ -200,6 +228,8 @@ public class TaskRequestManager : ITaskRequestService
     {
         if (dto.Granted is not bool granted || dto.Version is < 0 || (granted && dto.Version is null))
             return new ErrorResult("A consent decision and a valid task version are required.");
+        if (granted && dto.PolicyVersion != TaskMlConsentEvent.CurrentPolicyVersion)
+            return new ConflictResult(OwnerPolicyChanged);
 
         await using var transaction = await _unitOfWork.BeginTransactionAsync();
         await _subTaskDal.LockParentWorkspaceAsync(taskId);
@@ -208,8 +238,10 @@ public class TaskRequestManager : ITaskRequestService
         if (task is null || task.OwnerId != currentUserId)
             return new ErrorResult(Messages.AuthorizationDenied);
 
-        var hasActiveWorkspaceAccess = !task.WorkspaceId.HasValue ||
-            await _workspaceDal.GetActiveMembershipAsync(task.WorkspaceId.Value, currentUserId) is not null;
+        var ownerMembership = task.WorkspaceId.HasValue
+            ? await _workspaceDal.GetActiveMembershipAsync(task.WorkspaceId.Value, currentUserId)
+            : null;
+        var hasActiveWorkspaceAccess = !task.WorkspaceId.HasValue || ownerMembership is not null;
         var hasCurrentAccess = task.Activity && task.DeletedAt is null && hasActiveWorkspaceAccess;
 
         if (granted)
@@ -236,8 +268,11 @@ public class TaskRequestManager : ITaskRequestService
                 return new ErrorResult(Messages.AuthorizationDenied);
         }
 
+        var sameAccessEpoch = !task.WorkspaceId.HasValue || !granted ||
+            IsOwnerAccessEpochValid(task, ownerMembership?.JoinedAt);
+
         if (task.MlConsentGranted == granted &&
-            (!granted || task.MlConsentPolicyVersion == TaskMlConsentEvent.CurrentPolicyVersion))
+            (!granted || (task.MlConsentPolicyVersion == TaskMlConsentEvent.CurrentPolicyVersion && sameAccessEpoch)))
             return new SuccessResult(Messages.DataUpdated);
 
         await RecordMlConsentAsync(task, granted, currentUserId, DateTime.UtcNow);
@@ -253,6 +288,18 @@ public class TaskRequestManager : ITaskRequestService
         }
         return new SuccessResult(Messages.DataUpdated);
     }
+
+    private static bool IsOwnerAccessEpochValid(TaskRequest task, DateTime? ownerJoinedAt)
+    {
+        if (!task.WorkspaceId.HasValue) return true;
+        if (!ownerJoinedAt.HasValue || !task.MlConsentGrantedAt.HasValue) return false;
+        return Microseconds(task.MlConsentGrantedAt.Value) >= Microseconds(ownerJoinedAt.Value);
+    }
+
+    private static bool SameMicroseconds(DateTime left, DateTime right) =>
+        Microseconds(left) == Microseconds(right);
+
+    private static long Microseconds(DateTime value) => value.Ticks / TimeSpan.TicksPerMicrosecond;
 
     private async Task RecordMlConsentAsync(TaskRequest task, bool granted, int actorId, DateTime now)
     {
@@ -309,7 +356,11 @@ public class TaskRequestManager : ITaskRequestService
             if (task.Version != dto.Version)
                 return new ConflictResult(ConcurrentChange);
             accessSince = membership?.JoinedAt ?? share?.SharedAt ?? task.CreatedAt;
-            if (TaskCollaborativeMlConsentHistory.IsGranted(latest, accessSince))
+            var requiresFreshEpochConsent = await _subTaskDal.HasWorkingAccessEpochSchemaAsync() &&
+                await WorkingAccessEpochWriter.LatestOpenAsync(_unitOfWork, taskId, currentUserId) is { } openEpoch &&
+                latest is not null &&
+                Microseconds(latest.OccurredAtUtc) < Microseconds(openEpoch.AccessStartedAtUtc);
+            if (!requiresFreshEpochConsent && TaskCollaborativeMlConsentHistory.IsGranted(latest, accessSince))
                 return new SuccessResult(Messages.DataUpdated);
         }
         else if (hasCurrentAccess)
@@ -364,17 +415,24 @@ public class TaskRequestManager : ITaskRequestService
         if (dto.DueDate.HasValue && dto.DueDate != task.DueDate &&
             dto.DueDate.Value < TaskCalendar.LocalDay(DateTime.UtcNow, dto.UtcOffsetMinutes))
             return new ErrorResult("Due date must be today or later when changed.");
-        if (task.Title == dto.Title && task.Description == dto.Description && task.Category == dto.Category &&
+        var title = dto.Title.Trim();
+        var description = dto.Description.Trim();
+        var category = dto.Category.Trim();
+        if (task.Title == title && task.Description == description && task.Category == category &&
             task.Priority == dto.Priority && task.DueDate == dto.DueDate) return new SuccessResult(Messages.DataUpdated);
         var revisionNumber = await _taskRequestDal.GetLatestPlanningRevisionNumberAsync(task.Id) + 1;
         var changedAt = DateTime.UtcNow;
-        task.Title = dto.Title; task.Description = dto.Description; task.Category = dto.Category;
+        task.Title = title; task.Description = description; task.Category = category;
         task.Priority = dto.Priority; task.DueDate = dto.DueDate;
         await _unitOfWork.GetRepository<TaskPlanningRevision>().AddAsync(
             CreatePlanningRevision(task, revisionNumber, currentUserId, changedAt));
         var activity = await _activityWriter.WriteAsync(task, currentUserId, TaskActivityType.TaskDetailsUpdated,
             createdAt: changedAt);
-        return await SaveTaskChange(task, activity, Messages.DataUpdated);
+        var result = await SaveTaskChange(task, activity, Messages.DataUpdated);
+        if (result.Success && _productAnalytics is not null)
+            await _productAnalytics.EmitAuthoritativeAsync("task_updated", currentUserId, null,
+                new Dictionary<string, string?> { ["taskId"] = task.Id.ToString() });
+        return result;
     }
 
     public async Task<IResult> AssignTaskAsync(int taskId, AssignTaskDto dto, int currentUserId)
@@ -386,6 +444,8 @@ public class TaskRequestManager : ITaskRequestService
         if (task.Version != dto.Version) return new ConflictResult(ConcurrentChange);
         if (task.Status is TaskStatus.Completed or TaskStatus.Cancelled or TaskStatus.InReview)
             return new ErrorResult("Responsibility cannot be changed in the current state.");
+        var validation = InputValidators.AssignTask.Validate(dto);
+        if (!validation.IsValid) return new InputValidationResult(validation);
         WorkspaceMember? assigneeMembership = null;
         if (task.WorkspaceId.HasValue)
         {
@@ -450,7 +510,7 @@ public class TaskRequestManager : ITaskRequestService
         if (resetActivity is not null) await _collaboration.PublishActivityAsync(resetActivity);
         if (result.Success && previous != task.OwnerId)
             await TryNotify(previous, NotificationType.TaskAssignment, "Task unassigned",
-                $"You are no longer assigned to '{task.Title}'.", task.Id);
+                $"You are no longer assigned to '{task.Title}'.", task, "task_unassigned_v1");
         return result;
     }
 
@@ -506,15 +566,24 @@ public class TaskRequestManager : ITaskRequestService
         return await ApplyStatus(task, currentUserId, TaskStatus.Cancelled, TaskActivityType.TaskCancelled, "Task cancelled.");
     }
 
-    public async Task<IResult> ReopenTaskAsync(int taskId, TaskWorkflowCommandDto dto, int currentUserId)
+    public async Task<IResult> ReopenTaskAsync(int taskId, ReopenTaskDto dto, int currentUserId)
     {
+        await using var transaction = await _unitOfWork.BeginTransactionAsync();
+        await _subTaskDal.LockParentWorkspaceAsync(taskId);
+        await _subTaskDal.LockParentAsync(taskId, exclusive: true);
         var task = await GetActiveTask(taskId);
         if (task is null) return new ErrorResult(Messages.DataNotFound);
         if (task.Version != dto.Version) return new ConflictResult(ConcurrentChange);
-        if (!await _taskRequestDal.CanManageAsync(task.Id, currentUserId))
+        if (task.OwnerId != currentUserId || !await _taskRequestDal.CanManageAsync(task.Id, currentUserId))
             return new ErrorResult(Messages.AuthorizationDenied);
         if (task.Status is not (TaskStatus.Completed or TaskStatus.Cancelled))
             return new ErrorResult("Only completed or cancelled tasks can be reopened.");
+        var validation = InputValidators.TaskReopen.Validate(dto);
+        var reason = dto.Reason?.Trim();
+        if (task.Status == TaskStatus.Completed && string.IsNullOrEmpty(reason))
+            validation.Errors.Add(new(nameof(dto.Reason), "") { ErrorCode = "required" });
+        if (!validation.IsValid) return new InputValidationResult(validation,
+            $"Reopening a completed task requires a reason of up to {TaskActivity.MaxReopeningReasonLength} characters.");
         if (task.WorkspaceId.HasValue)
         {
             var ownerMembership = await _workspaceDal.GetActiveMembershipAsync(task.WorkspaceId.Value, task.OwnerId);
@@ -530,7 +599,8 @@ public class TaskRequestManager : ITaskRequestService
                 _workspaceDal.TouchMembership(assigneeMembership);
             }
         }
-        return await ApplyStatus(task, currentUserId, TaskStatus.Pending, TaskActivityType.TaskReopened, "Task reopened.");
+        return await ApplyStatus(task, currentUserId, TaskStatus.Pending, TaskActivityType.TaskReopened, "Task reopened.",
+            transaction, string.IsNullOrEmpty(reason) ? null : reason);
     }
 
     public async Task<IDataResult<TaskSubmissionDto>> SubmitAsync(int taskId, CreateTaskSubmissionDto dto,
@@ -552,9 +622,10 @@ public class TaskRequestManager : ITaskRequestService
         }
         else if (!await _taskShareDal.HasPermissionAsync(task.Id, currentUserId, TaskPermission.Edit))
             return new ErrorDataResult<TaskSubmissionDto>(Messages.AuthorizationDenied);
-        var content = dto.Content?.Trim();
-        if (string.IsNullOrWhiteSpace(content) || content.Length > TaskSubmission.MaxContentLength)
-            return new ErrorDataResult<TaskSubmissionDto>("Submission must contain 1–10000 characters of nonblank text.");
+        var validation = InputValidators.TaskSubmission.Validate(dto);
+        if (!validation.IsValid) return new InputValidationResult<TaskSubmissionDto>(validation,
+            "Submission must contain 1–10000 characters of nonblank text.");
+        var content = dto.Content!.Trim();
 
         var submittedAt = DateTime.UtcNow;
         var submission = new TaskSubmission
@@ -576,7 +647,7 @@ public class TaskRequestManager : ITaskRequestService
         await _collaboration.PublishActivityAsync(activity);
         await _collaboration.PublishTaskChangedAsync(task.Id);
         await TryNotify(task.OwnerId, NotificationType.TaskUpdated, "Task submitted for review",
-            $"Revision {submission.RevisionNumber} of '{task.Title}' is waiting for review.", task.Id);
+            $"Revision {submission.RevisionNumber} of '{task.Title}' is waiting for review.", task, "task_review_pending_v1", submission.RevisionNumber);
         return new SuccessDataResult<TaskSubmissionDto>(MapSubmission(submission), "Work submitted for review.");
     }
 
@@ -601,13 +672,11 @@ public class TaskRequestManager : ITaskRequestService
         if (task.Version != dto.Version) return new ConflictDataResult<TaskSubmissionReviewDto>(ConcurrentChange);
         if (task.Status != TaskStatus.InReview)
             return new ConflictDataResult<TaskSubmissionReviewDto>("This submission is no longer actionable.");
-        if (!Enum.IsDefined(dto.Decision))
-            return new ErrorDataResult<TaskSubmissionReviewDto>("Review decision must be Approved or ChangesRequested.");
+        var validation = InputValidators.TaskReview.Validate(dto);
+        if (!validation.IsValid) return new InputValidationResult<TaskSubmissionReviewDto>(validation,
+            !Enum.IsDefined(dto.Decision) ? "Review decision must be Approved or ChangesRequested."
+                : "Changes requested requires nonblank feedback up to 5000 characters.");
         var feedback = dto.Feedback?.Trim();
-        if (feedback?.Length > TaskSubmissionReview.MaxFeedbackLength ||
-            dto.Decision == TaskReviewDecision.ChangesRequested && string.IsNullOrWhiteSpace(feedback))
-            return new ErrorDataResult<TaskSubmissionReviewDto>(
-                "Changes requested requires nonblank feedback up to 5000 characters.");
 
         var latest = await _taskRequestDal.GetLatestSubmissionAsync(task.Id);
         var validAssignee = task.AssigneeUserId.HasValue && task.AssigneeUserId != task.OwnerId &&
@@ -659,7 +728,8 @@ public class TaskRequestManager : ITaskRequestService
             dto.Decision == TaskReviewDecision.Approved ? "Submission approved" : "Changes requested",
             dto.Decision == TaskReviewDecision.Approved
                 ? $"Revision {latest.RevisionNumber} of '{task.Title}' was approved."
-                : $"Changes were requested for revision {latest.RevisionNumber} of '{task.Title}'.", task.Id);
+                : $"Changes were requested for revision {latest.RevisionNumber} of '{task.Title}'.", task,
+            dto.Decision == TaskReviewDecision.Approved ? "task_approved_v1" : "task_revision_requested_v1", latest.RevisionNumber);
         return new SuccessDataResult<TaskSubmissionReviewDto>(MapReview(review),
             dto.Decision == TaskReviewDecision.Approved ? "Submission approved." : "Changes requested.");
     }
@@ -668,21 +738,32 @@ public class TaskRequestManager : ITaskRequestService
         new SuccessDataResult<List<AwaitingReviewTaskDto>>(await _taskRequestDal.GetAwaitingReviewAsync(currentUserId));
 
     private async Task<IResult> ApplyStatus(TaskRequest task, int actorId, TaskStatus to,
-        TaskActivityType type, string message, IDbContextTransaction? transaction = null)
+        TaskActivityType type, string message, IDbContextTransaction? transaction = null, string? reopeningReason = null)
     {
         var from = task.Status;
         task.Status = to;
-        var activity = await _activityWriter.WriteAsync(task, actorId, type, fromStatus: from, toStatus: to);
+        var activity = await _activityWriter.WriteAsync(task, actorId, type, fromStatus: from, toStatus: to,
+            reopeningReason: reopeningReason);
         var result = await SaveTaskChange(task, activity, message, transaction: transaction);
         if (!result.Success) return result;
         if (type == TaskActivityType.WorkStarted && actorId != task.OwnerId)
             await TryNotify(task.OwnerId, NotificationType.TaskUpdated, "Work started",
-                $"Work started on '{task.Title}'.", task.Id);
+                $"Work started on '{task.Title}'.", task, "task_started_v1");
         if (type is TaskActivityType.TaskCancelled or TaskActivityType.TaskReopened &&
             task.AssigneeUserId.HasValue && task.AssigneeUserId != actorId)
             await TryNotify(task.AssigneeUserId.Value, NotificationType.TaskUpdated,
                 type == TaskActivityType.TaskCancelled ? "Task cancelled" : "Task reopened",
-                $"'{task.Title}' was {(type == TaskActivityType.TaskCancelled ? "cancelled" : "reopened")}.", task.Id);
+                $"'{task.Title}' was {(type == TaskActivityType.TaskCancelled ? "cancelled" : "reopened")}.", task,
+                type == TaskActivityType.TaskCancelled ? "task_cancelled_v1" : "task_reopened_v1");
+
+        if (_productAnalytics is not null && type is TaskActivityType.TaskCompleted or TaskActivityType.TaskReopened)
+        {
+            await _productAnalytics.EmitAuthoritativeAsync(
+                type == TaskActivityType.TaskCompleted ? "task_completed" : "task_reopened",
+                actorId,
+                null,
+                new Dictionary<string, string?> { ["taskId"] = task.Id.ToString() });
+        }
         return result;
     }
 
@@ -698,7 +779,11 @@ public class TaskRequestManager : ITaskRequestService
         task.DeletedByUserId = currentUserId;
         var activity = await _activityWriter.WriteAsync(task, currentUserId, TaskActivityType.TaskDeleted,
             createdAt: now);
-        return await SaveTaskChange(task, activity, Messages.DataUpdated);
+        var result = await SaveTaskChange(task, activity, Messages.DataUpdated);
+        if (result.Success && _productAnalytics is not null)
+            await _productAnalytics.EmitAuthoritativeAsync("task_archived", currentUserId, null,
+                new Dictionary<string, string?> { ["taskId"] = task.Id.ToString() });
+        return result;
     }
 
     public async Task<IDataResult<List<GetTasksDto>>> GetTasksByUserId(int userId) =>
@@ -769,15 +854,16 @@ public class TaskRequestManager : ITaskRequestService
     {
         if (previous.HasValue && previous != current && previous != task.OwnerId)
             await TryNotify(previous.Value, NotificationType.TaskAssignment, "Task reassigned",
-                $"You are no longer assigned to '{task.Title}'.", task.Id);
+                $"You are no longer assigned to '{task.Title}'.", task, "task_reassigned_v1");
         if (current != task.OwnerId)
             await TryNotify(current, NotificationType.TaskAssignment, "Task assigned to you",
-                $"You are now responsible for '{task.Title}'.", task.Id);
+                $"You are now responsible for '{task.Title}'.", task, "task_assigned_v1");
     }
 
-    private async Task TryNotify(int userId, NotificationType type, string title, string message, int taskId)
+    private async Task TryNotify(int userId, NotificationType type, string title, string message, TaskRequest task,
+        string templateKey, int? revision = null)
     {
-        try { await _notifications.CreateTaskNotificationAsync(userId, type, title, message, taskId); }
+        try { await _notifications.CreateTemplatedTaskNotificationAsync(userId, type, title, message, task.Id, templateKey, task.Title, revision); }
         catch (Exception)
         {
             _logger.LogWarning("Task notification delivery failed for notification type {NotificationType}.", type);

@@ -1,4 +1,5 @@
-﻿using Microsoft.AspNetCore.Authorization;
+using TaskTracker.API.Services;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using System.Security.Claims;
 using TaskTracker.Bussiness.Abstract;
@@ -140,7 +141,7 @@ namespace TaskTracker.API.Controllers
 
         [Authorize(Roles = "User")]
         [HttpPost("{taskId:int}/reopen")]
-        public async Task<IActionResult> Reopen(int taskId, TaskWorkflowCommandDto dto) =>
+        public async Task<IActionResult> Reopen(int taskId, ReopenTaskDto dto) =>
             ToActionResult(await _taskRequestService.ReopenTaskAsync(taskId, dto, _currentUserService.UserId));
 
         [Authorize(Roles = "User")]
@@ -169,7 +170,7 @@ namespace TaskTracker.API.Controllers
         public async Task<IActionResult> Submit(int taskId, CreateTaskSubmissionDto dto) =>
             ToDataActionResult(await _taskRequestService.SubmitAsync(taskId, dto, _currentUserService.UserId));
 
-        [Authorize(Roles = "User")]
+        [Authorize(Roles = "Admin,User")]
         [HttpGet("{taskId:int}/submissions")]
         public async Task<IActionResult> SubmissionHistory(int taskId) =>
             ToDataActionResult(await _taskRequestService.GetSubmissionHistoryAsync(taskId, _currentUserService.UserId));
@@ -187,7 +188,8 @@ namespace TaskTracker.API.Controllers
         private IActionResult ToActionResult(TaskTracker.Core.Utilities.Results.IResult result) =>
             result.Success ? Ok(result.Message) : result switch
             {
-                IConflictResult => Conflict(new { code = "conflict", message = result.Message }),
+                IInputValidationResult validation => ValidationResponse.BadRequest(HttpContext, validation.Failures),
+                IConflictResult => Conflict(new { code = "conflict", message = ApiMessageLocalization.Text(result.Message) }),
                 _ when result.Message == Messages.AuthorizationDenied => StatusCode(403, result.Message),
                 _ => BadRequest(result.Message)
             };
@@ -195,7 +197,8 @@ namespace TaskTracker.API.Controllers
         private IActionResult ToDataActionResult<T>(IDataResult<T> result) => result.Success ? Ok(result.Data) :
             result switch
             {
-                IConflictResult => Conflict(new { code = "conflict", message = result.Message }),
+                IInputValidationResult validation => ValidationResponse.BadRequest(HttpContext, validation.Failures),
+                IConflictResult => Conflict(new { code = "conflict", message = ApiMessageLocalization.Text(result.Message) }),
                 _ when result.Message == Messages.AuthorizationDenied => StatusCode(403, result.Message),
                 _ => BadRequest(result.Message)
             };

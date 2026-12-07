@@ -17,5 +17,8 @@ namespace TaskTracker.Entities.DTOs
         public DateOnly? DueDate { get; set; }
         public int UtcOffsetMinutes { get; set; }
         public bool MlConsentGranted { get; set; }
+
+        [StringLength(32)]
+        public string? MlConsentPolicyVersion { get; set; }
     }
 }

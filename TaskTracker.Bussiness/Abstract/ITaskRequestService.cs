@@ -23,7 +23,7 @@ namespace TaskTracker.Bussiness.Abstract
         Task<IResult> StartTaskAsync(int taskId, TaskWorkflowCommandDto dto, int currentUserId);
         Task<IResult> CompleteTaskAsync(int taskId, TaskWorkflowCommandDto dto, int currentUserId);
         Task<IResult> CancelTaskAsync(int taskId, TaskWorkflowCommandDto dto, int currentUserId);
-        Task<IResult> ReopenTaskAsync(int taskId, TaskWorkflowCommandDto dto, int currentUserId);
+        Task<IResult> ReopenTaskAsync(int taskId, ReopenTaskDto dto, int currentUserId);
         Task<IDataResult<List<TaskRequest>>> GetAllTasks();
         Task<IDataResult<List<GetTasksDto>>> GetTasksByUserId(int userId);
         Task<IDataResult<List<GetTasksDto>>> GetWorkspaceTasksAsync(int workspaceId, int currentUserId);

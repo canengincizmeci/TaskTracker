@@ -24,7 +24,7 @@ public sealed class TaskCalendarTests
     {
         var category = new string('ş', TaskRequest.MaxCategoryLength + 1);
         var create = new TaskRequestCreateDto { Title = "Task title", Description = "Description", Category = category, UtcOffsetMinutes = 841 };
-        var edit = new UpdateTaskRequestDto { Id = 1, Title = create.Title, Description = create.Description, Category = category, UtcOffsetMinutes = -721 };
+        var edit = new UpdateTaskRequestDto { Id = 1, Version = 0, Title = create.Title, Description = create.Description, Category = category, UtcOffsetMinutes = -721 };
         Assert.Equal(new[] { "Category", "UtcOffsetMinutes" }, new TaskRequestCreateDtoValidator().Validate(create).Errors.Select(error => error.PropertyName));
         Assert.Equal(new[] { "Category", "UtcOffsetMinutes" }, new UpdateTaskRequestDtoValidator().Validate(edit).Errors.Select(error => error.PropertyName));
         create.Category = category[..TaskRequest.MaxCategoryLength];

@@ -30,6 +30,11 @@ public enum WorkTaskSort
 
 public class WorkTaskQueryDto
 {
+    public const int MaxPageSize = 100;
+    public const int DefaultPageSize = 20;
+    public const int MaxOffset = 10_000;
+    public const int MaxSearchLength = 200;
+
     public WorkTaskScope Scope { get; set; } = WorkTaskScope.All;
     public string? Search { get; set; }
     public TaskStatus? Status { get; set; }
@@ -37,5 +42,17 @@ public class WorkTaskQueryDto
     public WorkTaskDueFilter Due { get; set; } = WorkTaskDueFilter.All;
     public WorkTaskSort Sort { get; set; } = WorkTaskSort.Due;
     public int Page { get; set; } = 1;
-    public int PageSize { get; set; } = 20;
+    public int PageSize { get; set; } = DefaultPageSize;
+
+    public bool TryGetOffset(out int offset)
+    {
+        var requested = ((long)Page - 1) * PageSize;
+        if (Page < 1 || PageSize is < 1 or > MaxPageSize || requested > MaxOffset)
+        {
+            offset = 0;
+            return false;
+        }
+        offset = (int)requested;
+        return true;
+    }
 }

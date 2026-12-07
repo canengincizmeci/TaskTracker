@@ -14,7 +14,8 @@ namespace TaskTracker.Entities.DTOs
         public string Category { get; set; }
         public TaskPriority Priority { get; set; }
         // Workflow state is changed only by dedicated commands.
-        public long Version { get; set; }
+        [ExpectedVersion]
+        public long Version { get; set; } = ExpectedVersionAttribute.Missing;
         public bool Activity { get; set; }
         public DateOnly? DueDate { get; set; }
         public int UtcOffsetMinutes { get; set; }

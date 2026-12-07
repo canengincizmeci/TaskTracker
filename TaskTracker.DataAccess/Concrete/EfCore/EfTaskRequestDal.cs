@@ -193,7 +193,7 @@ namespace TaskTracker.DataAccess.Concrete.EfCore
             {
                 AssignedToMeCount = assignedToMeCount + await DashboardSubTasks(userId).CountAsync(x => x.IsAssigned &&
                     x.Status != TaskStatus.Completed && x.Status != TaskStatus.Cancelled),
-                AwaitingMyReviewCount = awaitingMyReviewCount + await DashboardSubTasks(userId).CountAsync(x =>
+                AwaitingMyReviewCount = awaitingMyReviewCount + await DashboardSubTasks(userId, reviewRows: true).CountAsync(x =>
                     x.IsOwned && !x.ParentLocked && x.Status == TaskStatus.InReview && x.AssigneeCanWork &&
                     x.AssigneeUserId != x.OwnerId && x.LatestSubmissionAuthorId == x.AssigneeUserId &&
                     x.LatestReviewDecision == null),
@@ -207,6 +207,8 @@ namespace TaskTracker.DataAccess.Concrete.EfCore
         public async Task<PagedWorkTasksDto> GetWorkTasksAsync(
             int userId, WorkTaskQueryDto query, DateOnly todayUtc)
         {
+            if (!query.TryGetOffset(out var offset))
+                throw new ArgumentOutOfRangeException(nameof(query), "The work query requires a bounded page.");
             var tasks = _context.TaskRequests.AsNoTracking().Where(x => x.Activity &&
                 (x.WorkspaceId == null && (x.OwnerId == userId || x.AssigneeUserId == userId ||
                      x.TaskShares.Any(s => s.SharedWithUserId == userId &&
@@ -236,6 +238,8 @@ namespace TaskTracker.DataAccess.Concrete.EfCore
                 Description = x.Description,
                 Category = x.Category,
                 Status = x.Status,
+                WorkflowStatus = x.Status,
+                HasAssignment = x.AssigneeUserId.HasValue,
                 Priority = x.Priority,
                 DueDate = x.DueDate,
                 OwnerId = x.OwnerId,
@@ -273,7 +277,8 @@ namespace TaskTracker.DataAccess.Concrete.EfCore
 
             if (query.Scope != WorkTaskScope.Shared)
             {
-                var subtasks = DashboardSubTasks(userId);
+                var subtasks = DashboardSubTasks(userId,
+                    reviewRows: query.Scope == WorkTaskScope.Owned && query.Sort == WorkTaskSort.ReviewAge);
                 if (query.Scope == WorkTaskScope.Owned) subtasks = subtasks.Where(x => x.IsOwned);
                 if (query.Scope == WorkTaskScope.Assigned) subtasks = subtasks.Where(x => x.IsAssigned);
                 rows = rows.Concat(subtasks);
@@ -311,8 +316,8 @@ namespace TaskTracker.DataAccess.Concrete.EfCore
                 _ => rows.OrderBy(x => !x.DueDate.HasValue).ThenBy(x => x.DueDate).ThenBy(x => x.TaskId)
             };
 
-            var items = await ordered.ThenBy(x => x.SubTaskId.HasValue).ThenBy(x => x.SubTaskId)
-                .Skip((query.Page - 1) * query.PageSize).Take(query.PageSize)
+            var items = await ordered.ThenBy(x => x.SubTaskId.HasValue).ThenBy(x => x.SubTaskId).ThenBy(x => x.LatestSubmissionId)
+                .Skip(offset).Take(query.PageSize)
                 .Select(x => new WorkTaskListItemDto
                 {
                     TaskId = x.TaskId,
@@ -337,16 +342,16 @@ namespace TaskTracker.DataAccess.Concrete.EfCore
                         x.AssigneeUserId != x.OwnerId && x.AssigneeCanWork &&
                         x.LatestSubmissionAuthorId == x.AssigneeUserId && x.LatestReviewDecision == null
                             ? WorkTaskNextAction.Review
-                        : x.IsAssigned && !x.IsOwned && x.Status == TaskStatus.InProgress &&
+                        : x.IsAssigned && !x.IsOwned && x.WorkflowStatus == TaskStatus.InProgress &&
                           x.CurrentUserCanWork && x.LatestSubmissionAuthorId == userId &&
                           x.LatestReviewDecision == TaskReviewDecision.ChangesRequested
                             ? WorkTaskNextAction.Revise
-                        : x.IsAssigned && !x.IsOwned && x.Status == TaskStatus.InProgress &&
+                        : x.IsAssigned && !x.IsOwned && x.WorkflowStatus == TaskStatus.InProgress &&
                           x.CurrentUserCanWork
                             ? WorkTaskNextAction.Submit
-                        : x.Status == TaskStatus.Pending &&
+                        : x.WorkflowStatus == TaskStatus.Pending &&
                           (x.IsAssigned && (x.IsOwned || x.CurrentUserCanWork) ||
-                           !x.AssigneeUserId.HasValue && x.IsOwned)
+                           !x.HasAssignment && x.IsOwned)
                             ? WorkTaskNextAction.Start
                             : WorkTaskNextAction.View,
                     LatestSubmissionId = x.LatestSubmissionId,
@@ -363,22 +368,34 @@ namespace TaskTracker.DataAccess.Concrete.EfCore
                 Page = query.Page,
                 PageSize = query.PageSize,
                 TotalCount = totalCount,
-                TotalPages = totalCount == 0 ? 0 : (totalCount + query.PageSize - 1) / query.PageSize
+                TotalPages = totalCount == 0 ? 0 : Math.Min(1 + (totalCount - 1) / query.PageSize,
+                    1 + WorkTaskQueryDto.MaxOffset / query.PageSize)
             };
         }
 
-        private IQueryable<WorkTaskQueryRow> DashboardSubTasks(int userId) =>
+        private IQueryable<WorkTaskQueryRow> DashboardSubTasks(int userId, bool reviewRows = false) =>
             from x in _context.SubTasks.AsNoTracking()
             let parent = x.TaskRequest
             let owned = parent.OwnerId == userId
             let canWork = parent.WorkspaceId != null ? parent.Workspace!.Members.Any(m => m.UserId == userId && m.IsActive)
                 : owned || parent.TaskShares.Any(s => s.SharedWithUserId == userId &&
                     s.Permission >= TaskPermission.Edit && s.Permission <= TaskPermission.Manage)
-            let assigned = x.AssigneeUserId == userId && canWork
-            let assigneeCanWork = x.AssigneeUserId != null && (parent.WorkspaceId != null
-                ? parent.Workspace!.Members.Any(m => m.UserId == x.AssigneeUserId && m.IsActive)
-                : parent.TaskShares.Any(s => s.SharedWithUserId == x.AssigneeUserId &&
+            let tracked = x.Assignments.Any()
+            let assigned = canWork && (tracked
+                ? x.Assignments.Any(a => a.UserId == userId && a.RemovedAtUtc == null)
+                : x.AssigneeUserId == userId)
+            join candidate in _context.SubTaskAssignments.Where(a => a.RemovedAtUtc == null &&
+                (reviewRows ? a.Status == TaskStatus.InReview : a.UserId == userId))
+                on x.Id equals candidate.SubTaskId into candidates
+            from participant in candidates.DefaultIfEmpty()
+            let assigneeId = participant != null ? (int?)participant.UserId : reviewRows && tracked ? null : x.AssigneeUserId
+            let assigneeCanWork = assigneeId != null && (parent.WorkspaceId != null
+                ? parent.Workspace!.Members.Any(m => m.UserId == assigneeId && m.IsActive)
+                : parent.TaskShares.Any(s => s.SharedWithUserId == assigneeId &&
                     s.Permission >= TaskPermission.Edit && s.Permission <= TaskPermission.Manage))
+            let latest = _context.SubTaskSubmissions.Where(s => s.SubTaskId == x.Id && s.TaskRequestId == parent.Id &&
+                (participant != null ? s.AssignmentId == participant.Id : !reviewRows || !tracked))
+                .OrderByDescending(s => s.RevisionNumber).Select(s => (int?)s.Id).FirstOrDefault()
             where x.Activity && parent.Activity && parent.Status != TaskStatus.Completed && parent.Status != TaskStatus.Cancelled &&
                 (owned || assigned) && (parent.WorkspaceId == null || canWork)
             select new WorkTaskQueryRow
@@ -392,27 +409,28 @@ namespace TaskTracker.DataAccess.Concrete.EfCore
                 Description = x.Description,
                 Category = parent.Category,
                 Status = x.Status,
+                WorkflowStatus = participant != null && !reviewRows && x.Status != TaskStatus.Cancelled
+                    ? participant.Status : x.Status,
+                HasAssignment = tracked ? x.Assignments.Any(a => a.RemovedAtUtc == null) : x.AssigneeUserId.HasValue,
                 Priority = x.Priority,
                 DueDate = x.DueDate,
                 OwnerId = parent.OwnerId,
                 OwnerUserName = parent.Owner.UserName,
-                AssigneeUserId = x.AssigneeUserId,
-                AssigneeUserName = x.Assignee != null ? x.Assignee.UserName : null,
+                AssigneeUserId = assigneeId,
+                AssigneeUserName = participant != null ? participant.User.UserName :
+                    reviewRows && tracked ? null : x.Assignee != null ? x.Assignee.UserName : null,
                 IsOwned = owned,
                 IsAssigned = assigned,
                 IsShared = false,
                 CurrentUserCanWork = canWork,
                 AssigneeCanWork = assigneeCanWork,
-                LatestSubmissionId = _context.SubTaskSubmissions.Where(s => s.SubTaskId == x.Id && s.TaskRequestId == parent.Id)
-                    .OrderByDescending(s => s.RevisionNumber).Select(s => (int?)s.Id).FirstOrDefault(),
-                LatestSubmissionAuthorId = _context.SubTaskSubmissions.Where(s => s.SubTaskId == x.Id && s.TaskRequestId == parent.Id)
-                    .OrderByDescending(s => s.RevisionNumber).Select(s => (int?)s.SubmittedByUserId).FirstOrDefault(),
-                LatestSubmissionCreatedAt = _context.SubTaskSubmissions.Where(s => s.SubTaskId == x.Id && s.TaskRequestId == parent.Id)
-                    .OrderByDescending(s => s.RevisionNumber).Select(s => (DateTime?)s.CreatedAt).FirstOrDefault(),
-                LatestReviewDecision = _context.SubTaskSubmissions.Where(s => s.SubTaskId == x.Id && s.TaskRequestId == parent.Id)
-                    .OrderByDescending(s => s.RevisionNumber).Select(s => _context.SubTaskSubmissionReviews
-                    .Where(r => r.SubTaskSubmissionId == s.Id).Select(r => (TaskReviewDecision?)r.Decision).SingleOrDefault())
-                    .FirstOrDefault(),
+                LatestSubmissionId = latest,
+                LatestSubmissionAuthorId = _context.SubTaskSubmissions.Where(s => s.Id == latest)
+                    .Select(s => (int?)s.SubmittedByUserId).FirstOrDefault(),
+                LatestSubmissionCreatedAt = _context.SubTaskSubmissions.Where(s => s.Id == latest)
+                    .Select(s => (DateTime?)s.CreatedAt).FirstOrDefault(),
+                LatestReviewDecision = _context.SubTaskSubmissionReviews.Where(r => r.SubTaskSubmissionId == latest)
+                    .Select(r => (TaskReviewDecision?)r.Decision).SingleOrDefault(),
                 CreatedAt = x.CreatedAt
             };
 
@@ -427,6 +445,8 @@ namespace TaskTracker.DataAccess.Concrete.EfCore
             public string Description { get; init; } = null!;
             public string Category { get; init; } = null!;
             public TaskStatus Status { get; init; }
+            public TaskStatus WorkflowStatus { get; init; }
+            public bool HasAssignment { get; init; }
             public TaskPriority Priority { get; init; }
             public DateOnly? DueDate { get; init; }
             public int OwnerId { get; init; }
