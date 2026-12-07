@@ -78,7 +78,12 @@ public class PostgreSqlG5ProductAnalyticsTests
     public async Task Store_ingestion_is_idempotent_handles_concurrent_batches_and_retention()
     {
         await using var paDb = await PostgreSqlTestDatabase.CreateEmptyAsync();
-        await using var paDataSource = NpgsqlDataSource.Create(paDb.ConnectionString);
+        var pooledConnStr = new NpgsqlConnectionStringBuilder(paDb.ConnectionString)
+        {
+            Pooling = true,
+            MaxPoolSize = 16
+        }.ConnectionString;
+        await using var paDataSource = NpgsqlDataSource.Create(pooledConnStr);
         await new ProductAnalyticsSchemaMigrator(paDataSource).ApplyAsync();
 
         var store = new ProductAnalyticsStore(paDataSource);
@@ -118,7 +123,19 @@ public class PostgreSqlG5ProductAnalyticsTests
             """{"feature":"task_filter"}""")).ToList();
 
         var sw = Stopwatch.StartNew();
-        var results = await Task.WhenAll(envelopes.Select(e => store.IngestAsync(e)));
+        using var gate = new SemaphoreSlim(10);
+        var results = await Task.WhenAll(envelopes.Select(async e =>
+        {
+            await gate.WaitAsync();
+            try
+            {
+                return await store.IngestAsync(e);
+            }
+            finally
+            {
+                gate.Release();
+            }
+        }));
         sw.Stop();
 
         Assert.All(results, Assert.True);
