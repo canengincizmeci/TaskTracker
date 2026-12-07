@@ -1,12 +1,17 @@
 import axiosClient from "./axiosClient";
 import type { Notification } from "../types/notification";
 
-async function getUserNotifications(): Promise<Notification[]> {
-  const response = await axiosClient.get(
-    "/Notification/user-notifications"
-  );
+export const UNREAD_COUNT_EVENT = "notification-unread-count-change";
 
-  return response.data;
+export async function getNotificationPage(beforeId?: number, signal?: AbortSignal) {
+  const { data } = await axiosClient.get<{ items: Notification[]; nextBeforeId: number | null }>(
+    "/Notification/user-notifications/page", { params: { beforeId }, signal });
+  return data;
+}
+
+export async function getUnreadCount(signal: AbortSignal) {
+  const { data } = await axiosClient.get<{ count: number }>("/Notification/unread-count", { signal });
+  return data.count;
 }
 
 async function markAsRead(notificationId: number): Promise<string> {
@@ -26,7 +31,6 @@ async function markAllAsRead(): Promise<string> {
 }
 
 export {
-  getUserNotifications,
   markAsRead,
   markAllAsRead
 };

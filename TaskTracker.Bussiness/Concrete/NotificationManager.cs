@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using Microsoft.Extensions.Logging;
 using System.Text;
@@ -37,6 +37,9 @@ namespace TaskTracker.Bussiness.Concrete
                 UserId = userId,
                 Type = NotificationType.TaskShareInvitation,
                 Title = "New Task Invitation",
+                TemplateKey = "task_invitation_v1",
+                TemplateTaskTitle = taskTitle,
+                TemplateActorName = inviterUserName,
                 Message = $"{inviterUserName} invited you to collaborate on '{taskTitle}'.",
                 RelatedEntityId = invitationId,
                 RedirectUrl = $"/tasks/invitations/{invitationId}",
@@ -48,22 +51,9 @@ namespace TaskTracker.Bussiness.Concrete
 
             await _unitOfWork.SaveChangesAsync();
 
-            var notificationDto = new NotificationDto
-            {
-                Id = notification.Id,
-                UserId = notification.UserId,
-                Type = notification.Type,
-                Title = notification.Title,
-                Message = notification.Message,
-                IsRead = notification.IsRead,
-                RelatedEntityId = notification.RelatedEntityId,
-                RedirectUrl = notification.RedirectUrl,
-                CreatedAt = notification.CreatedAt,
-                ReadAt = notification.ReadAt
-            };
             try
             {
-                await _realtimeNotificationService.SendNotificationAsync(userId, notificationDto);
+                await _realtimeNotificationService.SendNotificationAsync(userId, Map(notification));
             }
             catch (Exception)
             {
@@ -73,8 +63,16 @@ namespace TaskTracker.Bussiness.Concrete
             
         }
 
-        public async Task CreateTaskNotificationAsync(int userId, NotificationType type, string title, string message,
-            int taskId, string? redirectUrl = null)
+        public Task CreateTaskNotificationAsync(int userId, NotificationType type, string title, string message,
+            int taskId, string? redirectUrl = null) =>
+            StoreTaskNotificationAsync(userId, type, title, message, taskId, redirectUrl);
+
+        public Task CreateTemplatedTaskNotificationAsync(int userId, NotificationType type, string title, string message,
+            int taskId, string templateKey, string taskTitle, int? revision = null, string? redirectUrl = null) =>
+            StoreTaskNotificationAsync(userId, type, title, message, taskId, redirectUrl, templateKey, taskTitle, revision);
+
+        private async Task StoreTaskNotificationAsync(int userId, NotificationType type, string title, string message,
+            int taskId, string? redirectUrl, string? templateKey = null, string? taskTitle = null, int? revision = null)
         {
             var notification = new Notification
             {
@@ -82,6 +80,9 @@ namespace TaskTracker.Bussiness.Concrete
                 Type = type,
                 Title = title,
                 Message = message,
+                TemplateKey = templateKey,
+                TemplateTaskTitle = taskTitle,
+                TemplateRevision = revision,
                 RelatedEntityId = taskId,
                 RedirectUrl = redirectUrl ?? $"/tasks/task-detail/{taskId}",
                 IsRead = false,
@@ -99,13 +100,17 @@ namespace TaskTracker.Bussiness.Concrete
             }
         }
 
-        private static NotificationDto Map(Notification notification) => new()
+        internal static NotificationDto Map(Notification notification) => new()
         {
             Id = notification.Id,
             UserId = notification.UserId,
             Type = notification.Type,
             Title = notification.Title,
             Message = notification.Message,
+            TemplateKey = notification.TemplateKey,
+            TemplateTaskTitle = notification.TemplateTaskTitle,
+            TemplateActorName = notification.TemplateActorName,
+            TemplateRevision = notification.TemplateRevision,
             IsRead = notification.IsRead,
             RelatedEntityId = notification.RelatedEntityId,
             RedirectUrl = notification.RedirectUrl,
@@ -120,19 +125,7 @@ namespace TaskTracker.Bussiness.Concrete
             var notifications = await notificationRepository.GetAllAsync(n => n.UserId == userId);
 
             var notificationDtos = notifications.OrderByDescending(n => n.CreatedAt)
-                .Select(n => new NotificationDto
-                {
-                    Id = n.Id,
-                    UserId = n.UserId,
-                    Type = n.Type,
-                    Title = n.Title,
-                    Message = n.Message,
-                    IsRead = n.IsRead,
-                    RelatedEntityId = n.RelatedEntityId,
-                    RedirectUrl = n.RedirectUrl,
-                    CreatedAt = n.CreatedAt,
-                    ReadAt = n.ReadAt
-                })
+                .Select(Map)
                 .ToList();
 
             return new SuccessDataResult<List<NotificationDto>>(notificationDtos);

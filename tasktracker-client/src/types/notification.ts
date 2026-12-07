@@ -3,6 +3,10 @@ export interface Notification {
   type: number;
   title: string;
   message: string;
+  templateKey?: string | null;
+  templateTaskTitle?: string | null;
+  templateActorName?: string | null;
+  templateRevision?: number | null;
   isRead: boolean;
   relatedEntityId?: number | null;
   redirectUrl?: string | null;

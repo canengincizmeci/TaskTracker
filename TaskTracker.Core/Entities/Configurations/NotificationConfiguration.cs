@@ -1,4 +1,4 @@
-﻿using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 using System;
 using System.Collections.Generic;
@@ -12,6 +12,10 @@ namespace TaskTracker.Core.Entities.Configurations
         public void Configure(EntityTypeBuilder<Notification> builder)
         {
             builder.ToTable("Notifications");
+
+            builder.Property(notification => notification.TemplateKey).HasMaxLength(64);
+            builder.Property(notification => notification.TemplateTaskTitle).HasMaxLength(150);
+            builder.Property(notification => notification.TemplateActorName).HasMaxLength(50);
 
             builder.HasKey(x => x.Id);
             builder.Property(x => x.Id).ValueGeneratedOnAdd();

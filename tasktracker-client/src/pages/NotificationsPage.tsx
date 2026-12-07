@@ -1,84 +1,102 @@
-import { useEffect, useRef, useState } from "react";
+import { notificationText } from "../i18n/notificationText";
+import { useTranslation, useLocale } from "../i18n/localeContext";
+import { formatDate } from "../i18n/format";
+import { uiText, useUiText } from "../i18n/uiText";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import {
-  getUserNotifications,
+  getNotificationPage,
+  UNREAD_COUNT_EVENT,
   markAllAsRead,
   markAsRead,
 } from "../api/notificationService";
-import { notificationHubConnection } from "../services/signalRService";
+import { notificationHubConnection, onNotificationReconnect } from "../services/signalRService";
 import type { Notification } from "../types/notification";
 import InboxLocalNav from "../components/InboxLocalNav";
+import { useAuth } from "../context/AuthContext";
+import { useUnreadCount } from "../hooks/useUnreadCount";
 
-const UNREAD_COUNT_EVENT = "notification-unread-count-change";
 
-function formatDate(value: string) {
-  return new Date(value).toLocaleString(undefined, {
-    dateStyle: "medium",
-    timeStyle: "short",
-  });
+function mergeNotifications(preferred: Notification[], incoming: Notification[]) {
+  const byId = new Map(incoming.map(item => [item.id, item]));
+  for (const item of preferred) byId.set(item.id, item);
+  return [...byId.values()].sort((x, y) => Date.parse(y.createdAt) - Date.parse(x.createdAt) || y.id - x.id);
 }
 
 function NotificationsPage() {
+  const ui = useUiText();
+  const t = useTranslation("notifications");
+  const { language } = useLocale();
   const [notifications, setNotifications] = useState<Notification[]>([]);
   const [loading, setLoading] = useState(true);
+  const unreadCount = useUnreadCount(useAuth().token);
+  const [nextBeforeId, setNextBeforeId] = useState<number | null>(null);
   const [markingAll, setMarkingAll] = useState(false);
   const [failure, setFailure] = useState("");
-  const markAllInFlight = useRef(false);
-  const liveUnreadDuringMarkAll = useRef(new Set<number>());
+  const [actionError, setActionError] = useState<"notification.readFailed" | "notification.markAllFailed">();
+  const pendingFocus = useRef<{ id: number; opener: HTMLButtonElement; row: HTMLElement }>(null);
+  useLayoutEffect(() => {
+    const focus = pendingFocus.current;
+    if (!focus || !notifications.some(notification => notification.id === focus.id && notification.isRead)) return;
+    pendingFocus.current = null;
+    if (focus.row.isConnected && (document.activeElement === document.body || document.activeElement === focus.opener)) {
+      focus.row.focus();
+    }
+  }, [notifications]);
+  const request = useRef<AbortController | null>(null);
+  const retryBeforeId = useRef<number | undefined>(undefined);
+  const arrivals = useRef<Notification[]>([]);
+  const markingAllRequest = useRef(false);
 
-  useEffect(() => {
-    let isActive = true;
-
-    const handleNotification = (notification: Notification) => {
-      if (markAllInFlight.current && !notification.isRead) {
-        liveUnreadDuringMarkAll.current.add(notification.id);
+  const loadPage = useCallback(async (beforeId?: number) => {
+    request.current?.abort();
+    const controller = new AbortController();
+    request.current = controller;
+    retryBeforeId.current = beforeId;
+    arrivals.current = [];
+    setLoading(true);
+    setFailure("");
+    try {
+      const page = await getNotificationPage(beforeId, controller.signal);
+      if (controller.signal.aborted) return;
+      const duringLoad = arrivals.current;
+      setNotifications(previous => {
+        if (beforeId !== undefined) return mergeNotifications(previous, page.items);
+        return mergeNotifications(page.items, duringLoad);
+      });
+      setNextBeforeId(page.nextBeforeId);
+    } catch {
+      if (!controller.signal.aborted) setFailure(uiText("feedback.notificationLoad"));
+    } finally {
+      if (!controller.signal.aborted) {
+        request.current = null;
+        setLoading(false);
       }
-
-      setNotifications((currentNotifications) =>
-        currentNotifications.some((item) => item.id === notification.id)
-          ? currentNotifications
-          : [notification, ...currentNotifications]
-      );
-    };
-
-    notificationHubConnection.on("ReceiveNotification", handleNotification);
-
-    const loadNotifications = async () => {
-      try {
-        const initialNotifications = await getUserNotifications();
-
-        if (isActive) {
-          setNotifications((currentNotifications) => {
-            const currentIds = new Set(
-              currentNotifications.map((notification) => notification.id)
-            );
-
-            return [
-              ...currentNotifications,
-              ...initialNotifications.filter(
-                (notification) => !currentIds.has(notification.id)
-              ),
-            ];
-          });
-        }
-      } catch {
-        if (isActive) setFailure("Notifications could not be loaded.");
-      } finally {
-        if (isActive) setLoading(false);
-      }
-    };
-
-    void loadNotifications();
-
-    return () => {
-      isActive = false;
-      notificationHubConnection.off("ReceiveNotification", handleNotification);
-    };
+    }
   }, []);
 
-  const handleMarkAsRead = async (notificationId: number) => {
+  useEffect(() => {
+    const receive = (notification: Notification) => {
+      if (request.current) arrivals.current = mergeNotifications(arrivals.current, [notification]);
+      setNotifications(previous => mergeNotifications(previous, [notification]));
+    };
+    notificationHubConnection.on("ReceiveNotification", receive);
+    const removeReconnectListener = onNotificationReconnect(() => void loadPage());
+    const initial = window.setTimeout(() => void loadPage(), 0);
+    return () => {
+      window.clearTimeout(initial);
+      request.current?.abort();
+      notificationHubConnection.off("ReceiveNotification", receive);
+      removeReconnectListener();
+    };
+  }, [loadPage]);
+
+  const handleMarkAsRead = async (notificationId: number, opener?: HTMLButtonElement) => {
+    setActionError(undefined);
     try {
       await markAsRead(notificationId);
+      const row = opener?.closest<HTMLElement>("li");
+      if (row && opener) pendingFocus.current = { id: notificationId, opener, row };
       const readAt = new Date().toISOString();
 
       setNotifications((currentNotifications) =>
@@ -89,107 +107,43 @@ function NotificationsPage() {
         )
       );
 
-      window.dispatchEvent(
-        new CustomEvent(UNREAD_COUNT_EVENT, {
-          detail: { notificationId },
-        })
-      );
+      window.dispatchEvent(new window.Event(UNREAD_COUNT_EVENT));
     } catch {
-      console.error("Failed to mark notification as read.");
+      setActionError("notification.readFailed");
     }
   };
 
   const handleMarkAllAsRead = async () => {
-    if (loading || markingAll || markAllInFlight.current) return;
-
-    const unreadAtStart = new Set(
-      notifications
-        .filter((notification) => !notification.isRead)
-        .map((notification) => notification.id)
-    );
-
-    markAllInFlight.current = true;
-    liveUnreadDuringMarkAll.current.clear();
+    if (loading || markingAllRequest.current) return;
+    markingAllRequest.current = true;
+    setActionError(undefined);
     setMarkingAll(true);
-
     try {
       await markAllAsRead();
-      try {
-        const refreshedNotifications = await getUserNotifications();
-        const refreshedById = new Map(
-          refreshedNotifications.map((notification) => [notification.id, notification])
-        );
-        const liveUnreadIds = new Set(liveUnreadDuringMarkAll.current);
-        const unreadCandidates = new Set([
-          ...unreadAtStart,
-          ...liveUnreadIds,
-        ]);
-
-        unreadCandidates.forEach((notificationId) => {
-          if (refreshedById.get(notificationId)?.isRead === true) {
-            window.dispatchEvent(
-              new CustomEvent(UNREAD_COUNT_EVENT, {
-                detail: { notificationId },
-              })
-            );
-          }
-        });
-
-        setNotifications((currentNotifications) => {
-          const refreshedIds = new Set(
-            refreshedNotifications.map((notification) => notification.id)
-          );
-          const liveAfterSnapshot = currentNotifications.filter(
-            (notification) =>
-              liveUnreadIds.has(notification.id) && !refreshedIds.has(notification.id)
-          );
-
-          return [...liveAfterSnapshot, ...refreshedNotifications];
-        });
-      } catch {
-        const readAt = new Date().toISOString();
-
-        setNotifications((currentNotifications) =>
-          currentNotifications.map((notification) =>
-            unreadAtStart.has(notification.id)
-              ? { ...notification, isRead: true, readAt }
-              : notification
-          )
-        );
-
-        unreadAtStart.forEach((notificationId) => {
-          window.dispatchEvent(
-            new CustomEvent(UNREAD_COUNT_EVENT, {
-              detail: { notificationId },
-            })
-          );
-        });
-      }
+      window.dispatchEvent(new window.Event(UNREAD_COUNT_EVENT));
+      await loadPage();
     } catch {
-      console.error("Failed to mark all notifications as read.");
+      setActionError("notification.markAllFailed");
     } finally {
-      markAllInFlight.current = false;
-      liveUnreadDuringMarkAll.current.clear();
+      markingAllRequest.current = false;
       setMarkingAll(false);
     }
   };
-
-  const unreadCount = notifications.filter((notification) => !notification.isRead).length;
 
   return (
     <main className="page public-page inbox-page">
       <div className="inbox-shell">
         <header className="inbox-header">
           <div>
-            <p className="eyebrow">INBOX</p>
-            <h1>Inbox</h1>
-            <p>Review updates and collaboration requests that need your attention.</p>
+            <p className="eyebrow">{ui("inbox.heading")}</p>
+            <h1>{ui("nav.inbox")}</h1>
+            <p>{ui("inbox.reviewUpdates")}</p>
           </div>
           <div className="inbox-header__actions">
-            <span className="inbox-count" aria-live="polite">{unreadCount} unread</span>
+            <span className="inbox-count" aria-live="polite" aria-atomic="true">{unreadCount} {ui("inbox.unread")}</span>
             <button type="button" className="secondary-button" onClick={() => void handleMarkAllAsRead()}
               disabled={loading || markingAll || unreadCount === 0}>
-              {markingAll ? "Marking all..." : "Mark all as read"}
+              {ui(markingAll ? "notification.markingAll" : "notification.markAll")}
             </button>
           </div>
         </header>
@@ -198,41 +152,48 @@ function NotificationsPage() {
 
         <section className="inbox-section" aria-labelledby="notifications-title">
           <div className="inbox-section__heading">
-            <div><p className="eyebrow">UPDATES</p><h2 id="notifications-title">Notifications</h2></div>
-            {!loading && !failure && <span>{notifications.length} total</span>}
+            <div><p className="eyebrow">{ui("inbox.updates")}</p><h2 id="notifications-title">{ui("inbox.notifications")}</h2></div>
           </div>
 
-          {failure && <p role="alert" className="inbox-alert">{failure}</p>}
-          {loading && <div className="inbox-state" role="status">Loading notifications...</div>}
+          {failure && <p role="alert" className="inbox-alert">{failure}{" "}
+            <button className="tw-inline-action" type="button" onClick={() => void loadPage(retryBeforeId.current)}>{ui("common.retry")}</button>
+          </p>}
+          {actionError && <p role="alert" className="inbox-alert">{ui(actionError)}</p>}
+          {loading && <div className="inbox-state" role="status">{ui("inbox.loading")}</div>}
           {!loading && !failure && notifications.length === 0 && <div className="inbox-state">
-            <strong>No notifications</strong><span>Your notifications will appear here.</span></div>}
+            <strong>{ui("inbox.empty")}</strong><span>{ui("inbox.future")}</span></div>}
           {notifications.length > 0 && <ol className="inbox-list">
-            {notifications.map((notification) => (
+            {notifications.map((notification) => {
+              const text = notificationText(notification, language);
+              return (
               <li className={`inbox-row${notification.isRead ? " inbox-row--read" : " inbox-row--unread"}`}
-                key={notification.id}>
+                key={notification.id} tabIndex={-1} aria-label={text.title}>
                 <div className="inbox-row__marker" aria-hidden="true" />
                 <div className="inbox-row__content">
                   <div className="inbox-row__title-line">
-                    <h3>{notification.title}</h3>
+                    <h3>{text.title}</h3>
                     <span className={`inbox-status${notification.isRead ? "" : " inbox-status--unread"}`}>
-                      {notification.isRead ? "Read" : "Unread"}
+                      {ui(notification.isRead ? "inbox.read" : "inbox.unread")}
                     </span>
                   </div>
-                  <p>{notification.message}</p>
-                  <time dateTime={notification.createdAt}>{formatDate(notification.createdAt)}</time>
+                  <p>{text.message}</p>
+                  <time dateTime={notification.createdAt}>{formatDate(notification.createdAt, { dateStyle: "medium", timeStyle: "short" }, language)}</time>
                 </div>
                 <div className="inbox-row__actions">
                   {notification.redirectUrl && <Link className="primary-button" to={notification.redirectUrl}
-                    aria-label={`Open ${notification.title}`} onClick={() => {
+                    aria-label={t("open", { title: text.title })} onClick={() => {
                       if (!notification.isRead) void handleMarkAsRead(notification.id);
-                    }}>Open</Link>}
+                    }}>{ui("common.open")}</Link>}
                   {!notification.isRead && <button type="button" className="secondary-button"
-                    aria-label={`Mark ${notification.title} as read`}
-                    onClick={() => void handleMarkAsRead(notification.id)}>Mark as read</button>}
+                    aria-label={t("markRead", { title: text.title })}
+                    onClick={event => void handleMarkAsRead(notification.id, event.currentTarget)}>{ui("inbox.markRead")}</button>}
                 </div>
               </li>
-            ))}
+              );
+            })}
           </ol>}
+          {nextBeforeId !== null && !failure && <button type="button" className="secondary-button"
+            disabled={loading || markingAll} onClick={() => void loadPage(nextBeforeId)}>{ui("notification.more")}</button>}
         </section>
       </div>
     </main>
