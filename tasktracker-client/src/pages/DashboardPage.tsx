@@ -1,11 +1,16 @@
+import { useLocale, useTranslation } from "../i18n/localeContext";
+import { uiText, useUiText, type UiKey } from "../i18n/uiText";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { getWorkDashboardSummary, getWorkDashboardTasks } from "../api/workDashboardService";
 import { errorMessage } from "../api/errorMessage";
+import { trackFeatureUsed, trackSearchResults } from "../analytics/productAnalytics";
 import DashboardSummaryCard from "../components/DashboardSummaryCard";
 import DashboardWorkItem from "../components/DashboardWorkItem";
 import LoadingSpinner from "../components/LoadingSpinner";
+import { normalizeText, textCapacityIssue } from "../validation/text";
+import { validationContract } from "../validation/contract.generated";
 import type {
   PagedWorkTasks,
   WorkDashboardSummary,
@@ -18,36 +23,36 @@ import type {
   WorkTaskStatus,
 } from "../types/workDashboard";
 
-const scopes: { value: WorkScope; label: string }[] = [
-  { value: "all", label: "All" },
-  { value: "owned", label: "Owned" },
-  { value: "assigned", label: "Assigned" },
-  { value: "shared", label: "Shared" },
+const scopes: { value: WorkScope; label: UiKey }[] = [
+  { value: "all", label: "work.scopeAll" },
+  { value: "owned", label: "work.scopeOwned" },
+  { value: "assigned", label: "work.scopeAssigned" },
+  { value: "shared", label: "work.scopeShared" },
 ];
 
-const statuses: { value: WorkTaskStatus; label: string }[] = [
-  { value: "Pending", label: "Not started" },
-  { value: "InProgress", label: "In progress" },
-  { value: "InReview", label: "Waiting for review" },
-  { value: "Completed", label: "Completed" },
-  { value: "Cancelled", label: "Cancelled" },
+const statuses: { value: WorkTaskStatus; label: UiKey }[] = [
+  { value: "Pending", label: "work.statusPending" },
+  { value: "InProgress", label: "work.statusInProgress" },
+  { value: "InReview", label: "work.statusInReview" },
+  { value: "Completed", label: "work.statusCompleted" },
+  { value: "Cancelled", label: "work.statusCancelled" },
 ];
 
 const priorities: WorkTaskPriority[] = ["Low", "Medium", "High", "Critical"];
 
-const dueFilters: { value: WorkDueFilter; label: string }[] = [
-  { value: "all", label: "All due dates" },
-  { value: "overdue", label: "Overdue" },
-  { value: "today", label: "Today" },
-  { value: "soon", label: "Due soon" },
-  { value: "none", label: "No due date" },
+const dueFilters: { value: WorkDueFilter; label: UiKey }[] = [
+  { value: "all", label: "work.dateAll" },
+  { value: "overdue", label: "work.dateOverdue" },
+  { value: "today", label: "work.dateToday" },
+  { value: "soon", label: "work.dateSoon" },
+  { value: "none", label: "work.dateNone" },
 ];
 
-const sorts: { value: WorkSort; label: string }[] = [
-  { value: "due", label: "Due date" },
-  { value: "priority", label: "Priority" },
-  { value: "recent", label: "Recent" },
-  { value: "reviewAge", label: "Oldest review first" },
+const sorts: { value: WorkSort; label: UiKey }[] = [
+  { value: "due", label: "work.sortDue" },
+  { value: "priority", label: "work.sortPriority" },
+  { value: "recent", label: "work.sortRecent" },
+  { value: "reviewAge", label: "work.sortReviewAge" },
 ];
 
 const validScope = new Set<WorkScope>(scopes.map(({ value }) => value));
@@ -63,11 +68,8 @@ function valueOrDefault<T extends string>(value: string | null, valid: Set<T>, f
 function readPage(value: string | null) {
   if (!value || !/^\d+$/.test(value)) return 1;
   const page = Number(value);
-  return Number.isSafeInteger(page) && page > 0 ? page : 1;
-}
-
-function countText(count: number, singular: string, plural = `${singular}s`) {
-  return `${count} ${count === 1 ? singular : plural}`;
+  const maxPage = 1 + Math.floor(validationContract.maxPageOffset / validationContract.defaultPageSize);
+  return Number.isSafeInteger(page) && page >= 1 && page <= maxPage ? page : 1;
 }
 
 function isOverdue(task: WorkTaskListItem) {
@@ -90,11 +92,16 @@ function DashboardTaskSection({ title, description, tasks, kind = "standard" }: 
     <header><div><h3 id={`dashboard-${title.toLowerCase().replaceAll(" ", "-")}`}>{title}</h3>
       <p>{description}</p></div><span>{tasks.length}</span></header>
     <div className="dashboard-work-list">{tasks.map((task) =>
-      <DashboardWorkItem key={`${task.taskId}:${task.subTaskId ?? "task"}`} task={task} />)}</div>
+      <DashboardWorkItem key={`${task.taskId}:${task.subTaskId ?? "task"}:${task.latestSubmissionId ?? ""}`} task={task} />)}</div>
   </section>;
 }
 
 export default function DashboardPage() {
+  const ui = useUiText();
+  const t = useTranslation("dashboard");
+  const { language } = useLocale();
+  const count = (name: "active" | "review" | "late" | "invitation", value: number) =>
+    t(`${name}${new Intl.PluralRules(language).select(value) === "one" ? "One" : "Other"}`, { count: value });
   const location = useLocation();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -103,7 +110,7 @@ export default function DashboardPage() {
     return typeof state?.successMessage === "string" ? state.successMessage : "";
   });
   const scope = valueOrDefault(searchParams.get("scope"), validScope, "all");
-  const search = searchParams.get("search")?.trim() ?? "";
+  const search = normalizeText(searchParams.get("search") ?? "");
   const status = valueOrDefault<WorkTaskStatus | "">(searchParams.get("status"),
     new Set<WorkTaskStatus | "">([...validStatus, ""]), "");
   const priority = valueOrDefault<WorkTaskPriority | "">(searchParams.get("priority"),
@@ -122,6 +129,7 @@ export default function DashboardPage() {
   const [workLoading, setWorkLoading] = useState(true);
   const [workFailure, setWorkFailure] = useState("");
   const workRequestId = useRef(0);
+  const lastTrackedSearchRef = useRef("");
   const invalidateWorkRequests = useCallback(() => { workRequestId.current++; }, []);
 
   useEffect(() => {
@@ -137,7 +145,7 @@ export default function DashboardPage() {
     due,
     sort,
     page,
-    pageSize: 20,
+    pageSize: validationContract.defaultPageSize,
   }), [due, page, priority, scope, search, sort, status]);
 
   const updateQuery = useCallback((changes: Partial<{
@@ -149,10 +157,19 @@ export default function DashboardPage() {
     sort: WorkSort;
     page: number;
   }>, replace = false) => {
+    if (
+      changes.scope !== undefined ||
+      changes.status !== undefined ||
+      changes.priority !== undefined ||
+      changes.due !== undefined ||
+      changes.sort !== undefined
+    ) {
+      trackFeatureUsed("task_filter");
+    }
     const next = { scope, search, status, priority, due, sort, page, ...changes };
     const params = new URLSearchParams();
     if (next.scope !== "all") params.set("scope", next.scope);
-    if (next.search.trim()) params.set("search", next.search.trim());
+    if (normalizeText(next.search)) params.set("search", normalizeText(next.search));
     if (next.status) params.set("status", next.status);
     if (next.priority) params.set("priority", next.priority);
     if (next.due !== "all") params.set("due", next.due);
@@ -174,7 +191,7 @@ export default function DashboardPage() {
       setSummaryFailure("");
     } catch (reason: unknown) {
       if (currentRequest !== summaryRequestId.current) return;
-      setSummaryFailure(errorMessage(reason, "Your work summary could not be loaded."));
+      setSummaryFailure(errorMessage(reason, uiText("dashboard.summaryLoadFailed")));
     } finally {
       if (currentRequest === summaryRequestId.current) {
         setSummaryLoading(false);
@@ -196,9 +213,15 @@ export default function DashboardPage() {
         return;
       }
       setWork(data);
+      if (query.search && query.search !== lastTrackedSearchRef.current) {
+        lastTrackedSearchRef.current = query.search;
+        trackSearchResults("tasks", data.totalCount);
+      } else if (!query.search) {
+        lastTrackedSearchRef.current = "";
+      }
     } catch (reason: unknown) {
       if (currentRequest !== workRequestId.current) return;
-      setWorkFailure(errorMessage(reason, "Your work list could not be loaded."));
+      setWorkFailure(errorMessage(reason, uiText("dashboard.workLoadFailed")));
     } finally {
       if (currentRequest === workRequestId.current) setWorkLoading(false);
     }
@@ -242,10 +265,15 @@ export default function DashboardPage() {
     return () => window.removeEventListener("keydown", handleShortcut);
   }, []);
 
+  const validationText = useTranslation("validation");
+  const [searchIssue, setSearchIssue] = useState<ReturnType<typeof textCapacityIssue>>();
   const submitSearch = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
-    updateQuery({ search: String(data.get("search") ?? ""), page: 1 });
+    const draft = String(data.get("search") ?? "");
+    const issue = textCapacityIssue(draft, "search");
+    setSearchIssue(issue);
+    if (!issue) updateQuery({ search: draft, page: 1 });
   };
 
   const allClear = summary !== null && Object.values(summary).every((count) => count === 0);
@@ -273,168 +301,163 @@ export default function DashboardPage() {
         <div className="dashboard-command-layout">
         <section className="dashboard-work" aria-labelledby="dashboard-work-heading">
           <header className="dashboard-work__header">
-            <div><h1 id="dashboard-work-heading">My work</h1>
-              <p>Priorities, handoffs, and next moves in one place.</p></div>
+            <div><h1 id="dashboard-work-heading">{ui("dashboard.myWork")}</h1>
+              <p>{ui("dashboard.summary")}</p></div>
             <div className="dashboard-work__header-actions">
-              <div className="dashboard-scope-tabs" role="group" aria-label="Work scope">
+              <div className="dashboard-scope-tabs" role="group" aria-label={ui("dashboard.scope")}>
                 {scopes.map((item) => <button key={item.value} type="button"
                   className={scope === item.value ? "dashboard-scope-tab dashboard-scope-tab--active" : "dashboard-scope-tab"}
                   aria-pressed={scope === item.value}
-                  onClick={() => updateQuery({ scope: item.value, page: 1 })}>{item.label}</button>)}
+                  onClick={() => updateQuery({ scope: item.value, page: 1 })}>{ui(item.label)}</button>)}
               </div>
-              <Link className="primary-button" to="/tasks/create-task"><span aria-hidden="true">＋</span> New task</Link>
+              <Link className="primary-button" to="/tasks/create-task"><span aria-hidden="true">＋</span> {ui("common.newTask")}</Link>
             </div>
           </header>
 
           <form className="dashboard-work-controls" onSubmit={submitSearch}>
             <div className="dashboard-search-control">
-              <label htmlFor="dashboard-search">Search work</label>
+              <label htmlFor="dashboard-search">{ui("dashboard.search")}</label>
               <div><input key={search} id="dashboard-search" name="search" type="search"
-                defaultValue={search} placeholder="Title, description, or category" />
-                <button type="submit" className="secondary-button">Search</button>
+                defaultValue={search} placeholder={ui("dashboard.queryHint")} onChange={() => setSearchIssue(undefined)}
+                aria-invalid={!!searchIssue} aria-describedby={searchIssue ? "dashboard-search-validation" : undefined} />
+                <button type="submit" className="secondary-button">{ui("common.search")}</button>
                 {search && <button type="button" className="dashboard-text-button"
-                  onClick={() => updateQuery({ search: "", page: 1 })}>Clear search</button>}
+                  onClick={() => { setSearchIssue(undefined); updateQuery({ search: "", page: 1 }); }}>{ui("dashboard.clear")}</button>}
               </div>
+              {searchIssue && <small id="dashboard-search-validation" className="validation-count-issue" role="alert">
+                {validationText(searchIssue, { max: validationContract.fields.search.max })}
+              </small>}
             </div>
 
             <div className="dashboard-filter-grid">
-              <label>Status<select value={status}
+              <label>{ui("common.status")}<select value={status}
                 onChange={(event) => updateQuery({ status: event.target.value as WorkTaskStatus | "", page: 1 })}>
-                <option value="">All statuses</option>
-                {statuses.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
+                <option value="">{ui("work.allStatuses")}</option>
+                {statuses.map((item) => <option key={item.value} value={item.value}>{ui(item.label)}</option>)}
               </select></label>
-              <label>Priority<select value={priority}
+              <label>{ui("common.priority")}<select value={priority}
                 onChange={(event) => updateQuery({ priority: event.target.value as WorkTaskPriority | "", page: 1 })}>
-                <option value="">All priorities</option>
-                {priorities.map((item) => <option key={item} value={item}>{item}</option>)}
+                <option value="">{ui("work.allPriorities")}</option>
+                {priorities.map((item) => <option key={item} value={item}>{ui(`priority.${item}`)}</option>)}
               </select></label>
-              <label>Due<select value={due}
+              <label>{ui("common.due")}<select value={due}
                 onChange={(event) => updateQuery({ due: event.target.value as WorkDueFilter, page: 1 })}>
-                {dueFilters.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
+                {dueFilters.map((item) => <option key={item.value} value={item.value}>{ui(item.label)}</option>)}
               </select></label>
-              <label>Sort<select value={sort}
+              <label>{ui("dashboard.sort")}<select value={sort}
                 onChange={(event) => updateQuery({ sort: event.target.value as WorkSort, page: 1 })}>
-                {sorts.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
+                {sorts.map((item) => <option key={item.value} value={item.value}>{ui(item.label)}</option>)}
               </select></label>
             </div>
 
             {filtersActive && <button type="button" className="dashboard-clear-filters"
-              onClick={() => updateQuery({ search: "", status: "", priority: "", due: "all", page: 1 })}>
-              Clear search and filters
-            </button>}
+              onClick={() => updateQuery({ search: "", status: "", priority: "", due: "all", page: 1 })}>{ui("dashboard.clearFilters")}            </button>}
           </form>
 
           <div className="dashboard-work__results" aria-live="polite">
-            <span>{work ? work.totalCount === 0 ? "No work items" :
-              `Showing ${resultStart}–${resultEnd} of ${work.totalCount}` : "Loading results"}</span>
-            {workLoading && work && <span className="dashboard-work__updating">Updating results…</span>}
+            <span>{work ? work.totalCount === 0 ? ui("dashboard.noItems") :
+              t("showing", { start: resultStart, end: resultEnd, total: work.totalCount }) : ui("dashboard.loadingResults")}</span>
+            {workLoading && work && <span className="dashboard-work__updating">{ui("dashboard.refreshing")}</span>}
           </div>
 
           {workLoading && !work && <div className="dashboard-work-state">
-            <LoadingSpinner text="Loading your work..." />
+            <LoadingSpinner text={ui("dashboard.workLoading")} />
           </div>}
 
           {workFailure && !work && <section className="dashboard-work-state dashboard-work-state--error" role="alert">
-            <h3>We could not load your work</h3><p>{workFailure}</p>
-            <button type="button" className="primary-button" onClick={() => void loadWork()}>Retry</button>
+            <h3>{ui("dashboard.loadFailed")}</h3><p>{workFailure}</p>
+            <button type="button" className="primary-button" onClick={() => void loadWork()}>{ui("common.retry")}</button>
           </section>}
 
           {workFailure && work && <div className="dashboard-refresh-error" role="alert">
-            <span>{workFailure} Previous results are still shown.</span>
-            <button type="button" onClick={() => void loadWork()}>Retry</button>
+            <span>{workFailure} {ui("dashboard.previousShown")}</span>
+            <button type="button" onClick={() => void loadWork()}>{ui("common.retry")}</button>
           </div>}
 
           {work && work.items.length > 0 && <div className="dashboard-work-sections" aria-busy={workLoading}>
-            <DashboardTaskSection title="Needs your attention" description="Work with a clear next action or an overdue deadline."
+            <DashboardTaskSection title={ui("dashboard.attention")} description={ui("dashboard.attentionHint")}
               tasks={groupedWork.attention} kind="attention" />
-            <DashboardTaskSection title="My active work" description="Other active work you own, are assigned, or can access."
+            <DashboardTaskSection title={ui("dashboard.active")} description={ui("dashboard.activeHint")}
               tasks={groupedWork.active} />
-            <DashboardTaskSection title="Awaiting others" description="Delegated work and submitted work waiting on someone else."
+            <DashboardTaskSection title={ui("dashboard.others")} description={ui("dashboard.othersHint")}
               tasks={groupedWork.awaiting} />
             {groupedWork.recent.length > 0 && <details className="dashboard-recent">
-              <summary>Completed / recent <span>{groupedWork.recent.length}</span></summary>
+              <summary>{ui("dashboard.recent")} <span>{groupedWork.recent.length}</span></summary>
               <div className="dashboard-work-list">{groupedWork.recent.map((task) =>
-                <DashboardWorkItem key={`${task.taskId}:${task.subTaskId ?? "task"}`} task={task} />)}</div>
+                <DashboardWorkItem key={`${task.taskId}:${task.subTaskId ?? "task"}:${task.latestSubmissionId ?? ""}`} task={task} />)}</div>
             </details>}
           </div>}
 
           {work && !workLoading && work.items.length === 0 && <section className="dashboard-work-empty">
-            <h3>{search ? "No work matches your search" : scope === "assigned" && !filtersActive ?
-              "No work is currently assigned to you" : "No work matches this view"}</h3>
-            <p>{filtersActive ? "Try clearing your search or filters to see more work." :
-              "Tasks will appear here when they become relevant to you."}</p>
+            <h3>{search ? ui("dashboard.noSearchMatch") : scope === "assigned" && !filtersActive ?
+              ui("dashboard.noAssignedWork") : ui("dashboard.noViewMatch")}</h3>
+            <p>{filtersActive ? ui("dashboard.clearSearchHint") :
+              ui("dashboard.emptyWorkHint")}</p>
             <div>
               {filtersActive && <button type="button" className="secondary-button"
-                onClick={() => updateQuery({ search: "", status: "", priority: "", due: "all", page: 1 })}>
-                Clear search and filters
-              </button>}
-              {scope === "all" && !filtersActive && <Link className="primary-button" to="/tasks/create-task">Create Task</Link>}
+                onClick={() => updateQuery({ search: "", status: "", priority: "", due: "all", page: 1 })}>{ui("dashboard.clearFilters")}              </button>}
+              {scope === "all" && !filtersActive && <Link className="primary-button" to="/tasks/create-task">{ui("dashboard.createCapital")}</Link>}
             </div>
           </section>}
 
-          {work && work.totalPages > 1 && <nav className="dashboard-pagination" aria-label="Work list pages">
+          {work && work.totalPages > 1 && <nav className="dashboard-pagination" aria-label={ui("dashboard.pages")}>
             <button type="button" className="secondary-button" disabled={workLoading || page <= 1}
-              onClick={() => updateQuery({ page: page - 1 })}>Previous</button>
-            <span>Page <strong>{work.page}</strong> of <strong>{work.totalPages}</strong></span>
+              onClick={() => updateQuery({ page: page - 1 })}>{ui("dashboard.previous")}</button>
+            <span>{t("page", { page: work.page, total: work.totalPages })}</span>
             <button type="button" className="secondary-button" disabled={workLoading || page >= work.totalPages}
-              onClick={() => updateQuery({ page: page + 1 })}>Next</button>
+              onClick={() => updateQuery({ page: page + 1 })}>{ui("dashboard.next")}</button>
           </nav>}
         </section>
 
         <aside className="dashboard-pulse" aria-labelledby="dashboard-attention-heading">
           <header className="dashboard-pulse__header">
             <div><span className="dashboard-section-number">02</span>
-              <h2 id="dashboard-attention-heading">Pulse</h2></div>
+              <h2 id="dashboard-attention-heading">{ui("dashboard.pulse")}</h2></div>
             {summary && <button type="button" className="dashboard-icon-button" disabled={summaryRefreshing || workLoading}
-              aria-label="Refresh work" title="Refresh work" onClick={() => { void loadSummary(); void loadWork(); }}>
+              aria-label={ui("dashboard.refresh")} title={ui("dashboard.refresh")} onClick={() => { void loadSummary(); void loadWork(); }}>
               <span aria-hidden="true" className={summaryRefreshing ? "is-spinning" : ""}>↻</span>
             </button>}
           </header>
-          <p className="dashboard-pulse__intro">Signals that may need a quick response.</p>
+          <p className="dashboard-pulse__intro">{ui("dashboard.signals")}</p>
 
           {summaryLoading && !summary && <div className="dashboard-state" aria-live="polite">
-            <LoadingSpinner text="Loading your pulse..." />
+            <LoadingSpinner text={ui("dashboard.summaryLoading")} />
           </div>}
 
           {summaryFailure && !summary && <section className="dashboard-state dashboard-state--error" role="alert">
-            <div><h3>Pulse is unavailable</h3><p>{summaryFailure}</p></div>
-            <button type="button" className="secondary-button" onClick={() => void loadSummary(true)}>Retry</button>
+            <div><h3>{ui("dashboard.unavailable")}</h3><p>{summaryFailure}</p></div>
+            <button type="button" className="secondary-button" onClick={() => void loadSummary(true)}>{ui("common.retry")}</button>
           </section>}
 
           {summary && <>
             {summaryFailure && <div className="dashboard-refresh-error" role="alert">
-              <span>{summaryFailure}</span><button type="button" onClick={() => void loadSummary()}>Retry</button>
+              <span>{summaryFailure}</span><button type="button" onClick={() => void loadSummary()}>{ui("common.retry")}</button>
             </div>}
             <div className="dashboard-summary-grid">
-              <DashboardSummaryCard title="Assigned to me" count={summary.assignedToMeCount}
-                description={summary.assignedToMeCount === 0 ? "No active assigned work" :
-                  `${countText(summary.assignedToMeCount, "active work item")} to move forward`}
+              <DashboardSummaryCard title={ui("dashboard.assigned")} count={summary.assignedToMeCount}
+                description={summary.assignedToMeCount === 0 ? ui("dashboard.noActive") : count("active", summary.assignedToMeCount)}
                 tone="assigned" to="/dashboard?scope=assigned" />
-              <DashboardSummaryCard title="Awaiting my review" count={summary.awaitingMyReviewCount}
-                description={summary.awaitingMyReviewCount === 0 ? "No submissions waiting" :
-                  `${countText(summary.awaitingMyReviewCount, "submission")} waiting for a decision`}
+              <DashboardSummaryCard title={ui("dashboard.awaitingMine")} count={summary.awaitingMyReviewCount}
+                description={summary.awaitingMyReviewCount === 0 ? ui("dashboard.noSubmissions") : count("review", summary.awaitingMyReviewCount)}
                 tone="review" to="/dashboard?scope=owned&status=InReview&sort=reviewAge" />
-              <DashboardSummaryCard title="Overdue" count={summary.overdueCount}
-                description={summary.overdueCount === 0 ? "Everything is on schedule" :
-                  `${countText(summary.overdueCount, "work item")} past the due date`}
+              <DashboardSummaryCard title={ui("dashboard.overdue")} count={summary.overdueCount}
+                description={summary.overdueCount === 0 ? ui("dashboard.onSchedule") : count("late", summary.overdueCount)}
                 tone="overdue" to="/dashboard?due=overdue" />
-              <DashboardSummaryCard title="Task invitations" count={summary.pendingTaskInvitationsCount}
-                description={summary.pendingTaskInvitationsCount === 0 ? "No responses needed" :
-                  `${countText(summary.pendingTaskInvitationsCount, "invitation")} awaiting your response`}
+              <DashboardSummaryCard title={ui("inbox.invites")} count={summary.pendingTaskInvitationsCount}
+                description={summary.pendingTaskInvitationsCount === 0 ? ui("dashboard.noResponses") : count("invitation", summary.pendingTaskInvitationsCount)}
                 tone="invitation" to="/tasks/invitations" />
-              <DashboardSummaryCard title="Workspace invitations" count={summary.pendingWorkspaceInvitationsCount}
-                description={summary.pendingWorkspaceInvitationsCount === 0 ? "No responses needed" :
-                  `${countText(summary.pendingWorkspaceInvitationsCount, "invitation")} awaiting your response`}
+              <DashboardSummaryCard title={ui("inbox.workspaceInvites")} count={summary.pendingWorkspaceInvitationsCount}
+                description={summary.pendingWorkspaceInvitationsCount === 0 ? ui("dashboard.noResponses") : count("invitation", summary.pendingWorkspaceInvitationsCount)}
                 tone="invitation" to="/workspaces" />
             </div>
             {allClear && <div className="dashboard-all-clear">
-              <span aria-hidden="true">✓</span><div><strong>All clear</strong><p>No work or invitation alerts.</p></div>
+              <span aria-hidden="true">✓</span><div><strong>{ui("dashboard.clearAlerts")}</strong><p>{ui("dashboard.noAlerts")}</p></div>
             </div>}
           </>}
 
           <div className="dashboard-pulse__footer">
-            <Link to="/notifications"><span>Open Inbox</span><span aria-hidden="true">→</span></Link>
-            <Link to="/workspaces"><span>Browse workspaces</span><span aria-hidden="true">→</span></Link>
+            <Link to="/notifications"><span>{ui("dashboard.openInbox")}</span><span aria-hidden="true">→</span></Link>
+            <Link to="/workspaces"><span>{ui("dashboard.browse")}</span><span aria-hidden="true">→</span></Link>
           </div>
         </aside>
         </div>

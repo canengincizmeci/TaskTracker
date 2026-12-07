@@ -438,6 +438,7 @@
   font-size: 0.8125rem;
   line-height: 1.5;
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .inbox-page .inbox-invitation-detail > .inbox-row__warning,
@@ -446,7 +447,7 @@
   margin-top: 14px;
 }
 
-.inbox-page :is(a, button, textarea):focus-visible {
+.inbox-page :is(a, button, textarea, input, [tabindex="-1"]):focus-visible {
   outline: 2px solid var(--color-focus);
   outline-offset: 2px;
 }

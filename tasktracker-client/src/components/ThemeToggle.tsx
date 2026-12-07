@@ -1,3 +1,4 @@
+import { useUiText } from "../i18n/uiText";
 import { useTheme } from "../utils/theme";
 
 type ThemeToggleProps = {
@@ -6,9 +7,10 @@ type ThemeToggleProps = {
 };
 
 export default function ThemeToggle({ className = "", compact = false }: ThemeToggleProps) {
+  const ui = useUiText();
   const { theme, toggleTheme } = useTheme();
   const isDark = theme === "dark";
-  const nextLabel = isDark ? "Switch to light theme" : "Switch to dark theme";
+  const nextLabel = ui(isDark ? "theme.switchLight" : "theme.switchDark");
 
   return (
     <button
@@ -29,7 +31,7 @@ export default function ThemeToggle({ className = "", compact = false }: ThemeTo
           <path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z" />
         </svg>
       )}
-      {!compact && <span>{isDark ? "Light mode" : "Dark mode"}</span>}
+      {!compact && <span>{ui(isDark ? "theme.light" : "theme.dark")}</span>}
     </button>
   );
 }

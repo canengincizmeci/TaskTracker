@@ -1,3 +1,6 @@
+import { useLocale } from "../i18n/localeContext";
+import { formatDate } from "../i18n/format";
+import { useUiText } from "../i18n/uiText";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import axiosClient from "../api/axiosClient";
@@ -5,7 +8,7 @@ import LoadingSpinner from "../components/LoadingSpinner";
 
 import { permissionText, type TaskPermission } from "../types/taskPermission";
 import { errorMessage as getErrorMessage } from "../api/errorMessage";
-import { taskStatusLabel } from "../utils/taskDisplay";
+import { taskPriorityLabel, useTaskStatusLabel } from "../utils/taskDisplay";
 
 type SharedTask = {
   taskId: number;
@@ -21,6 +24,9 @@ type SharedTask = {
 };
 
 function SharedTasksPage() {
+  const ui = useUiText();
+  const taskStatusLabel = useTaskStatusLabel();
+  const { language } = useLocale();
   const [sharedTasks, setSharedTasks] = useState<SharedTask[]>([]);
   const [loading, setLoading] = useState(true);
   const [errorMessage, setErrorMessage] = useState("");
@@ -49,7 +55,7 @@ function SharedTasksPage() {
   if (loading) {
     return (
       <main className="page public-page">
-        <LoadingSpinner text="Loading shared tasks..." />
+        <LoadingSpinner text={ui("tasks.loadingShared")} />
       </main>
     );
   }
@@ -60,43 +66,34 @@ function SharedTasksPage() {
         <div className="task-detail-main">
           <div className="task-detail-header">
             <div>
-              <p className="eyebrow">COLLABORATION</p>
-              <h1>Shared With Me</h1>
+              <p className="eyebrow">{ui("tasks.collaborationHeading")}</p>
+              <h1>{ui("tasks.sharedWithMe")}</h1>
             </div>
 
             <div className="task-detail-actions">
-              <Link to="/tasks/user-tasks" className="secondary-button">
-                My Tasks
-              </Link>
+              <Link to="/tasks/user-tasks" className="secondary-button">{ui("tasks.myTasks")}              </Link>
 
-              <Link to="/tasks/invitations" className="primary-button">
-                Invitations
-              </Link>
+              <Link to="/tasks/invitations" className="primary-button">{ui("common.genericInvites")}              </Link>
             </div>
           </div>
 
-          <p className="task-detail-description">
-            Tasks shared with you by other users will appear here.
-          </p>
+          <p className="task-detail-description">{ui("tasks.sharedHint")}          </p>
 
           {errorMessage && <p className="error-message">{errorMessage}</p>}
 
           <section className="task-detail-section">
             <div className="task-section-header">
               <div>
-                <p className="eyebrow">TASKS</p>
-                <h2>Shared tasks</h2>
+                <p className="eyebrow">{ui("tasks.tasksHeading")}</p>
+                <h2>{ui("tasks.sharedTasksHeading")}</h2>
               </div>
             </div>
 
             {!errorMessage && sharedTasks.length === 0 ? (
               <div className="activity-timeline">
                 <div className="timeline-item">
-                  <strong>No shared tasks yet</strong>
-                  <span>
-                    When you accept a task invitation, the task will be listed
-                    here.
-                  </span>
+                  <strong>{ui("tasks.noSharedYet")}</strong>
+                  <span>{ui("tasks.sharedEmptyHint")}                  </span>
                 </div>
               </div>
             ) : (
@@ -105,7 +102,7 @@ function SharedTasksPage() {
                   <article key={task.taskId} className="task-card">
                     <div className="task-card-header">
                       <div>
-                        <p className="eyebrow">SHARED TASK</p>
+                        <p className="eyebrow">{ui("tasks.sharedHeading")}</p>
                         <h2>{task.title}</h2>
                       </div>
 
@@ -116,17 +113,16 @@ function SharedTasksPage() {
 
                     <div className="task-card-meta">
                       {task.category && <span>{task.category}</span>}
-                      {task.priority && <span>{task.priority}</span>}
+                      {task.priority && <span>{taskPriorityLabel(task.priority, ui)}</span>}
                       {task.status && <span>{taskStatusLabel(task.status)}</span>}
-                      <span>Owner: {task.ownerUserName}</span>
-                      <span>Assignee: {task.assigneeUserName ?? "Unassigned"}</span>
-                      {task.dueDate && <span>Due {new Date(task.dueDate).toLocaleDateString()}</span>}
+                      <span>{ui("tasks.ownerLabel")} {task.ownerUserName}</span>
+                      <span>{ui("tasks.assigneeLabel")} {task.assigneeUserName ?? ui("tasks.optionUnassigned")}</span>
+                      {task.dueDate && <span>{ui("common.due")} {formatDate(task.dueDate, { dateStyle: "medium" }, language)}</span>}
                     </div>
 
                     {task.sharedAt && (
-                      <p className="task-card-description">
-                        Shared at{" "}
-                        {new Date(task.sharedAt).toLocaleDateString("tr-TR")}
+                      <p className="task-card-description">{ui("tasks.sharedAt")}{" "}
+                        {formatDate(task.sharedAt, { dateStyle: "medium" }, language)}
                       </p>
                     )}
 
@@ -134,9 +130,7 @@ function SharedTasksPage() {
                       <Link
                         to={`/tasks/task-detail/${task.taskId}`}
                         className="secondary-button"
-                      >
-                        View Details
-                      </Link>
+                      >{ui("common.detailsTitle")}                      </Link>
                     </div>
                   </article>
                 ))}
@@ -148,15 +142,15 @@ function SharedTasksPage() {
         <aside className="task-detail-sidebar">
           <div className="task-sidebar-card">
             <div className="task-sidebar-header">
-              <p className="eyebrow">QUICK ACCESS</p>
-              <h2>Workspace links</h2>
+              <p className="eyebrow">{ui("tasks.quickAccess")}</p>
+              <h2>{ui("tasks.workspaceLinks")}</h2>
             </div>
 
             <div className="task-sidebar-links">
-              <Link to="/tasks/user-tasks">My Tasks</Link>
-              <Link to="/tasks/invitations">Invitations</Link>
-              <Link to="/notifications">Notifications</Link>
-              <Link to="/profile">Profile</Link>
+              <Link to="/tasks/user-tasks">{ui("tasks.myTasks")}</Link>
+              <Link to="/tasks/invitations">{ui("common.genericInvites")}</Link>
+              <Link to="/notifications">{ui("inbox.notifications")}</Link>
+              <Link to="/profile">{ui("account.profile")}</Link>
             </div>
           </div>
         </aside>

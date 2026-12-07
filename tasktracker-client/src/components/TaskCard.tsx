@@ -1,12 +1,15 @@
+import { useUiText } from "../i18n/uiText";
 import { Link } from "react-router-dom";
 import type { Task } from "../types/task";
-import { taskStatusLabel } from "../utils/taskDisplay";
+import { taskPriorityLabel, useTaskStatusLabel } from "../utils/taskDisplay";
 
 type TaskCardProps = {
   task: Task;
 };
 
 function TaskCard({ task }: TaskCardProps) {
+  const ui = useUiText();
+  const taskStatusLabel = useTaskStatusLabel();
   return (
     <article className="task-row">
       <div className="task-row-main">
@@ -28,12 +31,10 @@ function TaskCard({ task }: TaskCardProps) {
 
       <div className="task-row-side">
         <span className={`priority-pill priority-${task.priority.toLowerCase()}`}>
-          {task.priority}
+          {taskPriorityLabel(task.priority, ui)}
         </span>
 
-        <Link to={`/tasks/task-detail/${task.id}`} className="details-link">
-          View details
-        </Link>
+        <Link to={`/tasks/task-detail/${task.id}`} className="details-link">{ui("common.details")}        </Link>
       </div>
     </article>
   );

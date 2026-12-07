@@ -1,16 +1,19 @@
+import { uiText, useUiText } from "../i18n/uiText";
 import { useEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import toast from "react-hot-toast";
 
 import type { Task } from "../types/task";
 import { getUserTasks } from "../api/taskService";
-import { taskStatusLabel } from "../utils/taskDisplay";
+import { taskPriorityLabel, useTaskStatusLabel } from "../utils/taskDisplay";
 
 type LocationState = {
   successMessage?: string;
 };
 
 function UserTasksPage() {
+  const ui = useUiText();
+  const taskStatusLabel = useTaskStatusLabel();
   const navigate = useNavigate();
   const location = useLocation();
 
@@ -43,8 +46,8 @@ function UserTasksPage() {
         const data = await getUserTasks();
         setTasks(data);
       } catch {
-        setError("Tasks could not be loaded.");
-        toast.error("Tasks could not be loaded.");
+        setError(uiText("feedback.tasksLoad"));
+        toast.error(uiText("feedback.tasksLoad"));
       } finally {
         setLoading(false);
       }
@@ -57,34 +60,30 @@ function UserTasksPage() {
     <main className="utasks-page">
       <section className="utasks-hero">
         <div className="utasks-hero__content">
-          <p className="utasks-hero__eyebrow">Workspace</p>
+          <p className="utasks-hero__eyebrow">{ui("common.workspace")}</p>
 
-            <h1>Owned Tasks</h1>
+            <h1>{ui("tasks.ownedTasks")}</h1>
 
-          <p>
-            View, track and manage the tasks you created.
-          </p>
+          <p>{ui("tasks.ownedHint")}          </p>
         </div>
 
         <div className="utasks-hero__panel">
-          <span>Total Tasks</span>
+          <span>{ui("tasks.total")}</span>
           <strong>{tasks.length}</strong>
 
           <button
             className="utasks-create-button"
             onClick={() => navigate("/tasks/create-task")}
             type="button"
-          >
-            Create task
-          </button>
+          >{ui("common.createTask")}          </button>
         </div>
       </section>
 
       <section className="utasks-content-card">
         <div className="utasks-section-header">
           <div>
-            <p className="utasks-section-header__label">Task list</p>
-            <h2>Your active workspace</h2>
+            <p className="utasks-section-header__label">{ui("tasks.taskList")}</p>
+            <h2>{ui("tasks.activeWorkspace")}</h2>
           </div>
 
           <span>{tasks.length} task</span>
@@ -93,7 +92,7 @@ function UserTasksPage() {
         {loading && (
           <div className="utasks-state" role="status">
             <div className="utasks-spinner" aria-hidden="true" />
-            <span>Loading tasks...</span>
+            <span>{ui("tasks.loading")}</span>
           </div>
         )}
 
@@ -105,20 +104,15 @@ function UserTasksPage() {
           <div className="utasks-empty">
             <div className="utasks-empty__icon">✓</div>
 
-            <h2>No tasks yet</h2>
+            <h2>{ui("tasks.noTasks")}</h2>
 
-            <p>
-              You have not created any tasks yet. Start by creating your first
-              task.
-            </p>
+            <p>{ui("tasks.noOwnedYet")}            </p>
 
             <button
               className="utasks-create-button"
               onClick={() => navigate("/tasks/create-task")}
               type="button"
-            >
-              Create first task
-            </button>
+            >{ui("tasks.first")}            </button>
           </div>
         )}
 
@@ -132,7 +126,7 @@ function UserTasksPage() {
               >
                 <div className="utasks-card__top">
                   <span className="utasks-pill utasks-pill--priority">
-                    {task.priority}
+                    {taskPriorityLabel(task.priority, ui)}
                   </span>
 
                   <span className="utasks-pill utasks-pill--status">
@@ -151,9 +145,7 @@ function UserTasksPage() {
                 </div>
 
                 <div className="utasks-card__footer">
-                  <span className="utasks-detail-button">
-                    View details →
-                  </span>
+                  <span className="utasks-detail-button">{ui("common.moreDetails")}                  </span>
                 </div>
               </Link>
             ))}

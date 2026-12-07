@@ -1,12 +1,15 @@
+import { useUiText } from "../i18n/uiText";
+
 type LoadingSpinnerProps = {
   text?: string;
 };
 
-function LoadingSpinner({ text = "Loading..." }: LoadingSpinnerProps) {
+function LoadingSpinner({ text }: LoadingSpinnerProps) {
+  const ui = useUiText();
   return (
-    <div className="loading-spinner-wrapper">
+    <div className="loading-spinner-wrapper" role="status">
       <div className="loading-spinner"></div>
-      <p>{text}</p>
+      <p>{text ?? ui("common.loading")}</p>
     </div>
   );
 }

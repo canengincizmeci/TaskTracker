@@ -1,18 +1,22 @@
+import { translate, useLocale } from "../i18n/localeContext";
+import { useUiText, uiText, type UiKey } from "../i18n/uiText";
+import { formatDate } from "../i18n/format";
+import type { Language } from "../i18n/language";
 import { Link } from "react-router-dom";
 import type {
   WorkTaskListItem,
   WorkTaskNextAction,
   WorkTaskStatus,
 } from "../types/workDashboard";
-import { taskStatusLabel } from "../utils/taskDisplay";
+import { useTaskStatusLabel } from "../utils/taskDisplay";
 import { subTaskLink } from "../utils/subTaskWorkflow";
 
-const actionLabels: Record<WorkTaskNextAction, string> = {
-  Start: "Start task",
-  Submit: "Submit work",
-  Revise: "Revise & resubmit",
-  Review: "Review submitted work",
-  View: "Open task",
+const actionLabels: Record<WorkTaskNextAction, UiKey> = {
+  Start: "dashboard.startTask",
+  Submit: "dashboard.submitWork",
+  Revise: "dashboard.reviseWork",
+  Review: "dashboard.reviewWork",
+  View: "dashboard.openTask",
 };
 
 function parseDateOnly(value: string) {
@@ -25,31 +29,35 @@ function startOfToday() {
   return new Date(today.getFullYear(), today.getMonth(), today.getDate());
 }
 
-function duePresentation(value: string | null, status: WorkTaskStatus) {
-  if (!value) return { label: "No due date", state: "none" };
+function duePresentation(value: string | null, status: WorkTaskStatus, language: Language) {
+  if (!value) return { label: uiText("work.dateNone", language), state: "none" };
 
   const due = parseDateOnly(value);
   const today = startOfToday();
   const daysAway = Math.round((due.getTime() - today.getTime()) / 86_400_000);
   const terminal = status === "Completed" || status === "Cancelled";
-  const formatted = due.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+  const date = formatDate(value, { dateStyle: "medium" }, language);
 
-  if (!terminal && daysAway < 0) return { label: `Overdue · ${formatted}`, state: "overdue" };
-  if (!terminal && daysAway === 0) return { label: "Due today", state: "today" };
-  if (!terminal && daysAway > 0 && daysAway <= 7) return { label: `Due soon · ${formatted}`, state: "soon" };
-  return { label: `Due ${formatted}`, state: "future" };
+  if (!terminal && daysAway < 0) return { label: translate(language, "dashboard", "overdueDate", { date }), state: "overdue" };
+  if (!terminal && daysAway === 0) return { label: uiText("dashboard.dueToday", language), state: "today" };
+  if (!terminal && daysAway > 0 && daysAway <= 7) return { label: translate(language, "dashboard", "soonDate", { date }), state: "soon" };
+  return { label: translate(language, "dashboard", "dueDate", { date }), state: "future" };
 }
 
 export default function DashboardWorkItem({ task }: { task: WorkTaskListItem }) {
-  const due = duePresentation(task.dueDate, task.status);
+  const ui = useUiText();
+  const { language } = useLocale();
+  const taskStatusLabel = useTaskStatusLabel();
+  const due = duePresentation(task.dueDate, task.status, language);
   const subtask = task.subTaskId != null;
-  const detailPath = task.subTaskId == null ? `/tasks/task-detail/${task.taskId}` : subTaskLink(task.taskId, task.subTaskId);
-  const action = subtask && task.nextAction === "Start" ? "Start subtask" :
-    subtask && task.nextAction === "View" ? "Open subtask" : actionLabels[task.nextAction];
+  const detailPath = task.subTaskId == null ? `/tasks/task-detail/${task.taskId}` :
+    subTaskLink(task.taskId, task.subTaskId, task.nextAction === "Review" ? task.latestSubmissionId : null);
+  const action = subtask && task.nextAction === "Start" ? ui("dashboard.startSubtask") :
+    subtask && task.nextAction === "View" ? ui("dashboard.openSubtask") : ui(actionLabels[task.nextAction]);
   const relationships = [
-    task.isOwned ? "Owned" : null,
-    task.isAssigned ? "Assigned to you" : null,
-    task.isShared ? "Shared" : null,
+    task.isOwned ? ui("work.scopeOwned") : null,
+    task.isAssigned ? ui("dashboard.assignedToYou") : null,
+    task.isShared ? ui("work.scopeShared") : null,
   ].filter((relationship): relationship is string => relationship !== null);
 
   return <article className={`dashboard-work-item dashboard-work-item--${due.state}`}>
@@ -59,13 +67,13 @@ export default function DashboardWorkItem({ task }: { task: WorkTaskListItem }) 
       <div className="dashboard-work-item__title-row">
         <h3><Link to={detailPath}>{task.title}</Link></h3>
         <span className={`dashboard-work-item__priority dashboard-work-item__priority--${task.priority.toLowerCase()}`}>
-          <span aria-hidden="true" />{task.priority}
+          <span aria-hidden="true" />{ui(`priority.${task.priority}`)}
         </span>
       </div>
       {task.description && <p>{task.description}</p>}
       <div className="dashboard-work-item__context">
-        <span className="dashboard-work-item__category">{subtask ? `Subtask of ${task.parentTitle}` : task.category}</span>
-        <span>{relationships.join(" · ") || "Available"}</span>
+        <span className="dashboard-work-item__category">{subtask ? translate(language, "dashboard", "subtaskOf", { title: task.parentTitle ?? "" }) : task.category}</span>
+        <span>{relationships.join(" · ") || ui("dashboard.available")}</span>
         <span>{task.assigneeUserName ?? task.ownerUserName}</span>
       </div>
     </div>

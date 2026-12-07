@@ -1,22 +1,10 @@
+import { useTranslation } from "../i18n/localeContext";
+import { useUiText, type UiKey } from "../i18n/uiText";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link, NavLink, useLocation, useNavigate } from "react-router-dom";
-import { getUserNotifications } from "../api/notificationService";
+import { useUnreadCount } from "../hooks/useUnreadCount";
 import { useAuth } from "../context/AuthContext";
-import { notificationHubConnection } from "../services/signalRService";
-import type { Notification } from "../types/notification";
 import ThemeToggle from "./ThemeToggle";
-
-const UNREAD_COUNT_EVENT = "notification-unread-count-change";
-
-type UnreadCountEventDetail = {
-  notificationId?: number;
-  reset?: boolean;
-};
-
-type AccountUnreadState = {
-  accountToken: string | null;
-  count: number;
-};
 
 type ShellIconName =
   | "work"
@@ -52,18 +40,18 @@ function UnreadBadge({ count }: { count: number }) {
   return <span className="app-shell__unread" aria-hidden="true">{count > 99 ? "99+" : count}</span>;
 }
 
-function pageTitle(pathname: string) {
-  if (pathname === "/dashboard") return "My Work";
-  if (pathname === "/workspaces") return "Workspaces";
-  if (pathname.startsWith("/workspaces/")) return "Workspace";
-  if (pathname === "/notifications") return "Inbox";
-  if (pathname === "/tasks/create-task") return "Create task";
-  if (pathname.startsWith("/tasks/task-detail/")) return "Task details";
-  if (pathname.startsWith("/tasks/task-share/")) return "Share task";
-  if (pathname.startsWith("/tasks/invitations")) return "Task invitations";
-  if (pathname === "/profile") return "Profile";
-  if (pathname === "/settings/security") return "Security";
-  if (pathname === "/admin-dashboard") return "Administration";
+function pageTitle(pathname: string, ui: (key: UiKey) => string) {
+  if (pathname === "/dashboard") return ui("nav.myWork");
+  if (pathname === "/workspaces") return ui("nav.workspaces");
+  if (pathname.startsWith("/workspaces/")) return ui("common.workspace");
+  if (pathname === "/notifications") return ui("nav.inbox");
+  if (pathname === "/tasks/create-task") return ui("common.createTask");
+  if (pathname.startsWith("/tasks/task-detail/")) return ui("nav.taskDetails");
+  if (pathname.startsWith("/tasks/task-share/")) return ui("nav.shareTask");
+  if (pathname.startsWith("/tasks/invitations")) return ui("inbox.invites");
+  if (pathname === "/profile") return ui("account.profile");
+  if (pathname === "/settings/security") return ui("account.security");
+  if (pathname === "/admin-dashboard") return ui("account.admin");
   return "TaskTracker";
 }
 
@@ -76,8 +64,9 @@ function ShellNavLink({ to, icon, label, count, end = false, active = false, onC
   active?: boolean;
   onClick?: () => void;
 }) {
+  const t = useTranslation("navigation");
   return <NavLink to={to} end={end} onClick={onClick}
-    aria-label={count ? `${label} (${count} unread)` : label}
+    aria-label={count ? t("unread", { label, count }) : label}
     aria-current={active ? "page" : undefined}
     className={({ isActive }) => `app-shell__nav-link${isActive || active ? " app-shell__nav-link--active" : ""}`}>
     <ShellIcon name={icon} />
@@ -87,86 +76,16 @@ function ShellNavLink({ to, icon, label, count, end = false, active = false, onC
 }
 
 export default function AppShell({ children }: { children: ReactNode }) {
+  const ui = useUiText();
   const navigate = useNavigate();
   const location = useLocation();
   const { isAuthenticated, token, user, logout } = useAuth();
-  const [unread, setUnread] = useState<AccountUnreadState>({ accountToken: null, count: 0 });
+  const displayedUnreadCount = useUnreadCount(isAuthenticated ? token : null);
   const [accountOpen, setAccountOpen] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const accountButtonRef = useRef<HTMLButtonElement>(null);
   const mobileButtonRef = useRef<HTMLButtonElement>(null);
   const mobileCloseButtonRef = useRef<HTMLButtonElement>(null);
-
-  useEffect(() => {
-    if (!isAuthenticated || !token) {
-      const reset = window.setTimeout(() => setUnread({ accountToken: null, count: 0 }), 0);
-      return () => window.clearTimeout(reset);
-    }
-
-    let isActive = true;
-    let allMarkedRead = false;
-    const knownUnreadIds = new Set<number>();
-    const locallyReadIds = new Set<number>();
-
-    const handleNotification = (notification: Notification) => {
-      if (!notification.isRead && !knownUnreadIds.has(notification.id)) {
-        knownUnreadIds.add(notification.id);
-        setUnread((current) => ({ accountToken: token,
-          count: (current.accountToken === token ? current.count : 0) + 1 }));
-      }
-    };
-
-    const handleUnreadCountChange = (event: Event) => {
-      const { notificationId, reset } = (
-        event as CustomEvent<UnreadCountEventDetail>
-      ).detail;
-
-      if (reset) {
-        allMarkedRead = true;
-        knownUnreadIds.clear();
-        locallyReadIds.clear();
-        setUnread({ accountToken: token, count: 0 });
-        return;
-      }
-
-      if (notificationId !== undefined && !locallyReadIds.has(notificationId)) {
-        locallyReadIds.add(notificationId);
-        knownUnreadIds.delete(notificationId);
-        setUnread((current) => ({ accountToken: token,
-          count: Math.max(0, (current.accountToken === token ? current.count : 0) - 1) }));
-      }
-    };
-
-    notificationHubConnection.on("ReceiveNotification", handleNotification);
-    window.addEventListener(UNREAD_COUNT_EVENT, handleUnreadCountChange);
-
-    const loadUnreadCount = async () => {
-      try {
-        const notifications = await getUserNotifications();
-
-        if (isActive) {
-          if (allMarkedRead) return;
-
-          notifications
-            .filter((notification) =>
-              notification.isRead === false && !locallyReadIds.has(notification.id))
-            .forEach((notification) => knownUnreadIds.add(notification.id));
-
-          setUnread({ accountToken: token, count: knownUnreadIds.size });
-        }
-      } catch {
-        console.error("Failed to load unread notification count.");
-      }
-    };
-
-    void loadUnreadCount();
-
-    return () => {
-      isActive = false;
-      notificationHubConnection.off("ReceiveNotification", handleNotification);
-      window.removeEventListener(UNREAD_COUNT_EVENT, handleUnreadCountChange);
-    };
-  }, [isAuthenticated, token]);
 
   useEffect(() => {
     if (!accountOpen && !mobileOpen) return;
@@ -200,13 +119,11 @@ export default function AppShell({ children }: { children: ReactNode }) {
 
   const handleLogout = () => {
     closeNavigation();
-    setUnread({ accountToken: null, count: 0 });
     logout();
     navigate("/login");
   };
 
-  const displayedUnreadCount = isAuthenticated && unread.accountToken === token ? unread.count : 0;
-  const accountLabel = user?.name ?? user?.email ?? "Signed in";
+  const accountLabel = user?.name ?? user?.email ?? ui("account.signedIn");
   const accountInitial = accountLabel.trim().charAt(0).toUpperCase() || "A";
   const pathname = location.pathname;
   const myWorkActive = pathname === "/dashboard" ||
@@ -221,50 +138,50 @@ export default function AppShell({ children }: { children: ReactNode }) {
     pathname.startsWith("/tasks/invitations/");
 
   const accountLinks = <>
-    {user?.role === "Admin" && <ShellNavLink to="/admin-dashboard" icon="admin" label="Administration" end onClick={closeNavigation} />}
-    <ShellNavLink to="/profile" icon="profile" label="Profile" end onClick={closeNavigation} />
-    <ShellNavLink to="/settings/security" icon="security" label="Security" end onClick={closeNavigation} />
+    {user?.role === "Admin" && <ShellNavLink to="/admin-dashboard" icon="admin" label={ui("account.admin")} end onClick={closeNavigation} />}
+    <ShellNavLink to="/profile" icon="profile" label={ui("account.profile")} end onClick={closeNavigation} />
+    <ShellNavLink to="/settings/security" icon="security" label={ui("account.security")} end onClick={closeNavigation} />
     <button type="button" className="app-shell__nav-link app-shell__logout" onClick={handleLogout}>
-      <ShellIcon name="logout" /><span>Logout</span>
+      <ShellIcon name="logout" /><span>{ui("account.logout")}</span>
     </button>
   </>;
 
   return <div className={`app-shell${user?.role === "User" ? " app-shell--user" : ""}`}>
-    <a className="app-shell__skip-link" href="#main-content">Skip to main content</a>
-    <aside className="app-shell__sidebar" aria-label="Application sidebar">
+    <a className="app-shell__skip-link" href="#main-content">{ui("nav.skip")}</a>
+    <aside className="app-shell__sidebar" aria-label={ui("nav.sidebar")}>
       <Link className="app-shell__brand" to={user?.role === "Admin" ? "/admin-dashboard" : "/dashboard"}
         aria-label="TaskTracker">
         <span className="app-shell__brand-mark" aria-hidden="true">T</span>
-        <span className="app-shell__brand-copy"><strong>TaskTracker</strong><small>Workspace</small></span>
+        <span className="app-shell__brand-copy"><strong>TaskTracker</strong><small>{ui("common.workspace")}</small></span>
         <svg className="app-shell__brand-chevron" aria-hidden="true" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6" /></svg>
       </Link>
 
-      {user?.role === "User" && <Link className="app-shell__create" to="/tasks/create-task" aria-label="Create task">
-        <ShellIcon name="create" /><span>Create task</span>
+      {user?.role === "User" && <Link className="app-shell__create" to="/tasks/create-task" aria-label={ui("common.createTask")}>
+        <ShellIcon name="create" /><span>{ui("common.createTask")}</span>
       </Link>}
 
-      <nav className="app-shell__primary-nav" aria-label="Primary navigation">
-        <span className="app-shell__nav-label">General</span>
+      <nav className="app-shell__primary-nav" aria-label={ui("nav.primary")}>
+        <span className="app-shell__nav-label">{ui("nav.general")}</span>
         {user?.role === "User" && <>
-          <ShellNavLink to="/dashboard" icon="work" label="My Work" end active={myWorkActive} />
-          <ShellNavLink to="/workspaces" icon="workspace" label="Workspaces" active={workspacesActive} />
+          <ShellNavLink to="/dashboard" icon="work" label={ui("nav.myWork")} end active={myWorkActive} />
+          <ShellNavLink to="/workspaces" icon="workspace" label={ui("nav.workspaces")} active={workspacesActive} />
         </>}
-        <ShellNavLink to="/notifications" icon="inbox" label="Inbox" count={displayedUnreadCount}
+        <ShellNavLink to="/notifications" icon="inbox" label={ui("nav.inbox")} count={displayedUnreadCount}
           end active={inboxActive} />
-        {user?.role === "Admin" && <ShellNavLink to="/admin-dashboard" icon="admin" label="Administration" end />}
+        {user?.role === "Admin" && <ShellNavLink to="/admin-dashboard" icon="admin" label={ui("account.admin")} end />}
       </nav>
 
       <div className="app-shell__account">
         <ThemeToggle className="app-shell__theme-toggle" />
         <button ref={accountButtonRef} type="button" className="app-shell__account-button"
           aria-expanded={accountOpen} aria-controls="shell-account-navigation"
-          aria-label={accountOpen ? "Close account navigation" : "Open account navigation"}
+          aria-label={ui(accountOpen ? "nav.closeAccount" : "nav.openAccount")}
           onClick={() => setAccountOpen((current) => !current)}>
           <span className="app-shell__avatar" aria-hidden="true">{accountInitial}</span>
           <span className="app-shell__account-copy"><strong>{accountLabel}</strong><small>{user?.role ?? "Account"}</small></span>
           <svg className="app-shell__chevron" aria-hidden="true" viewBox="0 0 24 24"><path d="m8 10 4 4 4-4" /></svg>
         </button>
-        {accountOpen && <nav id="shell-account-navigation" className="app-shell__account-popover" aria-label="Account navigation">
+        {accountOpen && <nav id="shell-account-navigation" className="app-shell__account-popover" aria-label={ui("nav.account")}>
           {accountLinks}
         </nav>}
       </div>
@@ -274,11 +191,11 @@ export default function AppShell({ children }: { children: ReactNode }) {
       <header className="app-shell__topbar">
         <button ref={mobileButtonRef} type="button" className="app-shell__mobile-trigger"
           aria-expanded={mobileOpen} aria-controls="shell-mobile-panel"
-          aria-label={mobileOpen ? "Close account navigation" : "Open account navigation"}
+          aria-label={ui(mobileOpen ? "nav.closeAccount" : "nav.openAccount")}
           onClick={toggleMobileNavigation}>
           <ShellIcon name={mobileOpen ? "close" : "menu"} />
         </button>
-        <div><span>TaskTracker</span><strong>{pageTitle(location.pathname)}</strong></div>
+        <div><span>TaskTracker</span><strong>{pageTitle(location.pathname, ui)}</strong></div>
         <div className="app-shell__topbar-actions">
           <ThemeToggle compact className="app-shell__topbar-theme" />
           <Link className="app-shell__topbar-inbox" to="/notifications"
@@ -289,31 +206,31 @@ export default function AppShell({ children }: { children: ReactNode }) {
       </header>
 
       {mobileOpen && <>
-        <button type="button" className="app-shell__scrim" aria-label="Close account navigation"
+        <button type="button" className="app-shell__scrim" aria-label={ui("nav.closeAccount")}
           onClick={() => {
             setMobileOpen(false);
             mobileButtonRef.current?.focus();
           }} />
-        <aside id="shell-mobile-panel" className="app-shell__mobile-panel" aria-label="Account navigation">
+        <aside id="shell-mobile-panel" className="app-shell__mobile-panel" aria-label={ui("nav.account")}>
           <header><span className="app-shell__avatar" aria-hidden="true">{accountInitial}</span>
             <div><strong>{accountLabel}</strong><small>{user?.role ?? "Account"}</small></div></header>
           <button ref={mobileCloseButtonRef} type="button" className="app-shell__mobile-panel-close"
-            aria-label="Close account navigation" onClick={() => {
+            aria-label={ui("nav.closeAccount")} onClick={() => {
               setMobileOpen(false);
               mobileButtonRef.current?.focus();
             }}><ShellIcon name="close" /></button>
-          <nav aria-label="Account and administration">{accountLinks}</nav>
+          <nav aria-label={ui("nav.administration")}>{accountLinks}</nav>
         </aside>
       </>}
 
       <div id="main-content" className="app-shell__content" tabIndex={-1}>{children}</div>
     </div>
 
-    {user?.role === "User" && <nav className="app-shell__mobile-nav" aria-label="Mobile primary navigation">
-      <ShellNavLink to="/dashboard" icon="work" label="My Work" end active={myWorkActive} />
-      <ShellNavLink to="/workspaces" icon="workspace" label="Workspaces" active={workspacesActive} />
-      <ShellNavLink to="/tasks/create-task" icon="create" label="Create" end />
-      <ShellNavLink to="/notifications" icon="inbox" label="Inbox" count={displayedUnreadCount}
+    {user?.role === "User" && <nav className="app-shell__mobile-nav" aria-label={ui("nav.mobile")}>
+      <ShellNavLink to="/dashboard" icon="work" label={ui("nav.myWork")} end active={myWorkActive} />
+      <ShellNavLink to="/workspaces" icon="workspace" label={ui("nav.workspaces")} active={workspacesActive} />
+      <ShellNavLink to="/tasks/create-task" icon="create" label={ui("nav.create")} end />
+      <ShellNavLink to="/notifications" icon="inbox" label={ui("nav.inbox")} count={displayedUnreadCount}
         end active={inboxActive} />
     </nav>}
   </div>;
