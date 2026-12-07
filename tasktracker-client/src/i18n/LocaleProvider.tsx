@@ -47,4 +47,3 @@ export function LocaleProvider({ children }: { children: ReactNode }) {
 
   return <LocaleContext.Provider value={{ language, setGuestLanguage, saveLanguage }}>{children}</LocaleContext.Provider>;
 }
-

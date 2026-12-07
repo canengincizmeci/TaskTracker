@@ -339,4 +339,3 @@ public class SessionHubFilterTests
         public void Dispose() { }
     }
 }
-

@@ -107,4 +107,3 @@ export default function SubTaskAssigneePicker({ candidates, selected, onChange, 
       <button type="button" className="tw-inline-action" onClick={retry}>{ui("common.retry")}</button></p>}
   </div>;
 }
-

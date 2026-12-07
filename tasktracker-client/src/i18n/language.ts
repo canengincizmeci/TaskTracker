@@ -30,4 +30,3 @@ export function rememberLanguage(language: Language) {
 export function documentLanguage(): Language {
   return normalizeLanguage(globalThis.document?.documentElement.lang) ?? "en";
 }
-

@@ -1190,4 +1190,3 @@ export const uiMessages = {
   "admin.analytics.lastIngested": ["Last ingested receipt", "Son alınan olay"],
   "admin.analytics.unavailableNote": ["Unavailable telemetry notice", "Kullanılamayan metrik notu"],
 } as const;
-

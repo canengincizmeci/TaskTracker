@@ -13,4 +13,3 @@ export function useUiText() {
   const { language } = useLocale();
   return useCallback((key: UiKey) => uiText(key, language), [language]);
 }
-

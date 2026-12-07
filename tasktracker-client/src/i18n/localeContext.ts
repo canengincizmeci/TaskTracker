@@ -23,4 +23,3 @@ export function useTranslation<N extends Namespace>(namespace: N) {
   const { language } = useLocale();
   return (key: TranslationKey<N>, params?: Parameters) => translate(language, namespace, key, params);
 }
-

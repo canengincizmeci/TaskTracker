@@ -58,4 +58,3 @@ for (const file of ["NotificationManager", "SubTaskManager", "TaskRequestManager
 }
 
 console.log(`Localization catalogs verified (${count} English, ${count} Turkish)`);
-

@@ -19,4 +19,3 @@ export default function LanguageSelect({ language, onChange, disabled }: {
     </select>
   </label>;
 }
-

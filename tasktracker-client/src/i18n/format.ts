@@ -14,4 +14,3 @@ export function formatNumber(value: number, options?: Intl.NumberFormatOptions, 
 export function formatRelativeTime(value: number, unit: Intl.RelativeTimeFormatUnit, language = documentLanguage()) {
   return new Intl.RelativeTimeFormat(language, { numeric: "auto" }).format(value, unit);
 }
-

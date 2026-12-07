@@ -30,4 +30,3 @@ export default function LanguagePreferences() {
     <div role="alert">{result === "saveFailed" ? t("saveFailed") : null}</div>
   </section>;
 }
-

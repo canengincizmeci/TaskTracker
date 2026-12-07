@@ -297,4 +297,3 @@ export const messages = {
 export type Catalog = typeof messages;
 export type Namespace = keyof Catalog;
 export type TranslationKey<N extends Namespace> = keyof Catalog[N] & string;
-
