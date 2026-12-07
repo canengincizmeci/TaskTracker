@@ -6,6 +6,8 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
+    "i18n:check": "node scripts/check-locales.mjs",
+    "validation:check": "node scripts/sync-validation.mjs",
     "lint": "eslint .",
     "test:auth": "node --test --test-timeout=15000 tests/auth-session.test.mjs",
     "test:workspace": "node --test --test-timeout=15000 tests/task-workspace.test.mjs",

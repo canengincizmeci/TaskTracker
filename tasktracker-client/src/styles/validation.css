@@ -1,0 +1,25 @@
+.validation-count-field {
+  display: block;
+  min-width: 0;
+  width: 100%;
+}
+
+.validation-count-field > :is(input, textarea) {
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.validation-count {
+  display: block;
+  margin-block-start: 0.2rem;
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+  color: var(--color-text-muted, currentColor);
+}
+
+.validation-count-issue {
+  display: block;
+  color: var(--color-danger, currentColor);
+  overflow-wrap: anywhere;
+}
