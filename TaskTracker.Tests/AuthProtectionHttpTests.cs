@@ -191,7 +191,18 @@ public class AuthProtectionHttpTests
         return route switch
         {
             "login" => new { email, password },
-            "register" => new { email, userName = $"rate-user{identity}", password, firstName = "Rate", lastName = "Test" },
+            "register" => new
+            {
+                email,
+                userName = $"rate-user{identity}",
+                password,
+                firstName = "Rate",
+                lastName = "Test",
+                acceptTerms = true,
+                termsVersion = "terms-1.0",
+                acceptPrivacyNotice = true,
+                privacyNoticeVersion = "privacy-1.0"
+            },
             "refresh-token" => new { refreshToken = $"refresh-credential-{identity}" },
             "verify-password-reset-code" => new { email, code = "123456" },
             "reset-password" => new { resetToken = $"reset-credential-{identity}", newPassword = password, confirmNewPassword = password },

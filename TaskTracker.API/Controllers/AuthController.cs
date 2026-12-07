@@ -1,4 +1,5 @@
-﻿using Microsoft.AspNetCore.Http;
+using TaskTracker.Core.Localization;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
@@ -31,28 +32,46 @@ namespace TaskTracker.API.Controllers
         public async Task<IActionResult> Profile([FromServices] TaskTrackerDbContext db,
             [FromServices] ICurrentUserService currentUser, CancellationToken cancellationToken)
         {
-            var username = await db.Users.Where(user => user.Id == currentUser.UserId && user.Status && user.IsVerified)
-                .Select(user => user.UserName).SingleOrDefaultAsync(cancellationToken);
-            return username is null ? NotFound() : Ok(new { username });
+            var profile = await db.Users.Where(user => user.Id == currentUser.UserId && user.Status && user.IsVerified)
+                .Select(user => new { username = user.UserName, user.PreferredLanguage }).SingleOrDefaultAsync(cancellationToken);
+            return profile is null ? NotFound() : Ok(profile);
         }
+        [Authorize]
+        [HttpPut("profile/language")]
+        public async Task<IActionResult> UpdateLanguage(UpdateLanguagePreference request,
+            [FromServices] TaskTrackerDbContext db, [FromServices] ICurrentUserService currentUser, CancellationToken ct)
+        {
+            if (ApplicationLanguage.Normalize(request.PreferredLanguage) is not { } language)
+                return BadRequest(new { code = "unsupported_language", message = ApiMessageLocalization.Text("Choose English or Turkish.") });
+
+            var affected = await db.Users.Where(user => user.Id == currentUser.UserId && user.Status && user.IsVerified)
+                .ExecuteUpdateAsync(update => update.SetProperty(user => user.PreferredLanguage, language), ct);
+            return affected == 0 ? NotFound() : Ok(new { preferredLanguage = language });
+        }
+
+        public sealed record UpdateLanguagePreference(string? PreferredLanguage);
+
         [HttpPost("register")]
         [AuthRateLimit(AuthOperation.Register)]
         public async Task<IActionResult> Register(UserForRegisterDto dto)
         {
+            if (dto.PreferredLanguage is not null && ApplicationLanguage.Normalize(dto.PreferredLanguage) is null)
+                return BadRequest(new { code = "unsupported_language", message = ApiMessageLocalization.Text("Choose English or Turkish.") });
+
             var result = await _authService.RegisterAsync(dto);
 
             return result switch
             {
                 { Success: true } or IConflictResult => RegistrationAccepted(),
                 _ when result.Message == Messages.VerificationEmailDeliveryFailed => RegistrationAccepted(),
-                _ => BadRequest(new { code = "validation_failed", message = "Check the registration fields and try again." })
+                _ => BadRequest(new { code = "validation_failed", message = ApiMessageLocalization.Text("Check the registration fields and try again.") })
             };
         }
 
         private IActionResult RegistrationAccepted() => Ok(new
         {
             success = true,
-            message = "If these details can be registered, a verification code will be sent."
+            message = ApiMessageLocalization.Text("If these details can be registered, a verification code will be sent.")
         });
 
         [HttpPost("login")]
@@ -67,14 +86,14 @@ namespace TaskTracker.API.Controllers
                 _ when result.Message == Messages.EmailNotVerified => BadRequest(new
                 {
                     code = "email_not_verified",
-                    message = "Verify your email before signing in. You can request another code."
+                    message = ApiMessageLocalization.Text("Verify your email before signing in. You can request another code.")
                 }),
                 _ when result.Message == Messages.PasswordError => BadRequest(new
                 {
                     code = "invalid_credentials",
-                    message = "Email or password is incorrect."
+                    message = ApiMessageLocalization.Text("Email or password is incorrect.")
                 }),
-                _ => BadRequest(new { message = "Sign-in could not be completed. Please try again." })
+                _ => BadRequest(new { message = ApiMessageLocalization.Text("Sign-in could not be completed. Please try again.") })
             };
         }
 
@@ -86,7 +105,7 @@ namespace TaskTracker.API.Controllers
             if (!result.Success)
                 return BadRequest(new
                 {
-                    message = "The verification code is invalid or expired. Check the latest email or request a new code."
+                    message = ApiMessageLocalization.Text("The verification code is invalid or expired. Check the latest email or request a new code.")
                 });
 
             return Ok(result);

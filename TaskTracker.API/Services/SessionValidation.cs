@@ -9,10 +9,18 @@ namespace TaskTracker.API.Services;
 
 internal readonly record struct SessionIdentity(int UserId, Guid SessionId, long Version);
 
+internal sealed record SessionLanguage(string? PreferredLanguage);
+
 public static class SessionValidation
 {
     public static Task<bool> IsActiveAsync(TaskTrackerDbContext db, ClaimsPrincipal? principal, CancellationToken ct) =>
         TryRead(principal, out var session) ? IsActiveAsync(db, session, ct) : Task.FromResult(false);
+
+    internal static Task<SessionLanguage?> GetActiveSessionLanguageAsync(
+        TaskTrackerDbContext db, ClaimsPrincipal? principal, CancellationToken ct) =>
+        TryRead(principal, out var session)
+            ? TokensForSession(db, session).Select(token => new SessionLanguage(token.User.PreferredLanguage)).FirstOrDefaultAsync(ct)
+            : Task.FromResult<SessionLanguage?>(null);
 
     internal static bool TryRead(ClaimsPrincipal? principal, out SessionIdentity session)
     {
@@ -36,6 +44,9 @@ public static class SessionValidation
     }
 
     internal static Task<bool> IsActiveAsync(TaskTrackerDbContext db, SessionIdentity session, CancellationToken ct) =>
-        ActiveTokens(db).AnyAsync(token => token.UserId == session.UserId &&
-            token.SessionId == session.SessionId && token.User.SessionVersion == session.Version, ct);
+        TokensForSession(db, session).AnyAsync(ct);
+
+    private static IQueryable<RefreshToken> TokensForSession(TaskTrackerDbContext db, SessionIdentity session) =>
+        ActiveTokens(db).Where(token => token.UserId == session.UserId &&
+            token.SessionId == session.SessionId && token.User.SessionVersion == session.Version);
 }

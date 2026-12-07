@@ -231,9 +231,13 @@ public class PostgreSqlSessionIntegrityTests
     {
         await using var database = await PostgreSqlTestDatabase.CreateAsync("20261124005759_AddAttachmentRetryDigest");
         await using var context = database.CreateContext();
-        var user = await context.Users.SingleAsync(user => user.Id == 1);
-        user.IsVerified = true;
-        await context.SaveChangesAsync();
+        await context.Users.Where(user => user.Id == 1)
+            .ExecuteUpdateAsync(update => update.SetProperty(user => user.IsVerified, true));
+        var user = await context.Users.Where(user => user.Id == 1).Select(user => new User
+        {
+            Id = user.Id, Email = user.Email, FirstName = user.FirstName,
+            LastName = user.LastName, SessionVersion = user.SessionVersion
+        }).SingleAsync();
         var sessionId = Guid.NewGuid();
         var oldAccessToken = new JwtHelper(TokenConfiguration()).CreateToken(user, [], sessionId).Token;
         var oldRefreshToken = Guid.NewGuid().ToString();

@@ -7,6 +7,9 @@ namespace TaskTracker.Core.Utilities.Security.Cryptography
 {
     public static class CodeGenerator
     {
+        public static bool IsSixDigitCode(string? value) =>
+            value is { Length: 6 } && value.All(char.IsAsciiDigit);
+
         public static string Generate6DigitCode()
         {
             byte[] bytes = new byte[4];

@@ -1047,10 +1047,40 @@ public class AuthPasswordHardeningTests
         ResetTokenExpiresAt = DateTime.UtcNow.AddMinutes(10)
     };
 
-    private static async Task<User> MakeLegacyUser(TaskTrackerDbContext context)
+    [Theory]
+    [InlineData("   short İ 🙂   ")]
+    [InlineData("short")]
+    public async Task Legacy_login_keeps_exact_spaces_and_unicode_through_upgrade(string credential)
+    {
+        using var database = new TestDatabase();
+        await using var context = database.CreateContext();
+        var user = await MakeLegacyUser(context, credential);
+        var result = await Manager(context).LoginAsync(new UserForLoginDto { Email = user.Email, Password = credential });
+        Assert.True(result.Success);
+        Assert.Equal(PasswordHashVersion.IdentityV3, user.PasswordHashVersion);
+        Assert.Equal(PasswordVerificationOutcome.Valid, Hasher().Verify(user, credential));
+        Assert.Equal(PasswordVerificationOutcome.Failed, Hasher().Verify(user, credential + " "));
+    }
+
+    [Fact]
+    public async Task Legacy_current_password_can_exceed_the_new_password_limit()
+    {
+        using var database = new TestDatabase();
+        await using var context = database.CreateContext();
+        var credential = "  " + new string('İ', 140) + "  ";
+        var user = await MakeLegacyUser(context, credential);
+        Assert.True((await Manager(context, user.Id).ChangePasswordAsync(new ChangePasswordDto
+        {
+            CurrentPassword = credential, NewPassword = NewPassword, ConfirmNewPassword = NewPassword
+        })).Success);
+        Assert.Equal(PasswordVerificationOutcome.Valid, Hasher().Verify(user, NewPassword));
+        Assert.Equal(PasswordVerificationOutcome.Failed, Hasher().Verify(user, credential));
+    }
+
+    private static async Task<User> MakeLegacyUser(TaskTrackerDbContext context, string credential = LegacyPassword)
     {
         var user = await context.Users.SingleAsync(x => x.Id == 1);
-        HashingHelper.CreatePasswordHash(LegacyPassword, out var hash, out var salt);
+        HashingHelper.CreatePasswordHash(credential, out var hash, out var salt);
         user.PasswordHash = hash;
         user.PasswordSalt = salt;
         user.PasswordHashVersion = PasswordHashVersion.LegacyHmacSha512;

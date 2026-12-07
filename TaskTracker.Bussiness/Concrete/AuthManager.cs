@@ -1,4 +1,5 @@
-﻿using System;
+using TaskTracker.Core.Localization;
+using System;
 using System.Collections.Generic;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
@@ -28,6 +29,7 @@ namespace TaskTracker.Bussiness.Concrete
         private readonly ILogger<AuthManager> _logger;
         private readonly IPasswordHashService _passwordHashService;
         private readonly IIdentityNormalizer _identityNormalizer;
+        private readonly IProductAnalyticsService? _productAnalytics;
 
         public AuthManager(
             IUnitOfWork unitOfWork,
@@ -37,7 +39,8 @@ namespace TaskTracker.Bussiness.Concrete
             IConfiguration configuration,
             ILogger<AuthManager> logger,
             IPasswordHashService passwordHashService,
-            IIdentityNormalizer identityNormalizer)
+            IIdentityNormalizer identityNormalizer,
+            IProductAnalyticsService? productAnalytics = null)
         {
             _unitOfWork = unitOfWork;
             _tokenHelper = tokenHelper;
@@ -47,6 +50,7 @@ namespace TaskTracker.Bussiness.Concrete
             _logger = logger;
             _passwordHashService = passwordHashService;
             _identityNormalizer = identityNormalizer;
+            _productAnalytics = productAnalytics;
         }
 
         public async Task<IDataResult<LoginResponseDto>> LoginAsync(UserForLoginDto dto)
@@ -67,6 +71,11 @@ namespace TaskTracker.Bussiness.Concrete
             {
                 if (user.PasswordHashVersion == PasswordHashVersion.LegacyHmacSha512)
                     _passwordHashService.VerifyUnknownAccount(dto.Password);
+                if (_productAnalytics is not null)
+                {
+                    await _productAnalytics.EmitAuthoritativeAsync("auth_login_failed", user.Id, null,
+                        new Dictionary<string, string?> { ["outcome"] = "invalid_password" });
+                }
                 return new ErrorDataResult<LoginResponseDto>(Messages.PasswordError);
             }
 
@@ -129,6 +138,12 @@ namespace TaskTracker.Bussiness.Concrete
 
             if (transaction is not null) await transaction.CommitAsync();
 
+            if (_productAnalytics is not null)
+            {
+                await _productAnalytics.EmitAuthoritativeAsync("auth_login_succeeded", user.Id, null,
+                    new Dictionary<string, string?> { ["outcome"] = "succeeded" });
+            }
+
             return new SuccessDataResult<LoginResponseDto>(
                 new LoginResponseDto
                 {
@@ -144,8 +159,13 @@ namespace TaskTracker.Bussiness.Concrete
             if (!IsNewPasswordLengthValid(dto.Password))
                 return new ErrorResult(Messages.PasswordLengthInvalid);
 
+            var language = ApplicationLanguage.Normalize(dto.PreferredLanguage);
+            if (dto.PreferredLanguage is not null && language is null)
+                return new ErrorResult("Choose English or Turkish.");
+
             var userRepo = _unitOfWork.GetRepository<User>();
             var verificationRepo = _unitOfWork.GetRepository<EmailVerification>();
+            var policyAckRepo = _unitOfWork.GetRepository<UserPolicyAcknowledgment>();
             var normalizedEmail = _identityNormalizer.NormalizeEmail(dto.Email);
             var displayUserName = _identityNormalizer.TrimUserName(dto.UserName);
             var normalizedUserName = _identityNormalizer.NormalizeUserName(dto.UserName);
@@ -153,8 +173,9 @@ namespace TaskTracker.Bussiness.Concrete
             var user = new User
             {
                 Email = normalizedEmail,
-                FirstName = dto.FirstName,
-                LastName = dto.LastName,
+                PreferredLanguage = language,
+                FirstName = dto.FirstName.Trim(),
+                LastName = dto.LastName.Trim(),
                 UserName = displayUserName,
                 NormalizedUserName = normalizedUserName,
                 PasswordHash = [],
@@ -171,17 +192,38 @@ namespace TaskTracker.Bussiness.Concrete
 
             var code = GenerateFreshVerificationCode();
 
+            var now = DateTime.UtcNow;
             var verification = new EmailVerification
             {
                 User = user,
                 Code = code,
                 IsVerified = false,
-                CreatedAt = DateTime.UtcNow,
+                CreatedAt = now,
                 DeliveryToken = Guid.NewGuid()
+            };
+
+            var termsAcknowledgment = new UserPolicyAcknowledgment
+            {
+                User = user,
+                PolicyType = UserPolicyAcknowledgment.PolicyTermsOfService,
+                PolicyVersion = UserPolicyAcknowledgment.CurrentTermsVersion,
+                AcknowledgedAtUtc = now,
+                Source = UserPolicyAcknowledgment.SourceRegistration
+            };
+
+            var privacyAcknowledgment = new UserPolicyAcknowledgment
+            {
+                User = user,
+                PolicyType = UserPolicyAcknowledgment.PolicyPrivacyNotice,
+                PolicyVersion = UserPolicyAcknowledgment.CurrentPrivacyNoticeVersion,
+                AcknowledgedAtUtc = now,
+                Source = UserPolicyAcknowledgment.SourceRegistration
             };
 
             await userRepo.AddAsync(user);
             await verificationRepo.AddAsync(verification);
+            await policyAckRepo.AddAsync(termsAcknowledgment);
+            await policyAckRepo.AddAsync(privacyAcknowledgment);
             try
             {
                 await _unitOfWork.SaveChangesAsync();
@@ -189,6 +231,12 @@ namespace TaskTracker.Bussiness.Concrete
             catch (DbUpdateException exception) when (IsIdentityUniqueConflict(exception))
             {
                 return new ConflictResult(Messages.IdentityConflict);
+            }
+
+            if (_productAnalytics is not null)
+            {
+                await _productAnalytics.EmitAuthoritativeAsync("user_registered", user.Id, null,
+                    new Dictionary<string, string?> { ["outcome"] = "registered" });
             }
 
             var deliveryOutcome = await TryDeliverVerificationCodeAsync(user, verification, code);
@@ -254,7 +302,7 @@ namespace TaskTracker.Bussiness.Concrete
                 verification.LockedUntil > now)
                 return new ErrorResult(Messages.CodeNotFound);
 
-            if (verification.Code != dto.Code)
+            if (!CodeGenerator.IsSixDigitCode(dto.Code) || verification.Code != dto.Code)
             {
                 verification.FailedAttemptCount++;
                 if (verification.FailedAttemptCount >= MaxVerificationAttempts) verification.LockedUntil = expiresAt;
@@ -290,6 +338,7 @@ namespace TaskTracker.Bussiness.Concrete
             var normalizedEmail = _identityNormalizer.NormalizeEmail(dto.Email);
             var userRepo = _unitOfWork.GetRepository<User>();
             var verificationRepo = _unitOfWork.GetRepository<EmailVerification>();
+            var policyAckRepo = _unitOfWork.GetRepository<UserPolicyAcknowledgment>();
             var user = await userRepo.GetAsync(u => u.Email == normalizedEmail);
 
             if (user is null || user.IsVerified)
@@ -372,7 +421,19 @@ namespace TaskTracker.Bussiness.Concrete
                 rt.Expires > DateTime.UtcNow);
 
             if (refreshToken is null)
+            {
+                if (_productAnalytics is not null)
+                {
+                    var expiredToken = await refreshTokenRepo.GetAsync(rt =>
+                        rt.TokenDigest == digest &&
+                        rt.SessionId != Guid.Empty &&
+                        !rt.IsRevoked &&
+                        rt.Expires <= DateTime.UtcNow);
+                    if (expiredToken is not null)
+                        await _productAnalytics.EmitSessionEndedAsync(expiredToken.UserId, expiredToken.SessionId, "expired");
+                }
                 return invalid;
+            }
 
             await using var transaction = await _unitOfWork.BeginUserSessionWriteAsync(refreshToken.UserId);
             if (transaction is not null)
@@ -426,11 +487,15 @@ namespace TaskTracker.Bussiness.Concrete
             await using var transaction = await _unitOfWork.BeginUserSessionWriteAsync(token.UserId);
             var activeTokens = await refreshTokenRepo.GetAllAsync(rt =>
                 rt.UserId == token.UserId && rt.SessionId == token.SessionId && !rt.IsRevoked);
+            var revokedAny = activeTokens.Count > 0;
             foreach (var activeToken in activeTokens)
                 activeToken.IsRevoked = true;
 
             await _unitOfWork.SaveChangesAsync();
             if (transaction is not null) await transaction.CommitAsync();
+
+            if (revokedAny && _productAnalytics is not null)
+                await _productAnalytics.EmitSessionEndedAsync(token.UserId, token.SessionId, "explicit_logout");
         }
 
         private async Task<User?> GetSessionUserAsync(int userId, bool reload)
@@ -498,7 +563,7 @@ namespace TaskTracker.Bussiness.Concrete
 
             try
             {
-                await _emailService.SendPasswordResetCodeAsync(user.Email, code);
+                await _emailService.SendPasswordResetCodeAsync(user.Email, code, user.PreferredLanguage);
             }
             catch (Exception)
             {
@@ -571,9 +636,7 @@ namespace TaskTracker.Bussiness.Concrete
             if (isUnusable)
                 return failureResult;
 
-            var isValidCodeFormat =
-                dto.Code is { Length: 6 } &&
-                dto.Code.All(character => character >= '0' && character <= '9');
+            var isValidCodeFormat = CodeGenerator.IsSixDigitCode(dto.Code);
             var hmacSecret = _configuration["PasswordRecovery:HmacSecret"]!;
             var isValidCode = isValidCodeFormat && PasswordResetCodeHasher.Verify(
                 normalizedEmail,
@@ -613,7 +676,8 @@ namespace TaskTracker.Bussiness.Concrete
         [ValidationAspect(typeof(ResetPasswordDtoValidator))]
         public async Task<IResult> ResetPasswordAsync(ResetPasswordDto dto)
         {
-            if (string.IsNullOrWhiteSpace(dto.ResetToken))
+            // Issued reset tokens are 43 characters. Allow older opaque credentials within a bounded budget.
+            if (string.IsNullOrWhiteSpace(dto.ResetToken) || dto.ResetToken.Length > 1024)
                 return new ErrorResult(Messages.PasswordResetTokenInvalidOrExpired);
 
             var resetTokenHash = PasswordResetTokenGenerator.HashToken(dto.ResetToken);
@@ -839,7 +903,7 @@ namespace TaskTracker.Bussiness.Concrete
             var outcome = VerificationDeliveryOutcome.Delivered;
             try
             {
-                await _emailService.SendVerificationCodeAsync(user.Email, code);
+                await _emailService.SendVerificationCodeAsync(user.Email, code, user.PreferredLanguage);
             }
             catch (Exception)
             {

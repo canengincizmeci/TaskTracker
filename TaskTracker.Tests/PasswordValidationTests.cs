@@ -16,7 +16,13 @@ public class PasswordValidationTests
         {
             Email = "valid@example.test",
             UserName = "valid-user",
-            Password = new string('x', length)
+            FirstName = "Valid",
+            LastName = "User",
+            Password = new string('x', length),
+            AcceptTerms = true,
+            TermsVersion = TaskTracker.Core.Entities.Concrete.UserPolicyAcknowledgment.CurrentTermsVersion,
+            AcceptPrivacyNotice = true,
+            PrivacyNoticeVersion = TaskTracker.Core.Entities.Concrete.UserPolicyAcknowledgment.CurrentPrivacyNoticeVersion
         });
 
         Assert.Equal(expected, result.IsValid);
@@ -66,7 +72,13 @@ public class PasswordValidationTests
         {
             Email = "valid@example.test",
             UserName = "valid-user",
-            Password = spaced
+            FirstName = "Valid",
+            LastName = "User",
+            Password = spaced,
+            AcceptTerms = true,
+            TermsVersion = TaskTracker.Core.Entities.Concrete.UserPolicyAcknowledgment.CurrentTermsVersion,
+            AcceptPrivacyNotice = true,
+            PrivacyNoticeVersion = TaskTracker.Core.Entities.Concrete.UserPolicyAcknowledgment.CurrentPrivacyNoticeVersion
         }).IsValid);
         Assert.False(new ResetPasswordDtoValidator().Validate(new ResetPasswordDto
         {
@@ -89,7 +101,13 @@ public class PasswordValidationTests
         {
             Email = email,
             UserName = userName,
-            Password = new string('x', 12)
+            FirstName = "Valid",
+            LastName = "User",
+            Password = new string('x', 12),
+            AcceptTerms = true,
+            TermsVersion = TaskTracker.Core.Entities.Concrete.UserPolicyAcknowledgment.CurrentTermsVersion,
+            AcceptPrivacyNotice = true,
+            PrivacyNoticeVersion = TaskTracker.Core.Entities.Concrete.UserPolicyAcknowledgment.CurrentPrivacyNoticeVersion
         });
 
         Assert.Equal(expected, result.IsValid);

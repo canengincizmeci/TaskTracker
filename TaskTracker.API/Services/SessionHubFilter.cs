@@ -1,11 +1,13 @@
 using System.Collections.Concurrent;
+using System.Data.Common;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.EntityFrameworkCore;
 using TaskTracker.Core.DataAccess;
 
 namespace TaskTracker.API.Services;
 
-internal sealed class SessionHubFilter(IServiceScopeFactory scopes, ILogger<SessionHubFilter> logger)
+internal sealed class SessionHubFilter(IServiceScopeFactory scopes, ILogger<SessionHubFilter> logger,
+    TimeProvider? timeProvider = null)
     : BackgroundService, IHubFilter
 {
     private sealed record Connection(HubCallerContext Context, SessionIdentity Session);
@@ -67,35 +69,42 @@ internal sealed class SessionHubFilter(IServiceScopeFactory scopes, ILogger<Sess
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         // Idle sockets can still receive broadcasts without submitting another JWT or invoking a method.
-        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(5));
-        while (await timer.WaitForNextTickAsync(stoppingToken))
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(5), timeProvider ?? TimeProvider.System);
+        try
         {
-            foreach (var batch in connections.Values.Chunk(256))
+            while (await timer.WaitForNextTickAsync(stoppingToken))
             {
-                try
+                foreach (var batch in connections.Values.Chunk(256))
                 {
-                    await using var scope = scopes.CreateAsyncScope();
-                    var db = scope.ServiceProvider.GetRequiredService<TaskTrackerDbContext>();
-                    var ids = batch.Select(connection => connection.Session.SessionId).Distinct().ToArray();
-                    var active = await SessionValidation.ActiveTokens(db).Where(token => ids.Contains(token.SessionId))
-                        .Select(token => new SessionIdentity(token.UserId, token.SessionId, token.User.SessionVersion))
-                        .ToListAsync(stoppingToken);
-                    var activeSessions = active.ToHashSet();
+                    HashSet<SessionIdentity> activeSessions;
+                    try
+                    {
+                        await using var scope = scopes.CreateAsyncScope();
+                        var db = scope.ServiceProvider.GetRequiredService<TaskTrackerDbContext>();
+                        var ids = batch.Select(connection => connection.Session.SessionId).Distinct().ToArray();
+                        var active = await SessionValidation.ActiveTokens(db).Where(token => ids.Contains(token.SessionId))
+                            .Select(token => new SessionIdentity(token.UserId, token.SessionId, token.User.SessionVersion))
+                            .ToListAsync(stoppingToken);
+                        activeSessions = active.ToHashSet();
+                    }
+                    catch (DbException exception)
+                    {
+                        // Fail closed for this batch and let a later tick validate sessions again.
+                        logger.LogWarning(exception, "Could not verify active SignalR sessions.");
+                        foreach (var connection in batch)
+                            connection.Context.Abort();
+                        continue;
+                    }
+
                     foreach (var connection in batch)
                         if (!activeSessions.Contains(connection.Session))
                             connection.Context.Abort();
                 }
-                catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
-                {
-                    return;
-                }
-                catch (Exception)
-                {
-                    logger.LogWarning("Could not verify active SignalR sessions.");
-                    foreach (var connection in batch)
-                        connection.Context.Abort();
-                }
             }
+        }
+        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+        {
+            // BackgroundService.StopAsync cancels both the timer wait and any in-flight validation.
         }
     }
 }
