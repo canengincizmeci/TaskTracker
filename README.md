@@ -362,6 +362,10 @@ docker compose down -v
 
 ## Local Development
 
+For invitation email testing, use the [isolated messaging sandbox](TaskTracker.Messaging.Worker/README.md#start-the-isolated-messaging-sandbox). It starts the API and Messaging Worker together with dedicated PostgreSQL, RabbitMQ and Mailpit services and captures mail for synthetic recipients.
+
+For normal Windows development, start the native API, Vite and Messaging Worker together from PowerShell using `./deploy/Start-LocalMessaging.ps1`. Run the same command after a restart or a Worker outage. Use `./deploy/Start-LocalMessaging.ps1 -Status` to check the stack and the invitation outbox. See the [normal local messaging prerequisites](TaskTracker.Messaging.Worker/README.md#start-normal-local-messaging).
+
 ### Requirements
 
 - .NET 10 SDK
@@ -400,13 +404,15 @@ dotnet ef database update \
   --context TaskTrackerDbContext
 ```
 
-Run the API:
+Run just the API for backend-only development:
 
 ```bash
 dotnet run --project TaskTracker.API
 ```
 
 ### Frontend
+
+For frontend-only work with an API already running:
 
 ```bash
 cd tasktracker-client
