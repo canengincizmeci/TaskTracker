@@ -12,6 +12,10 @@ public sealed record ClaimedEvent(long SequenceNo, Guid EventId, string EventTyp
     public const string OwnerRevoked = "task.ml_consent.revoked";
     public const string CollaborativeGranted = "task.collaborative_ml_consent.granted";
     public const string CollaborativeRevoked = "task.collaborative_ml_consent.revoked";
+    public const string ParticipationGranted = "subtask.participation_consent.granted";
+    public const string ParticipationRevoked = "subtask.participation_consent.revoked";
+    public const string WorkingAccessEpochReset = "task.working_access.epoch_reset";
+    public const string WorkingAccessEpochOpened = "task.working_access.epoch_opened";
     public const string ScopeInvalidated = "task.consent_scope.invalidated";
     public const string TaskDeleted = "task.activity.TaskDeleted";
     public const string ParticipantRemoved = "task.activity.ParticipantRemoved";
@@ -19,8 +23,8 @@ public sealed record ClaimedEvent(long SequenceNo, Guid EventId, string EventTyp
     public const string InvitationRejected = "task.activity.InvitationRejected";
     public const string InvitationCancelled = "task.activity.InvitationCancelled";
 
-    public bool IsRevocation => EventType is OwnerRevoked or CollaborativeRevoked or ScopeInvalidated or TaskDeleted;
-    public bool IsPriorityPurge => IsRevocation || EventType == ParticipantRemoved;
+    public bool IsRevocation => EventType is OwnerRevoked or CollaborativeRevoked or WorkingAccessEpochReset or ScopeInvalidated or TaskDeleted;
+    public bool IsPriorityPurge => IsRevocation || EventType is ParticipantRemoved or ParticipationRevoked;
 }
 
 public sealed record Backlog(long Pending, long Processing, long Failed, long PendingRevocations, long FailedRevocations,
@@ -33,6 +37,8 @@ public sealed class OutboxStore(WorkerConnections connections, IOptions<WorkerOp
     [
         ClaimedEvent.OwnerRevoked,
         ClaimedEvent.CollaborativeRevoked,
+        ClaimedEvent.ParticipationRevoked,
+        ClaimedEvent.WorkingAccessEpochReset,
         ClaimedEvent.ScopeInvalidated,
         ClaimedEvent.TaskDeleted,
         ClaimedEvent.ParticipantRemoved
@@ -44,6 +50,10 @@ public sealed class OutboxStore(WorkerConnections connections, IOptions<WorkerOp
         ClaimedEvent.OwnerRevoked,
         ClaimedEvent.CollaborativeGranted,
         ClaimedEvent.CollaborativeRevoked,
+        ClaimedEvent.ParticipationGranted,
+        ClaimedEvent.ParticipationRevoked,
+        ClaimedEvent.WorkingAccessEpochReset,
+        ClaimedEvent.WorkingAccessEpochOpened,
         ClaimedEvent.ScopeInvalidated,
         ClaimedEvent.TaskDeleted,
         ClaimedEvent.ParticipantRemoved,

@@ -420,7 +420,7 @@ public class PostgreSqlKnowledgeCheckpointTests(ITestOutputHelper output)
         Assert.True((await subTasks.CompleteAsync(scope.TaskId, child.Id, new() { Version = child.Version }, 1)).Success);
 
         Assert.True((await tasks.CompleteTaskAsync(scope.TaskId, new() { Version = await VersionAsync(db, scope.TaskId) }, 1)).Success);
-        Assert.True((await tasks.ReopenTaskAsync(scope.TaskId, new() { Version = await VersionAsync(db, scope.TaskId) }, 1)).Success);
+        Assert.True((await tasks.ReopenTaskAsync(scope.TaskId, new() { Version = await VersionAsync(db, scope.TaskId), Reason = "Follow-up work" }, 1)).Success);
         Assert.True((await tasks.StartTaskAsync(scope.TaskId, new() { Version = await VersionAsync(db, scope.TaskId) }, 1)).Success);
         Assert.True((await tasks.CancelTaskAsync(scope.TaskId, new() { Version = await VersionAsync(db, scope.TaskId) }, 1)).Success);
         Assert.True((await tasks.ReopenTaskAsync(scope.TaskId, new() { Version = await VersionAsync(db, scope.TaskId) }, 1)).Success);
@@ -451,7 +451,7 @@ public class PostgreSqlKnowledgeCheckpointTests(ITestOutputHelper output)
 
         var childVersion = await db.SubTasks.Where(s => s.Id == child.Id).Select(s => s.Version).SingleAsync();
         // Use a separate editable parent episode before deleting the completed child.
-        Assert.True((await tasks.ReopenTaskAsync(scope.TaskId, new() { Version = await VersionAsync(db, scope.TaskId) }, 1)).Success);
+        Assert.True((await tasks.ReopenTaskAsync(scope.TaskId, new() { Version = await VersionAsync(db, scope.TaskId), Reason = "Follow-up work" }, 1)).Success);
         Assert.True((await subTasks.DeleteAsync(scope.TaskId, child.Id, new() { Version = childVersion }, 1)).Success);
         await Assert.ThrowsAsync<InvalidOperationException>(() => store.ReadAsync(scope, complete.CheckpointId));
         await fixture.DrainAsync();
@@ -504,7 +504,7 @@ public class PostgreSqlKnowledgeCheckpointTests(ITestOutputHelper output)
         await Review(first, TaskReviewDecision.ChangesRequested);
         await Review(await Submit(), TaskReviewDecision.ChangesRequested);
         await Review(await Submit(), TaskReviewDecision.Approved);
-        Assert.True((await tasks.ReopenTaskAsync(taskId, new() { Version = await Version() }, 1)).Success);
+        Assert.True((await tasks.ReopenTaskAsync(taskId, new() { Version = await Version(), Reason = "Follow-up work" }, 1)).Success);
         Assert.True((await tasks.StartTaskAsync(taskId, new() { Version = await Version() }, 2)).Success);
         await Submit();
         Assert.True((await tasks.CancelTaskAsync(taskId, new() { Version = await Version() }, 1)).Success);
@@ -540,6 +540,52 @@ public class PostgreSqlKnowledgeCheckpointTests(ITestOutputHelper output)
     }
 
     [PostgreSqlFact]
+    public async Task Multi_participant_workflow_is_withheld_from_v1_temporal_features_without_leaking_future_membership()
+    {
+        await using var fixture = await OpenAsync();
+        await using var db = fixture.Source.CreateContext();
+        var workspace = new Workspace { Name = "Participant projection", Members =
+            [new() { UserId = 1, Role = WorkspaceRole.Owner }, new() { UserId = 2, Role = WorkspaceRole.Member },
+                new() { UserId = 3, Role = WorkspaceRole.Member }] };
+        db.Workspaces.Add(workspace);
+        await db.SaveChangesAsync();
+        var tasks = TaskCollaborationTestServices.TaskRequests(db);
+        var task = SubTaskWorkflowTests.Data(await tasks.AddWorkspaceTaskAsync(workspace.Id, new()
+            { Title = "Participant scope", Description = "Details", Category = "Tests", MlConsentGranted = true }, 1));
+        var taskId = task.Id!.Value;
+        var subTasks = TaskCollaborationTestServices.SubTasks(db);
+        var child = SubTaskWorkflowTests.Data(await subTasks.CreateAsync(taskId,
+            SubTaskWorkflowTests.Details() with { AssigneeUserId = 2 }, 1));
+        SubTaskWorkflowTests.Data(await subTasks.CreateAsync(taskId,
+            SubTaskWorkflowTests.Details("Separate prior contribution") with { AssigneeUserId = 3 }, 1));
+        foreach (var actor in new[] { 1, 2, 3 })
+            Assert.True((await tasks.UpdateCollaborativeMlConsentAsync(taskId,
+                new() { Version = await VersionAsync(db, taskId), Granted = true,
+                    PolicyVersion = TaskCollaborativeMlConsentEvent.CurrentPolicyVersion }, actor)).Success);
+        await GrantActiveParticipationConsentAsync(db, subTasks, taskId);
+        await fixture.DrainAsync();
+        var checkpointStore = new KnowledgeCheckpointStore(fixture.Connections);
+        var scope = new KnowledgeScope(1, taskId, workspace.Id);
+        var before = await checkpointStore.CaptureAsync(scope);
+
+        child = SubTaskWorkflowTests.Data(await subTasks.SetAssignmentsAsync(taskId, child.Id,
+            new() { Version = await db.SubTasks.AsNoTracking().Where(s => s.Id == child.Id).Select(s => s.Version).SingleAsync(), UserIds = [2, 3] }, 1));
+        await GrantActiveParticipationConsentAsync(db, subTasks, taskId);
+        await fixture.DrainAsync();
+        var after = await checkpointStore.CaptureAsync(scope);
+        var process = new ProcessProjectionStore(checkpointStore);
+        var early = await process.ReadAsync(scope, before.CheckpointId);
+        Assert.DoesNotContain("participant_workflow_requires_new_projection", early.HistoryQuality);
+        var late = await process.ReadAsync(scope, after.CheckpointId);
+        Assert.Contains("participant_workflow_requires_new_projection", late.HistoryQuality);
+        var features = await new TemporalFeatureStore(checkpointStore).ReadAsync(scope, after.CheckpointId);
+        var row = Assert.Single(features.Rows, x => x.SubjectType == "subtask" && x.SubjectKey == child.Id);
+        Assert.False(row.ModelBEligibility.Eligible);
+        Assert.False(row.ModelCEligibility.Eligible);
+        Assert.Null(row.Workflow.ReviewCycleCount);
+    }
+
+    [PostgreSqlFact]
     public async Task Process_projection_links_subtask_reviews_and_rejects_workspace_member_removal_epoch()
     {
         await using var fixture = await OpenAsync();
@@ -557,7 +603,9 @@ public class PostgreSqlKnowledgeCheckpointTests(ITestOutputHelper output)
         var child = SubTaskWorkflowTests.Data(await subTasks.CreateAsync(taskId, SubTaskWorkflowTests.Details(), 1));
         child = SubTaskWorkflowTests.Data(await subTasks.AssignAsync(taskId, child.Id,
             new() { Version = child.Version, AssigneeUserId = 2 }, 1));
-        child = SubTaskWorkflowTests.Data(await subTasks.StartAsync(taskId, child.Id, new() { Version = child.Version }, 2));
+        await GrantActiveParticipationConsentAsync(db, subTasks, taskId);
+        child = SubTaskWorkflowTests.Data(await subTasks.StartAsync(taskId, child.Id,
+            new() { Version = await db.SubTasks.AsNoTracking().Where(s => s.Id == child.Id).Select(s => s.Version).SingleAsync() }, 2));
         foreach (var actor in new[] { 1, 2 })
             Assert.True((await tasks.UpdateCollaborativeMlConsentAsync(taskId,
                 new() { Version = await VersionAsync(db, taskId), Granted = true,
@@ -568,7 +616,9 @@ public class PostgreSqlKnowledgeCheckpointTests(ITestOutputHelper output)
         child = SubTaskWorkflowTests.Data(await subTasks.ReviewAsync(taskId, child.Id, child.CurrentSubmissionId!.Value,
             new() { Version = child.Version, Decision = TaskReviewDecision.Approved }, 1));
         child = SubTaskWorkflowTests.Data(await subTasks.ReopenAsync(taskId, child.Id, new() { Version = child.Version }, 1));
-        child = SubTaskWorkflowTests.Data(await subTasks.StartAsync(taskId, child.Id, new() { Version = child.Version }, 2));
+        await GrantActiveParticipationConsentAsync(db, subTasks, taskId);
+        child = SubTaskWorkflowTests.Data(await subTasks.StartAsync(taskId, child.Id,
+            new() { Version = await db.SubTasks.AsNoTracking().Where(s => s.Id == child.Id).Select(s => s.Version).SingleAsync() }, 2));
         await fixture.DrainAsync();
         var checkpoints = new KnowledgeCheckpointStore(fixture.Connections);
         var store = new ProcessProjectionStore(checkpoints);
@@ -813,10 +863,41 @@ public class PostgreSqlKnowledgeCheckpointTests(ITestOutputHelper output)
     private static Task<long> VersionAsync(TaskTrackerDbContext db, int taskId) =>
         db.TaskRequests.Where(t => t.Id == taskId).Select(t => t.Version).SingleAsync();
 
+    private static async Task GrantActiveParticipationConsentAsync(TaskTrackerDbContext db, TaskTracker.Bussiness.Concrete.SubTaskManager subTasks, int taskId)
+    {
+        var active = await db.SubTaskAssignments.AsNoTracking()
+            .Where(a => a.SubTask.TaskRequestId == taskId && a.RemovedAtUtc == null)
+            .OrderBy(a => a.Id)
+            .ToListAsync();
+
+        foreach (var assignment in active)
+        {
+            var latest = await db.SubTaskParticipationConsentEvents.AsNoTracking()
+                .Where(e => e.SubTaskAssignmentId == assignment.Id && e.ActorUserId == assignment.UserId)
+                .OrderByDescending(e => e.Id)
+                .FirstOrDefaultAsync();
+            if (latest is { Granted: true })
+                continue;
+
+            var version = await db.SubTasks.AsNoTracking()
+                .Where(s => s.Id == assignment.SubTaskId)
+                .Select(s => s.Version)
+                .SingleAsync();
+            var res = await subTasks.UpdateParticipationConsentAsync(taskId, assignment.SubTaskId, new()
+            {
+                AssignmentId = assignment.Id,
+                Version = version,
+                Granted = true,
+                PolicyVersion = SubTaskParticipationConsentEvent.CurrentPolicyVersion
+            }, assignment.UserId);
+            Assert.True(res.Success, res.Message);
+        }
+    }
+
     private static async Task SetOwnerConsentAsync(TaskTrackerDbContext db, int taskId, bool granted)
     {
         var response = await TaskCollaborationTestServices.TaskRequests(db).UpdateMlConsentAsync(taskId,
-            new() { Version = await VersionAsync(db, taskId), Granted = granted }, 1);
+            new() { Version = await VersionAsync(db, taskId), Granted = granted, PolicyVersion = granted ? TaskMlConsentEvent.CurrentPolicyVersion : null }, 1);
         Assert.True(response.Success, response.Message);
     }
 }

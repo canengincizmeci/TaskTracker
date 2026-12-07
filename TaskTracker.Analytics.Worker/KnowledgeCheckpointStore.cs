@@ -15,7 +15,8 @@ public sealed class KnowledgeCheckpointStore(WorkerConnections connections)
 
     internal static readonly string[] ControlSources =
     [
-        "TaskMlConsentEvents", "TaskCollaborativeMlConsentEvents", "WorkspaceActivities", "WorkspaceMembers"
+        "TaskMlConsentEvents", "TaskCollaborativeMlConsentEvents", "SubTaskParticipationConsentEvents",
+        "TaskWorkingAccessEpochs", "WorkspaceActivities", "WorkspaceMembers"
     ];
 
     public Task<KnowledgeCheckpoint> CaptureAsync(KnowledgeScope scope, CancellationToken ct = default) =>
@@ -96,7 +97,7 @@ public sealed class KnowledgeCheckpointStore(WorkerConnections connections)
     }
 
     internal static async Task<(string Epoch, bool HasSnapshot)?> TryReadScopeEpochAsync(
-        TaskTrackerDbContext source, KnowledgeScope scope, CancellationToken ct)
+        TaskTrackerDbContext source, KnowledgeScope scope, CancellationToken ct, bool includeParticipation = false)
     {
         var task = await new EfTaskMlDatasetDal(source).AuthorizedTasks(scope.RequesterUserId, scope.WorkspaceId)
             .Where(t => t.Id == scope.TaskId && t.DeletedAt == null)
@@ -114,7 +115,42 @@ public sealed class KnowledgeCheckpointStore(WorkerConnections connections)
             .SingleOrDefaultAsync(ct);
         if (task?.MlConsentGrantedAt is not DateTime grant)
             return null;
-        var taskEpoch = await DatasetSourceAccess.ReadConsentEpochAsync(source, scope.TaskId, grant, ct);
+
+        if (await CanonicalConsentEligibility.HasWorkingAccessEpochSchemaAsync(source, ct))
+        {
+            var epochs = await source.TaskWorkingAccessEpochs
+                .AsNoTracking()
+                .Where(e => e.TaskRequestId == scope.TaskId)
+                .OrderBy(e => e.EpochSequence)
+                .ThenBy(e => e.Id)
+                .ToListAsync(ct);
+
+            var latestCollabByUser = await source.TaskCollaborativeMlConsentEvents
+                .AsNoTracking()
+                .Where(e => e.TaskRequestId == scope.TaskId)
+                .OrderBy(e => e.Id)
+                .GroupBy(e => e.ActorUserId)
+                .ToDictionaryAsync(g => g.Key, g => g.OrderBy(x => x.Id).Last(), ct);
+
+            var hasContributors = await new EfTaskMlDatasetDal(source)
+                .GetTaskContributors(scope.TaskId, task.OwnerId)
+                .AnyAsync(ct);
+
+            foreach (var group in epochs.GroupBy(e => e.UserId))
+            {
+                latestCollabByUser.TryGetValue(group.Key, out var latestCollab);
+                var status = CanonicalConsentEligibility.EvaluateUserWorkingAccessEpoch(
+                    group.ToList(),
+                    isOwner: group.Key == task.OwnerId,
+                    ownerGrantedAtUtc: grant,
+                    latestCollaborative: latestCollab,
+                    requireCollaborativeConsent: hasContributors);
+                if (status is WorkingAccessEpochStatus.WorkingAccessClosed or WorkingAccessEpochStatus.MissingFreshConsent)
+                    return null;
+            }
+        }
+
+        var taskEpoch = await DatasetSourceAccess.ReadConsentEpochAsync(source, scope.TaskId, grant, ct, includeParticipation);
         var epoch = CreationDelayJson.Digest(new { taskEpoch, task.WorkspaceId, task.OwnerId, task.Member, task.Share });
         return (epoch, task.HasSnapshot);
     }

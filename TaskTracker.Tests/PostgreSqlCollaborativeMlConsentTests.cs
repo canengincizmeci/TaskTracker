@@ -78,7 +78,17 @@ public class PostgreSqlCollaborativeMlConsentTests
         Assert.True((await Create(context).SendMessageAsync(taskId, 2, "private collaborator message")).Success);
         var childService = SubTasks(context);
         var child = Data(await childService.CreateAsync(taskId, Details() with { AssigneeUserId = 3 }, 1));
-        Assert.True((await childService.DeleteAsync(taskId, child.Id, Version(child.Version), 1)).Success);
+        var childAssignment = await context.SubTaskAssignments.AsNoTracking()
+            .SingleAsync(a => a.SubTaskId == child.Id && a.UserId == 3 && a.RemovedAtUtc == null);
+        var partConsent = await childService.UpdateParticipationConsentAsync(taskId, child.Id, new()
+        {
+            AssignmentId = childAssignment.Id,
+            Version = child.Version,
+            Granted = true,
+            PolicyVersion = SubTaskParticipationConsentEvent.CurrentPolicyVersion
+        }, 3);
+        Assert.True(partConsent.Success, partConsent.Message);
+        Assert.True((await childService.DeleteAsync(taskId, child.Id, Version(partConsent.Data!.SubTaskVersion), 1)).Success);
 
         var dataset = MlDatasets(context);
         Assert.DoesNotContain(Data(await dataset.ExportCsvAsync(1)).Rows, x => x.TaskId == taskId);
@@ -165,7 +175,7 @@ public class PostgreSqlCollaborativeMlConsentTests
             new() { Granted = false, Version = await VersionAsync(context, taskId) }, 1)).Success);
         Assert.Empty(Data(await dataset.ExportCsvAsync(1, workspace.Id)).Rows);
         Assert.True((await tasks.UpdateMlConsentAsync(taskId,
-            new() { Granted = true, Version = await VersionAsync(context, taskId) }, 1)).Success);
+            new() { Granted = true, Version = await VersionAsync(context, taskId), PolicyVersion = TaskMlConsentEvent.CurrentPolicyVersion }, 1)).Success);
         Assert.True((await tasks.UnassignTaskAsync(taskId, new() { Version = await VersionAsync(context, taskId) }, 1)).Success);
         var member = workspace.Members.Single(x => x.UserId == 2);
         Assert.True((await Workspaces(context, 1).RemoveMemberAsync(workspace.Id, 2,
@@ -179,7 +189,8 @@ public class PostgreSqlCollaborativeMlConsentTests
         Assert.False(Data(await tasks.GetTaskById(taskId, 2)).CollaborativeMlConsent!.Granted);
         Assert.Empty(Data(await dataset.ExportCsvAsync(1, workspace.Id)).Rows);
         Assert.True(await DecideAsync(context, taskId, 2));
-        Assert.Single(Data(await dataset.ExportCsvAsync(1, workspace.Id)).Rows);
+        // G4-F01: Prior revocation and membership invalidation fence the earlier planning snapshot out of direct CSV export.
+        Assert.Empty(Data(await dataset.ExportCsvAsync(1, workspace.Id)).Rows);
     }
 
     [PostgreSqlFact]
@@ -196,7 +207,10 @@ public class PostgreSqlCollaborativeMlConsentTests
         // Legacy invitation acceptance adds only access. The existing message is evidence of collaboration.
         var invitation = await InviteAsync(context, otherId, 2);
         Assert.True((await TaskShares(context, 2).AcceptTaskInvitationAsync(invitation.Id)).Success);
-        Assert.True((await Create(context).SendMessageAsync(otherId, 2, "legacy contribution")).Success);
+        await context.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO "TaskMessages" ("TaskRequestId", "SenderUserId", "Content", "DeliveryFileCount")
+            VALUES ({otherId}, 2, 'legacy contribution', 0)
+            """);
 
         await context.Database.MigrateAsync();
         Assert.Equal(2, await context.TaskMlConsentEvents.CountAsync());

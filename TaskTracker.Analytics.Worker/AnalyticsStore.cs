@@ -122,6 +122,11 @@ public sealed class AnalyticsStore(WorkerConnections connections)
                 SELECT event_id, 'task', @task_id, 'scope' FROM events
                 UNION ALL
                 SELECT event_id, 'subtask', aggregate_id, 'subject' FROM events WHERE aggregate_type = 'subtask'
+                UNION ALL
+                SELECT e.event_id, 'assignment', (el.payload ->> 'assignmentId')::integer, 'participation'
+                FROM events e
+                JOIN eligible el USING (event_id)
+                WHERE (el.payload ->> 'assignmentId') ~ '^[1-9][0-9]*$'
             )
             SELECT e.event_id, CASE WHEN events.event_id IS NOT NULL THEN @delivered
                 WHEN duplicate OR allowed THEN @duplicate ELSE @suppressed END
@@ -137,6 +142,65 @@ public sealed class AnalyticsStore(WorkerConnections connections)
         while (await reader.ReadAsync(ct))
             outcomes.Add(reader.GetGuid(0), (DeliveryOutcome)reader.GetInt32(1));
         return outcomes;
+    }
+
+    public async Task<DeliveryOutcome> RevokeParticipationAsync(SafeEvent item, int assignmentId,
+        int[] linkedSubmissionIds, CancellationToken ct)
+    {
+        try
+        {
+            await using var connection = await OpenTargetAsync(ct);
+            await using var transaction = await connection.BeginTransactionAsync(ct);
+            await LockTaskAsync(transaction, item.TaskId, ct);
+            await using var receiptCmd = new NpgsqlCommand("""
+                INSERT INTO analytics.event_receipts (event_id, disposition, source_sequence_no)
+                VALUES (@event_id, 'delivered', @sequence) ON CONFLICT (event_id) DO NOTHING
+                """, connection, transaction);
+            receiptCmd.Parameters.AddWithValue("event_id", item.Envelope.EventId);
+            receiptCmd.Parameters.AddWithValue("sequence", item.Envelope.SequenceNo);
+            var inserted = await receiptCmd.ExecuteNonQueryAsync(ct) == 1;
+            if (inserted)
+            {
+                await using var deleteCmd = new NpgsqlCommand("""
+                    DELETE FROM analytics.events e
+                    WHERE e.source_task_id = @task_id
+                      AND e.source_sequence_no <= @through
+                      AND (
+                          e.payload ->> 'assignmentId' = @assignment_id_text
+                          OR EXISTS (
+                              SELECT 1 FROM analytics.event_objects o
+                              WHERE o.event_id = e.event_id
+                                AND o.object_type = 'assignment'
+                                AND o.object_id = @assignment_id
+                          )
+                          OR (
+                              cardinality(@submission_ids) > 0
+                              AND e.source_type = 'TaskAttachments'
+                              AND (e.payload ->> 'subTaskSubmissionId') ~ '^[1-9][0-9]*$'
+                              AND (e.payload ->> 'subTaskSubmissionId')::integer = ANY(@submission_ids)
+                          )
+                      )
+                    """, connection, transaction);
+                deleteCmd.Parameters.AddWithValue("task_id", item.TaskId);
+                deleteCmd.Parameters.AddWithValue("through", item.Envelope.SequenceNo);
+                deleteCmd.Parameters.AddWithValue("assignment_id", assignmentId);
+                deleteCmd.Parameters.AddWithValue("assignment_id_text", assignmentId.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                deleteCmd.Parameters.AddWithValue("submission_ids", linkedSubmissionIds);
+                await deleteCmd.ExecuteNonQueryAsync(ct);
+            }
+            await transaction.CommitAsync(ct);
+            return inserted ? DeliveryOutcome.Revoked : DeliveryOutcome.Duplicate;
+        }
+        catch (Exception ex) when (TargetUnavailableException.IsConnectionFailure(ex))
+        {
+            schemaVerified = false;
+            throw new TargetUnavailableException(ex);
+        }
+        catch (PostgresException ex) when (TargetSchemaException.IsSchemaFailure(ex))
+        {
+            schemaVerified = false;
+            throw new TargetSchemaException(ex);
+        }
     }
 
     public async Task<DeliveryOutcome> RevokeAsync(SafeEvent item, CancellationToken ct)

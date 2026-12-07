@@ -31,7 +31,7 @@ public sealed record SafeEvent(ClaimedEvent Envelope, int TaskId, int SourceId, 
             "TaskPlanningRevisions" when item.EventType == "task.plan.revision" =>
                 ["taskId", "revisionId", "revisionNumber", "priority", "dueDate"],
             "SubTaskActivities" when Matches<TaskActivityType>(item.EventType, "subtask.activity.") =>
-                ["taskId", "subTaskId", "activityId", "submissionId", "reviewId", "fromStatus", "toStatus"],
+                ["taskId", "subTaskId", "assignmentId", "activityId", "submissionId", "reviewId", "fromStatus", "toStatus"],
             "SubTaskPlanningSnapshots" when item.EventType == "subtask.plan.snapshot" =>
                 ["taskId", "subTaskId", "priority", "dueDate", "isAssigned"],
             "SubTaskPlanningRevisions" when item.EventType == "subtask.plan.revision" =>
@@ -43,6 +43,10 @@ public sealed record SafeEvent(ClaimedEvent Envelope, int TaskId, int SourceId, 
                 ["taskId", "consentEventId", "policyVersion"],
             "TaskCollaborativeMlConsentEvents" when item.EventType is ClaimedEvent.CollaborativeGranted or ClaimedEvent.CollaborativeRevoked =>
                 ["taskId", "consentEventId", "policyVersion"],
+            "SubTaskParticipationConsentEvents" when item.EventType is ClaimedEvent.ParticipationGranted or ClaimedEvent.ParticipationRevoked =>
+                ["taskId", "subTaskId", "assignmentId", "consentEventId", "workingAccessEpochId", "policyVersion"],
+            "TaskWorkingAccessEpochs" when item.EventType is ClaimedEvent.WorkingAccessEpochReset or ClaimedEvent.WorkingAccessEpochOpened =>
+                ["taskId", "workingAccessEpochId", "epochSequence", "transitionType"],
             "TaskMessages" when item.EventType == "task.discussion.message_created" =>
                 ["taskId", "messageId", "attachmentCount"],
             "TaskAttachments" when item.EventType is "task.attachment.added" or "task.attachment.deleted" =>
@@ -115,11 +119,19 @@ public sealed record SafeEvent(ClaimedEvent Envelope, int TaskId, int SourceId, 
         if (key == "initialVisibility") return EnumValue<TaskVisibility>(value);
         if (key == "policyVersion")
             return value.ValueKind == JsonValueKind.String && value.GetString() is TaskMlConsentEvent.CurrentPolicyVersion or
-                TaskCollaborativeMlConsentEvent.CurrentPolicyVersion ? value.GetString() : throw InvalidPayload();
+                TaskCollaborativeMlConsentEvent.CurrentPolicyVersion or
+                SubTaskParticipationConsentEvent.CurrentPolicyVersion ? value.GetString() : throw InvalidPayload();
+        if (key == "transitionType")
+            return value.ValueKind == JsonValueKind.String && value.GetString() is TaskWorkingAccessEpoch.TaskCreated or
+                TaskWorkingAccessEpoch.InvitationAccepted or TaskWorkingAccessEpoch.WorkspaceJoined or
+                TaskWorkingAccessEpoch.PermissionUpgraded or TaskWorkingAccessEpoch.PermissionDowngraded or
+                TaskWorkingAccessEpoch.ParticipantRemoved or TaskWorkingAccessEpoch.WorkspaceMemberRemoved
+                ? value.GetString()
+                : throw InvalidPayload();
         if (value.ValueKind != JsonValueKind.Number || !value.TryGetInt64(out var number) ||
             (number < 0 && key is not ("initialPlannedCalendarDays" or "initialPlannedDurationSeconds")) ||
             (key == "kind" && number > (int)TaskAttachmentKind.SubTaskSubmission) ||
-            (key == "workspaceId" && number <= 0)) throw InvalidPayload();
+            (key is "workspaceId" or "assignmentId" or "workingAccessEpochId" or "epochSequence" && number <= 0)) throw InvalidPayload();
         return number;
     }
 

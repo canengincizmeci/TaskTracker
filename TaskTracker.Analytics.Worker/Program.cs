@@ -22,6 +22,8 @@ if (args is ["creation-delay" or "dataset-lineage" or "event-prefix" or "process
 }
 
 var builder = WebApplication.CreateBuilder(args);
+if (builder.Configuration["TASKTRACKER_SECRETS_DIRECTORY"] is { Length: > 0 } secrets)
+    builder.Configuration.AddKeyPerFile(secrets, optional: false);
 builder.WebHost.UseUrls(builder.Configuration["AnalyticsWorker:HealthUrl"] ?? "http://127.0.0.1:9187");
 builder.Services.AddOptions<WorkerOptions>().BindConfiguration("AnalyticsWorker").ValidateDataAnnotations()
     .Validate(x => x.ProcessingTimeoutSeconds < x.LeaseSeconds, "The processing deadline must be shorter than the lease.")

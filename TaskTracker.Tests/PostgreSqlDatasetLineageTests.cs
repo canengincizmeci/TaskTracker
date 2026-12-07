@@ -1035,7 +1035,7 @@ public class PostgreSqlDatasetLineageTests(ITestOutputHelper output)
     {
         var version = await db.TaskRequests.AsNoTracking().Where(t => t.Id == taskId).Select(t => t.Version).SingleAsync();
         var response = await TaskCollaborationTestServices.TaskRequests(db).UpdateMlConsentAsync(
-            taskId, new() { Version = version, Granted = granted }, 1);
+            taskId, new() { Version = version, Granted = granted, PolicyVersion = granted ? TaskMlConsentEvent.CurrentPolicyVersion : null }, 1);
         Assert.True(response.Success, response.Message);
     }
 

@@ -867,7 +867,8 @@ public class PostgreSqlAnalyticsWorkerTests
         Assert.True(await fixture.CountTaskEventsAsync(deletedTaskId) > 0);
 
         Assert.True((await tasks.DeleteTask(deletedTaskId, 1)).Success);
-        Assert.False((await tasks.UpdateMlConsentAsync(deletedTaskId, new() { Granted = true, Version = 0 }, 1)).Success);
+        Assert.False((await tasks.UpdateMlConsentAsync(deletedTaskId,
+            new() { Granted = true, Version = 0, PolicyVersion = TaskMlConsentEvent.CurrentPolicyVersion }, 1)).Success);
         Assert.True((await tasks.UpdateMlConsentAsync(deletedTaskId, new() { Granted = false }, 1)).Success);
         Assert.True((await tasks.UpdateCollaborativeMlConsentAsync(deletedTaskId, new() { Granted = false }, 1)).Success);
         await fixture.DrainAsync();
@@ -999,7 +1000,8 @@ public class PostgreSqlAnalyticsWorkerTests
 
         // Owner re-grants 1.0 consent -> G2, then records Event M3 in the new post-regrant epoch.
         v = (await db.TaskRequests.AsNoTracking().SingleAsync()).Version;
-        Assert.True((await tasks.UpdateMlConsentAsync(taskId, new() { Granted = true, Version = v }, 1)).Success);
+        Assert.True((await tasks.UpdateMlConsentAsync(taskId,
+            new() { Granted = true, Version = v, PolicyVersion = TaskMlConsentEvent.CurrentPolicyVersion }, 1)).Success);
         var m3 = SubTaskWorkflowTests.Data(await collab.SendMessageAsync(taskId, 1, "After re-grant")).Id;
 
         // A worker can hold the old purge while another delivers new-generation events.

@@ -25,6 +25,12 @@ public sealed class EventDelivery(SourceConsent consent, AnalyticsStore analytic
             return new(await analytics.RevokeAsync(safe, ct), safe.TaskId);
         }
 
+        if (item.EventType == ClaimedEvent.ParticipationRevoked)
+        {
+            var (assignmentId, submissionIds) = await consent.VerifyParticipationRevocationAsync(safe, ct);
+            return new(await analytics.RevokeParticipationAsync(safe, assignmentId, submissionIds, ct), safe.TaskId);
+        }
+
         if (item.EventType == ClaimedEvent.ParticipantRemoved)
         {
             // Removing a contributor invalidates the task's collaborative consent and requires a durable purge receipt;

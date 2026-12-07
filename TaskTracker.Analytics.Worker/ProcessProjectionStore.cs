@@ -48,7 +48,9 @@ public sealed class ProcessProjectionStore(KnowledgeCheckpointStore checkpoints)
                     a.ActorUserId == a.TaskRequest.OwnerId,
                     a.TargetUserId == null ? null : a.TargetUserId == a.TaskRequest.OwnerId,
                     a.SubmissionId, a.Submission == null ? null : a.Submission.RevisionNumber,
-                    a.ReviewId, a.Review == null ? null : a.Review.SubTaskSubmissionId))
+                    a.ReviewId, a.Review == null ? null : a.Review.SubTaskSubmissionId,
+                    a.SubTask.Assignments.Count(p => (p.AssignedAtUtc == null || p.AssignedAtUtc <= a.CreatedAt) &&
+                        (p.RemovedAtUtc == null || p.RemovedAtUtc > a.CreatedAt)) > 1))
                 .ToArrayAsync(ct);
             foreach (var row in rows) result.Add(("subtask", row.ActivityId), row);
         }
@@ -63,4 +65,4 @@ public sealed class ProcessProjectionStore(KnowledgeCheckpointStore checkpoints)
 internal sealed record ProcessActivityEvidence(int ActivityId, int AggregateId,
     Core.Utilities.Enums.TaskActivityType ActivityType, int ActorUserId, int? TargetUserId,
     bool ActorIsOwner, bool? TargetIsOwner,
-    int? SubmissionId, int? SubmissionRevision, int? ReviewId, int? ReviewedSubmissionId);
+    int? SubmissionId, int? SubmissionRevision, int? ReviewId, int? ReviewedSubmissionId, bool ConcurrentParticipants = false);

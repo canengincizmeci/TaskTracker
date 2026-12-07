@@ -142,6 +142,11 @@ internal static class ProcessProjectionReducer
             var uncertain = AmbiguousCommands(commands);
             foreach (var command in commands)
             {
+                if (type == "subtask" && command.Events.Any(e => Fact(e)?.ConcurrentParticipants == true))
+                {
+                    Fail("participant_workflow_requires_new_projection");
+                    break;
+                }
                 if (uncertain.Contains(command.Transaction.CorrelationId))
                 {
                     Fail("ambiguous_event_order");

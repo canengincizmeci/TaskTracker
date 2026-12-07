@@ -237,7 +237,7 @@ public class PostgreSqlCreationDelayDatasetTests
         await using var granting = fixture.Source.CreateContext();
         var version = await granting.TaskRequests.Where(t => t.Id == item.Task.Id).Select(t => t.Version).SingleAsync();
         var grant = await TaskCollaborationTestServices.TaskRequests(granting).UpdateMlConsentAsync(item.Task.Id,
-            new() { Granted = true, Version = version }, 1);
+            new() { Granted = true, Version = version, PolicyVersion = TaskMlConsentEvent.CurrentPolicyVersion }, 1);
         Assert.True(grant.Success, grant.Message);
         await Assert.ThrowsAsync<InvalidOperationException>(() => dataset.ReadAsync(original, scope));
         await fixture.DrainAsync();

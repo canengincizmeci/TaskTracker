@@ -1479,7 +1479,7 @@ public sealed class DatasetLineageStore
             return (DatasetVerificationStatus.Invalidated, "consent_revoked", null);
 
         var cpScope = new KnowledgeScope(scope.RequesterUserId, taskId, scope.WorkspaceId);
-        var auth = await KnowledgeCheckpointStore.TryReadScopeEpochAsync(source, cpScope, ct);
+        var auth = await KnowledgeCheckpointStore.TryReadScopeEpochAsync(source, cpScope, ct, includeParticipation: false);
         if (auth is null)
             return (DatasetVerificationStatus.Invalidated, "consent_revoked", null);
 
