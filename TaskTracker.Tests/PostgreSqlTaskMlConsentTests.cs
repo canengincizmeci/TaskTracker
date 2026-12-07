@@ -143,20 +143,24 @@ public class PostgreSqlTaskMlConsentTests
         Assert.Equal(1, task.Version);
         Assert.True((await serviceAfterRace.UpdateMlConsentAsync(taskId, new() { Granted = false, Version = 1 }, 2)).Success);
         Assert.Equal(2, await verify.TaskMlConsentEvents.CountAsync());
-        Assert.True((await serviceAfterRace.UpdateMlConsentAsync(taskId, new() { Granted = true, Version = 1 }, 2)).Success);
+        Assert.True((await serviceAfterRace.UpdateMlConsentAsync(taskId,
+            new() { Granted = true, Version = 1, PolicyVersion = TaskMlConsentEvent.CurrentPolicyVersion }, 2)).Success);
         Assert.True((await serviceAfterRace.CompleteTaskAsync(taskId,
             new TaskWorkflowCommandDto { Version = 2 }, 2)).Success);
         var dataset = TaskCollaborationTestServices.MlDatasets(verify);
-        Assert.Single((await dataset.ExportCsvAsync(1)).Data.Rows);
+        // G4-F01: Re-granted consent cannot retroactively authorize the pre-revocation planning snapshot in direct CSV export.
+        Assert.Empty((await dataset.ExportCsvAsync(1)).Data.Rows);
         var workspaceMember = await verify.WorkspaceMembers.SingleAsync(x => x.UserId == 2);
         var workspaceService = TaskCollaborationTestServices.Workspaces(verify, 1);
         Assert.True((await workspaceService.RemoveMemberAsync(workspaceMember.WorkspaceId, 2,
             new WorkspaceVersionDto { Version = workspaceMember.Version })).Success);
         Assert.Empty((await dataset.ExportCsvAsync(1)).Data.Rows);
-        Assert.False((await serviceAfterRace.UpdateMlConsentAsync(taskId, new() { Granted = true, Version = 3 }, 2)).Success);
+        Assert.False((await serviceAfterRace.UpdateMlConsentAsync(taskId,
+            new() { Granted = true, Version = 3, PolicyVersion = TaskMlConsentEvent.CurrentPolicyVersion }, 2)).Success);
         Assert.True((await serviceAfterRace.UpdateMlConsentAsync(taskId, new() { Granted = false }, 2)).Success);
         Assert.False((await verify.TaskRequests.AsNoTracking().SingleAsync()).MlConsentGranted);
-        Assert.False((await serviceAfterRace.UpdateMlConsentAsync(taskId, new() { Granted = true, Version = 4 }, 2)).Success);
+        Assert.False((await serviceAfterRace.UpdateMlConsentAsync(taskId,
+            new() { Granted = true, Version = 4, PolicyVersion = TaskMlConsentEvent.CurrentPolicyVersion }, 2)).Success);
         Assert.Empty((await dataset.ExportCsvAsync(1)).Data.Rows);
     }
 

@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Security.Cryptography;
 using System.Text;
 using TaskTracker.Bussiness.Abstract;
 using TaskTracker.Bussiness.Constanst;
@@ -19,6 +20,7 @@ public class TaskMlDatasetManager(
     public const string MissingValue = "";
     public const string CsvFileName = "task-late-completion-dataset-v1.0.csv";
     public const string DatasetLimitExceeded = "The authorized dataset exceeds the request budget. Select a smaller workspace scope.";
+    public const string ExportTemporarilyUnavailable = "The dataset export could not acquire a consistent lock because consent or task records are currently being updated. Retry shortly.";
 
     private static readonly IReadOnlyList<TaskMlDatasetColumnDefinitionDto> ColumnDefinitions =
     [
@@ -250,20 +252,55 @@ public class TaskMlDatasetManager(
             await workspaceDal.GetActiveMembershipAsync(workspaceId.Value, currentUserId) is null)
             return new ErrorDataResult<TaskMlDatasetExportDto>(Messages.AuthorizationDenied);
 
-        var records = await datasetDal.GetAuthorizedRecordsAsync(currentUserId, workspaceId, ct);
-        if (records is null)
-            return new ErrorDataResult<TaskMlDatasetExportDto>(DatasetLimitExceeded);
-        var allRows = records.Select(EvaluateRecord).ToList();
-        var exportedRows = eligibleOnly
-            ? allRows.Where(x => x.IsEligible).ToList()
-            : allRows;
+        var exportId = Guid.NewGuid();
+        var createdAtUtc = DateTime.UtcNow;
+        var csv = string.Empty;
+        var contentSha256 = string.Empty;
+        List<TaskMlDatasetRowDto> exportedRows = [];
 
-        var csv = BuildCsv(exportedRows);
+        var snapshot = await datasetDal.ExecuteLockedExportAsync(currentUserId, workspaceId, locked =>
+        {
+            var allRows = locked.Records.Select(EvaluateRecord).ToList();
+            exportedRows = eligibleOnly
+                ? allRows.Where(x => x.IsEligible).ToList()
+                : allRows;
+            csv = BuildCsv(exportedRows);
+            contentSha256 = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(csv)));
+            var eligibleCount = exportedRows.Count(x => x.IsEligible);
+
+            return new TaskMlDatasetExportAuditWrite
+            {
+                ExportId = exportId,
+                ExportType = MlDatasetExportAudit.DirectCsvExportType,
+                EligibleOnly = eligibleOnly,
+                SchemaVersion = SchemaVersion,
+                OwnerPolicyVersion = TaskMlConsentEvent.CurrentPolicyVersion,
+                CollaborativePolicyVersion = TaskCollaborativeMlConsentEvent.CurrentPolicyVersion,
+                ConsentEpochSha256 = locked.ConsentEpochSha256,
+                ContentSha256 = contentSha256,
+                SourceHighWatermark = locked.SourceHighWatermark,
+                TotalRowCount = exportedRows.Count,
+                EligibleRowCount = eligibleCount,
+                VerificationOutcome = "verified",
+                CreatedAtUtc = createdAtUtc
+            };
+        }, ct);
+
+        if (snapshot.LockTimedOut)
+            return new ErrorDataResult<TaskMlDatasetExportDto>(ExportTemporarilyUnavailable);
+        if (snapshot.BudgetExceeded)
+            return new ErrorDataResult<TaskMlDatasetExportDto>(DatasetLimitExceeded);
+
         return new SuccessDataResult<TaskMlDatasetExportDto>(new TaskMlDatasetExportDto
         {
+            ExportId = exportId,
             SchemaVersion = SchemaVersion,
             MissingValueRepresentation = MissingValue,
             FileName = CsvFileName,
+            ContentSha256 = contentSha256,
+            ConsentEpochSha256 = snapshot.ConsentEpochSha256,
+            SourceHighWatermark = snapshot.SourceHighWatermark,
+            VerificationOutcome = "verified",
             CsvContent = csv,
             TotalCount = exportedRows.Count,
             EligibleCount = exportedRows.Count(x => x.IsEligible),
@@ -283,10 +320,12 @@ public class TaskMlDatasetManager(
             await workspaceDal.GetActiveMembershipAsync(workspaceId.Value, currentUserId) is null)
             return new ErrorDataResult<List<TaskHistoricalEligibilityDto>>(Messages.AuthorizationDenied);
 
-        var records = await datasetDal.GetAuthorizedRecordsAsync(currentUserId, workspaceId, ct);
-        if (records is null)
+        var snapshot = await datasetDal.GetAuthorizedSnapshotAsync(currentUserId, workspaceId, ct);
+        if (snapshot.LockTimedOut)
+            return new ErrorDataResult<List<TaskHistoricalEligibilityDto>>(ExportTemporarilyUnavailable);
+        if (snapshot.BudgetExceeded)
             return new ErrorDataResult<List<TaskHistoricalEligibilityDto>>(DatasetLimitExceeded);
-        var analyses = records.Select(AnalyzeRecordEligibility).ToList();
+        var analyses = snapshot.Records.Select(AnalyzeRecordEligibility).ToList();
         return new SuccessDataResult<List<TaskHistoricalEligibilityDto>>(analyses);
     }
 

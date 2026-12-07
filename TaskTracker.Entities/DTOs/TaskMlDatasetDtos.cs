@@ -53,9 +53,14 @@ public sealed class TaskMlDatasetRowDto : IDto
 
 public sealed class TaskMlDatasetExportDto : IDto
 {
+    public Guid? ExportId { get; init; }
     public string SchemaVersion { get; init; } = TaskPlanningSnapshot.CurrentSchemaVersion;
     public string MissingValueRepresentation { get; init; } = string.Empty;
     public string FileName { get; init; } = "task-late-completion-dataset-v1.0.csv";
+    public string ContentSha256 { get; init; } = string.Empty;
+    public string ConsentEpochSha256 { get; init; } = string.Empty;
+    public long SourceHighWatermark { get; init; }
+    public string VerificationOutcome { get; init; } = string.Empty;
     public required string CsvContent { get; init; }
     public int TotalCount { get; init; }
     public int EligibleCount { get; init; }

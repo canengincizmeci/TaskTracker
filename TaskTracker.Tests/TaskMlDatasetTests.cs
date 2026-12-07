@@ -401,7 +401,7 @@ public class TaskMlDatasetTests
         Assert.Equal(TaskDatasetExclusionReason.None, initialRow.ExclusionReason);
 
         // 2. Reopen -> no longer completed; excluded as reopened_unfinished with null label.
-        Assert.True((await manager.ReopenTaskAsync(1, new TaskWorkflowCommandDto { Version = 1 }, 1)).Success);
+        Assert.True((await manager.ReopenTaskAsync(1, new ReopenTaskDto { Version = 1, Reason = "First follow-up" }, 1)).Success);
         var reopenedOpenExport = await datasetService.ExportCsvAsync(1);
         var reopenedOpenRow = Assert.Single(reopenedOpenExport.Data.Rows);
         Assert.False(reopenedOpenRow.IsEligible);
@@ -420,7 +420,7 @@ public class TaskMlDatasetTests
         Assert.EndsWith(",0,reopened_ambiguous_lifecycle,", recompletedExport.Data.CsvContent.TrimEnd());
 
         // 4. Reopen again and cancel -> excluded as cancelled with null label.
-        Assert.True((await manager.ReopenTaskAsync(1, new TaskWorkflowCommandDto { Version = 3 }, 1)).Success);
+        Assert.True((await manager.ReopenTaskAsync(1, new ReopenTaskDto { Version = 3, Reason = "Second follow-up" }, 1)).Success);
         Assert.True((await manager.CancelTaskAsync(1, new TaskWorkflowCommandDto { Version = 4 }, 1)).Success);
         var cancelledExport = await datasetService.ExportCsvAsync(1);
         var cancelledRow = Assert.Single(cancelledExport.Data.Rows);
@@ -689,7 +689,9 @@ public class TaskMlDatasetTests
         {
             Id = 1, OwnerId = 1, Title = "Legacy task 1", Description = "Created before snapshots",
             Category = "Legacy", Priority = TaskPriority.High, Status = TaskStatus.Completed,
-            DueDate = dueDate, Activity = true, CreatedAt = createdAt
+            DueDate = dueDate, Activity = true, CreatedAt = createdAt,
+            MlConsentGranted = true, MlConsentGrantedAt = createdAt,
+            MlConsentPolicyVersion = TaskMlConsentEvent.CurrentPolicyVersion
         });
 
         // Historical Task 2: Legacy task whose Revision 1 was written on a later edit (ChangedAt > CreatedAt).
@@ -697,7 +699,9 @@ public class TaskMlDatasetTests
         {
             Id = 2, OwnerId = 1, Title = "Legacy task 2", Description = "Edited after creation",
             Category = "Legacy", Priority = TaskPriority.Medium, Status = TaskStatus.Completed,
-            DueDate = dueDate, Activity = true, CreatedAt = createdAt
+            DueDate = dueDate, Activity = true, CreatedAt = createdAt,
+            MlConsentGranted = true, MlConsentGrantedAt = createdAt,
+            MlConsentPolicyVersion = TaskMlConsentEvent.CurrentPolicyVersion
         });
         context.TaskPlanningRevisions.Add(new TaskPlanningRevision
         {
@@ -712,7 +716,9 @@ public class TaskMlDatasetTests
         {
             Id = 3, OwnerId = 1, Title = "Incomplete history task", Description = "Missing completion event",
             Category = "Legacy", Priority = TaskPriority.Low, Status = TaskStatus.Completed,
-            DueDate = dueDate, Activity = true, CreatedAt = createdAt
+            DueDate = dueDate, Activity = true, CreatedAt = createdAt,
+            MlConsentGranted = true, MlConsentGrantedAt = createdAt,
+            MlConsentPolicyVersion = TaskMlConsentEvent.CurrentPolicyVersion
         };
         context.TaskRequests.Add(task3);
         context.TaskPlanningSnapshots.Add(new TaskPlanningSnapshot
@@ -738,11 +744,6 @@ public class TaskMlDatasetTests
             CreatedAt = createdAt
         });
         await context.SaveChangesAsync();
-
-        var manager = TaskCollaborationTestServices.TaskRequests(context);
-        foreach (var taskId in new[] { 1, 2, 3 })
-            Assert.True((await manager.UpdateMlConsentAsync(taskId,
-                new UpdateTaskMlConsentDto { Granted = true, Version = 0 }, 1)).Success);
 
         var datasetService = TaskCollaborationTestServices.MlDatasets(context);
         var export = await datasetService.ExportCsvAsync(1);
