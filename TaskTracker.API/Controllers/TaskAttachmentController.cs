@@ -41,7 +41,6 @@ public sealed partial class TaskAttachmentController(
         };
 
     [HttpGet("task/{taskId:int}")]
-    [Authorize(Roles = "User")]
     public async Task<IActionResult> List(int taskId)
     {
         var userId = currentUser.UserId;
@@ -86,7 +85,9 @@ public sealed partial class TaskAttachmentController(
         var item = await subTasks.GetDetailAsync(taskId, subTaskId, userId, ct);
         var files = await SubTaskFiles(taskId, subTaskId).Include(x => x.UploaderUser)
             .OrderBy(x => x.CreatedAt).ThenBy(x => x.Id).ToListAsync(ct);
-        int? uploadSubmissionId = SubTaskUploadsEnabled && item.CurrentSubmissionId is int submissionId &&
+        var applicableSubmission = item.Participants.FirstOrDefault(x => x.UserId == userId)?.LatestSubmissionId ??
+            (item.Participants.Count == 0 ? item.CurrentSubmissionId : null);
+        int? uploadSubmissionId = SubTaskUploadsEnabled && applicableSubmission is int submissionId &&
             await CanUploadSubTaskFileAsync(taskId, subTaskId, submissionId, userId, ct) ? submissionId : null;
         await transaction.CommitAsync(ct);
         return Ok(new SubTaskFilesDto(item.Version, SubTaskUploadsEnabled, uploadSubmissionId,
@@ -122,7 +123,6 @@ public sealed partial class TaskAttachmentController(
     }
 
     [HttpGet("{id:int}/download")]
-    [Authorize(Roles = "User")]
     public async Task<IActionResult> Download(int id)
     {
         var userId = currentUser.UserId;
@@ -173,9 +173,9 @@ public sealed partial class TaskAttachmentController(
         var name = Path.GetFileName(file.FileName.Replace('\\', '/'));
         if (string.IsNullOrWhiteSpace(name) || name.Length > 255 || name.Any(char.IsControl))
             return (null, BadRequest("The filename is invalid or too long."));
-        if (file.Length > maxSize) return (null, StatusCode(413, $"'{name}' exceeds the configured file size limit."));
+        if (file.Length > maxSize) return (null, StatusCode(413, AttachmentMessages.TooLarge(name)));
         if (!Allowed.TryGetValue(Path.GetExtension(name.TrimEnd()), out var rule))
-            return (null, BadRequest($"The file type for '{name}' is not allowed."));
+            return (null, BadRequest(AttachmentMessages.TypeNotAllowed(name)));
         return (new UploadFile(file, name, rule.Mime, rule.Signature), null);
     }
 
@@ -184,7 +184,7 @@ public sealed partial class TaskAttachmentController(
         var header = new byte[(int)Math.Min(512, upload.File.Length)];
         var read = await source.ReadAtLeastAsync(header.AsMemory(), header.Length, false, ct);
         if (!upload.Signature(header[..read]))
-            return BadRequest($"The content of '{upload.Name}' does not match its extension.");
+            return BadRequest(AttachmentMessages.ExtensionMismatch(upload.Name));
         source.Position = 0;
         TaskFileScanVerdict verdict;
         try { verdict = await scanner.ScanAsync(source, upload.Name, ct); }
@@ -196,10 +196,10 @@ public sealed partial class TaskAttachmentController(
             requireClean = true;
         }
         if (verdict == TaskFileScanVerdict.Rejected)
-            return BadRequest($"'{upload.Name}' was rejected by the configured security scanner.");
+            return BadRequest(AttachmentMessages.RejectedByScanner(upload.Name));
         if ((options.Value.RequireCleanScan || requireClean || ScannerConfigured) && verdict != TaskFileScanVerdict.Clean)
             return StatusCode(StatusCodes.Status503ServiceUnavailable,
-                new { code = "file_scan_unavailable", message = "File scanning is unavailable. Try again later." });
+                new { code = "file_scan_unavailable", message = ApiMessageLocalization.Text("File scanning is unavailable. Try again later.") });
         source.Position = 0;
         return null;
     }
@@ -211,13 +211,15 @@ public sealed partial class TaskAttachmentController(
     private Task<bool> CanUploadSubTaskFileAsync(int taskId, int subTaskId, int submissionId, int userId, CancellationToken ct) =>
         db.SubTaskSubmissions.AnyAsync(x => x.Id == submissionId && x.TaskRequestId == taskId && x.SubTaskId == subTaskId &&
             x.SubmittedByUserId == userId && x.ClientRequestId == null && x.SubTask.Activity && x.SubTask.Status == TaskStatus.InReview &&
-            x.SubTask.AssigneeUserId == userId && x.SubTask.TaskRequest.OwnerId != userId &&
+            (x.AssignmentId.HasValue ? x.Assignment!.RemovedAtUtc == null && x.Assignment.Status == TaskStatus.InReview
+                : !x.SubTask.Assignments.Any() && x.SubTask.AssigneeUserId == userId) && x.SubTask.TaskRequest.OwnerId != userId &&
             (x.SubTask.TaskRequest.Status == TaskStatus.Pending || x.SubTask.TaskRequest.Status == TaskStatus.InProgress) &&
             (x.SubTask.TaskRequest.WorkspaceId != null ? x.SubTask.TaskRequest.Workspace!.Members.Any(m => m.IsActive && m.UserId == userId)
                 : x.SubTask.TaskRequest.TaskShares.Any(s => s.SharedWithUserId == userId &&
                     s.Permission >= TaskPermission.Edit && s.Permission <= TaskPermission.Manage)) &&
             !db.SubTaskSubmissionReviews.Any(r => r.SubTaskSubmissionId == x.Id) &&
-            !db.SubTaskSubmissions.Any(s => s.SubTaskId == subTaskId && s.RevisionNumber > x.RevisionNumber), ct);
+            !db.SubTaskSubmissions.Any(s => s.SubTaskId == subTaskId && s.AssignmentId == x.AssignmentId &&
+                s.RevisionNumber > x.RevisionNumber), ct);
 
     private async Task LockSubTaskScopeAsync(int taskId, CancellationToken ct = default, bool exclusiveParent = false)
     {

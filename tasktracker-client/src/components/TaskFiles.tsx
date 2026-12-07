@@ -1,3 +1,5 @@
+import { useTranslation } from "../i18n/localeContext";
+import { uiText, useUiText } from "../i18n/uiText";
 import { useRef, useState } from "react";
 import { uploadTaskAttachment } from "../api/taskAttachmentService";
 import { errorMessage } from "../api/errorMessage";
@@ -7,23 +9,26 @@ import type { TaskSubmission } from "../types/taskSubmission";
 import { AttachmentChips, CollaborationIcon, FilePicker } from "./TaskFileControls";
 
 export function TaskReferenceFiles({ onOpenFiles }: { onOpenFiles: () => void }) {
+  const ui = useUiText();
+  const t = useTranslation("fileDisplay");
   const { files, loading, error } = useTaskAttachments();
   const references = files.filter((item) => item.kind === "Task");
-  return <section className="tc-references" aria-label="Task reference files">
-    <div className="tc-section-head"><h3>Reference files</h3>
+  return <section className="tc-references" aria-label={ui("files.taskReference")}>
+    <div className="tc-section-head"><h3>{ui("files.reference")}</h3>
       <button className="tc-link" type="button" onClick={onOpenFiles}>
-        {references.length || error ? "Open files" : "Add a file"} <span aria-hidden="true">↗</span>
+        {references.length || error ? ui("files.openSection") : ui("files.addReference")} <span aria-hidden="true">↗</span>
       </button></div>
-    {error ? <p className="tc-muted">Reference files could not be loaded.</p> : references.length ?
+    {error ? <p className="tc-muted">{ui("files.referenceFailed")}</p> : references.length ?
       <AttachmentChips files={references.slice(0, 3)} /> :
-      <p className="tc-muted">{loading ? "Loading files…" : "No reference files yet."}</p>}
-    {references.length > 3 && <span className="tc-muted">{references.length - 3} more in Files</span>}
+      <p className="tc-muted">{loading ? ui("files.upload") : ui("files.noReferences")}</p>}
+    {references.length > 3 && <span className="tc-muted">{t("remaining", { count: references.length - 3 })}</span>}
   </section>;
 }
 
 export default function TaskFiles({ revisions = [], canDeliver, onOpenWork }: {
   revisions?: Pick<TaskSubmission, "id" | "revisionNumber">[]; canDeliver: boolean; onOpenWork: () => void;
 }) {
+  const ui = useUiText();
   const { taskId } = useTaskConversation();
   const { files, loading, error, refresh } = useTaskAttachments();
   const [selected, setSelected] = useState<File | null>(null);
@@ -37,10 +42,10 @@ export default function TaskFiles({ revisions = [], canDeliver, onOpenWork }: {
     guard.current = true; setUploading(true); setFailure(""); setNotice("");
     try {
       await uploadTaskAttachment(taskId, selected);
-      setNotice("Reference file uploaded.");
+      setNotice(uiText("feedback.fileUpload"));
       setSelected(null);
     } catch (reason) {
-      setFailure(errorMessage(reason, "Could not confirm the file upload. Try again."));
+      setFailure(errorMessage(reason, uiText("feedback.fileUploadFailed")));
     } finally {
       guard.current = false; setUploading(false);
     }
@@ -48,40 +53,40 @@ export default function TaskFiles({ revisions = [], canDeliver, onOpenWork }: {
 
   const delivery = files.filter((item) => item.kind === "Submission");
   const submissionIds = [...new Set(delivery.map((item) => item.taskSubmissionId))];
-  return <section className="tc-files" aria-label="Shared files">
-    <div className="tc-view-head"><div><h2>Files</h2><p>Shared materials, conversation attachments and submitted work.</p></div>
-      <button className="tc-icon-button" type="button" title="Refresh files" aria-label="Refresh files" disabled={loading}
+  return <section className="tc-files" aria-label={ui("files.shared")}>
+    <div className="tc-view-head"><div><h2>{ui("common.files")}</h2><p>{ui("files.sharedHint")}</p></div>
+      <button className="tc-icon-button" type="button" title={ui("files.refresh")} aria-label={ui("files.refresh")} disabled={loading}
         onClick={() => void refresh().catch(() => undefined)}><CollaborationIcon name="refresh" /></button>
     </div>
-    <p className="tc-muted">Uploads here are reference files, not work submitted for review.{" "}
-      {canDeliver ? <button type="button" className="tc-link" onClick={onOpenWork}>Open Work for delivery</button>
-        : "Completed work is submitted from the Work tab when available."}</p>
+    <p className="tc-muted">{ui("files.referenceHint")}{" "}
+      {canDeliver ? <button type="button" className="tc-link" onClick={onOpenWork}>{ui("files.openWork")}</button>
+        : ui("files.deliveryFromWork")}</p>
     <div className="tc-uploader">
-      <FilePicker label="Choose reference file" file={selected} disabled={uploading}
+      <FilePicker label={ui("files.chooseReference")} file={selected} disabled={uploading}
         onChange={(file) => { setSelected(file); setFailure(""); setNotice(""); }} />
       {selected ? <button type="button" className="tc-action tc-action--primary" disabled={uploading} onClick={() => void send()}>
-        {uploading ? "Uploading…" : "Upload file"}
-      </button> : <span className="tc-drop-hint">or drop it on the picker</span>}
+        {uploading ? ui("files.uploading") : ui("files.uploadFile")}
+      </button> : <span className="tc-drop-hint">{ui("files.drop")}</span>}
     </div>
     {failure && <p role="alert" className="tc-error">{failure}</p>}
     {notice && <p role="status" className="tc-notice">{notice}</p>}
     {error && <p role="alert" className="tc-error">{error} <button className="tc-link" type="button"
-      onClick={() => void refresh().catch(() => undefined)}>Retry</button></p>}
-    {loading && !files.length && <p className="tc-muted" role="status">Loading files…</p>}
+      onClick={() => void refresh().catch(() => undefined)}>{ui("common.retry")}</button></p>}
+    {loading && !files.length && <p className="tc-muted" role="status">{ui("files.upload")}</p>}
     {!loading && !error && !files.length && <div className="tc-empty"><CollaborationIcon name="file" />
-      <div><h3>No shared files yet</h3><p>Add the first reference file above.</p></div></div>}
+      <div><h3>{ui("files.empty")}</h3><p>{ui("files.first")}</p></div></div>}
     {(["Task", "Message"] as const).map((kind) => {
       const group = files.filter((item) => item.kind === kind);
       return group.length > 0 && <section className="tc-file-group" key={kind}>
-        <h3>{kind === "Task" ? "Task references" : "Discussion attachments"}</h3>
+        <h3>{kind === "Task" ? ui("files.referenceGroup") : ui("files.discussionGroup")}</h3>
         <AttachmentChips files={group} detailed />
       </section>;
     })}
-    {submissionIds.length > 0 && <section className="tc-file-group"><h3>Submission files</h3>
+    {submissionIds.length > 0 && <section className="tc-file-group"><h3>{ui("files.submission")}</h3>
       {submissionIds.map((id) => {
         const revision = revisions.find((item) => item.id === id);
         return <div className="tc-revision-group" key={id}>
-          {revision && <h4>Revision {revision.revisionNumber}</h4>}
+          {revision && <h4>{ui("common.revision")} {revision.revisionNumber}</h4>}
           <AttachmentChips files={delivery.filter((item) => item.taskSubmissionId === id)} detailed />
         </div>;
       })}

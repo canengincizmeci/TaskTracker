@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using TaskTracker.API.Services;
 using TaskTracker.Core.Entities.Concrete;
 using TaskTracker.Core.Utilities.Enums;
 using TaskStatus = TaskTracker.Core.Utilities.Enums.TaskStatus;
@@ -20,7 +21,7 @@ public sealed partial class TaskAttachmentController
         if (subTaskId.HasValue)
         {
             if (!SubTaskUploadsEnabled) return SubTaskUploadUnavailable();
-            if (version is null or < 0) return BadRequest("A subtask version is required.");
+            if (version is null or < 0) return ValidationResponse.BadRequest(HttpContext, "Version", "version_required");
             if (!await subTasks.HasActiveAsync(taskId, subTaskId.Value, ct)) return NotFound();
         }
         if (kind == TaskAttachmentKind.Message)
@@ -39,11 +40,18 @@ public sealed partial class TaskAttachmentController
         var (upload, failure) = InspectUpload(file, fileLimit);
         if (failure is not null) return failure;
 
+        var candidates = LegacyTargetFiles(scope).Where(x => x.UploaderUserId == scope.UserId &&
+            x.OriginalFileName == upload!.Name && x.SizeBytes == file.Length);
+        var mayBeReplay = await candidates.AnyAsync(ct);
+        if (!mayBeReplay)
+        {
+            var preflightFailure = await CheckLegacySubmissionAsync(scope, ct) ?? await CheckLegacyQuotaAsync(scope, file.Length, ct);
+            if (preflightFailure is not null) return preflightFailure;
+        }
+
         await using var source = upload!.File.OpenReadStream();
         var digest = Convert.ToHexString(await SHA256.HashDataAsync(source, ct));
         source.Position = 0;
-        var candidates = LegacyTargetFiles(scope).Where(x => x.UploaderUserId == scope.UserId &&
-            x.OriginalFileName == upload.Name && x.SizeBytes == file.Length);
         var oldMatch = kind == TaskAttachmentKind.Message ? await FindOldDiscussionMatchAsync(candidates, digest, ct) : null;
         var receipts = candidates.Where(x => x.ContentSha256 == digest || (oldMatch.HasValue && x.Id == oldMatch));
         if (await receipts.AnyAsync(ct))
@@ -52,8 +60,11 @@ public sealed partial class TaskAttachmentController
             if (replay is not null) return replay;
         }
 
-        var eligibilityFailure = await CheckLegacySubmissionAsync(scope, ct);
-        if (eligibilityFailure is not null) return eligibilityFailure;
+        if (mayBeReplay)
+        {
+            var preflightFailure = await CheckLegacySubmissionAsync(scope, ct) ?? await CheckLegacyQuotaAsync(scope, file.Length, ct);
+            if (preflightFailure is not null) return preflightFailure;
+        }
         var scanFailure = await ScanUploadAsync(upload, source, requireClean: true, ct);
         if (scanFailure is not null) return scanFailure;
 
@@ -95,15 +106,8 @@ public sealed partial class TaskAttachmentController
             var eligibilityFailure = await CheckLegacySubmissionAsync(scope, ct);
             if (eligibilityFailure is not null) return eligibilityFailure;
 
-            if (kind == TaskAttachmentKind.Message || child is not null)
-            {
-                var maxFiles = child is not null ? SubTaskAttachmentLimit : DiscussionAttachmentLimit;
-                var sizes = await LegacyTargetFiles(scope).Select(x => x.SizeBytes).Take(maxFiles).ToListAsync(ct);
-                var total = sizes.Sum() + upload.File.Length;
-                var quotaFailure = child is not null ? CheckSubTaskQuota(sizes.Count + 1, total) :
-                    CheckDiscussionQuota(sizes.Count + 1, total);
-                if (quotaFailure is not null) return quotaFailure;
-            }
+            var quotaFailure = await CheckLegacyQuotaAsync(scope, upload.File.Length, ct);
+            if (quotaFailure is not null) return quotaFailure;
 
             var uploader = await db.Users.SingleAsync(x => x.Id == userId, ct);
             attachment = new TaskAttachment
@@ -149,6 +153,16 @@ public sealed partial class TaskAttachmentController
             (scope.SubTaskId.HasValue
                 ? x.SubTaskSubmissionId == scope.SubmissionId && x.SubTaskSubmission!.SubTaskId == scope.SubTaskId
                 : x.TaskSubmissionId == scope.SubmissionId));
+
+    private async Task<IActionResult?> CheckLegacyQuotaAsync(LegacyScope scope, long size, CancellationToken ct)
+    {
+        var isSubTask = scope.SubTaskId.HasValue;
+        if (scope.Kind != TaskAttachmentKind.Message && !isSubTask) return null;
+        var limit = isSubTask ? SubTaskAttachmentLimit : DiscussionAttachmentLimit;
+        var sizes = await LegacyTargetFiles(scope).Select(x => x.SizeBytes).Take(limit).ToListAsync(ct);
+        return isSubTask ? CheckSubTaskQuota(sizes.Count + 1, sizes.Sum() + size)
+            : CheckDiscussionQuota(sizes.Count + 1, sizes.Sum() + size);
+    }
 
     private async Task<IActionResult?> CheckLegacySubmissionAsync(LegacyScope scope, CancellationToken ct)
     {

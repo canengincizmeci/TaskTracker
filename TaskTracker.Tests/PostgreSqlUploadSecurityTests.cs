@@ -62,14 +62,15 @@ public sealed class PostgreSqlUploadSecurityTests
         var repeat = Assert.IsType<OkObjectResult>(await Upload(retry, firstWon ? "left.txt" : "right.txt",
             firstWon ? "BBBB" : "CCCC", item.Version + 1, new Scanner(_ => throw new InvalidOperationException("Replay must not scan."))));
         Assert.Equal(Assert.IsType<TaskAttachmentDto>(winner.Value).Id, Assert.IsType<TaskAttachmentDto>(repeat.Value).Id);
-        var excess = Assert.IsAssignableFrom<ObjectResult>(await Upload(retry, "excess.txt", "DDDD", item.Version + 2));
+        var excess = Assert.IsAssignableFrom<ObjectResult>(await Upload(retry, "excess.txt", "DDDD", item.Version + 2,
+            new Scanner(_ => throw new InvalidOperationException("A request over quota must not scan."))));
         Assert.Equal(byteQuota ? 413 : 400, excess.StatusCode);
 
         await using var verify = database.CreateContext();
         Assert.Equal(item.Version + 2, (await verify.SubTasks.SingleAsync()).Version);
         Assert.Equal(2, await verify.TaskAttachments.CountAsync());
         Assert.Equal(2, store.Files.Count);
-        Assert.Equal(2, store.Deleted);
+        Assert.Equal(1, store.Deleted); // Only the concurrent loser reached storage.
     }
 
     [PostgreSqlFact]

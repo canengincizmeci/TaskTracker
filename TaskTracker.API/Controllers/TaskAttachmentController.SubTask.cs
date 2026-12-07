@@ -1,5 +1,3 @@
-using System.Security.Cryptography;
-using System.Text.Json;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -24,6 +22,7 @@ public sealed partial class TaskAttachmentController
 
     public sealed class SubTaskDeliveryForm
     {
+        [ExpectedVersion]
         public long Version { get; set; } = -1;
         public Guid ClientRequestId { get; set; }
         public string? Content { get; set; }
@@ -41,20 +40,22 @@ public sealed partial class TaskAttachmentController
         if (taskId <= 0 || subTaskId <= 0)
             return BadRequest("Resource identifiers must be positive.");
         if (form.Version < 0)
-            return BadRequest("A nonnegative subtask version is required.");
+            return ValidationResponse.BadRequest(HttpContext, nameof(form.Version), "version_required");
         if (form.ClientRequestId == Guid.Empty)
-            return BadRequest("A delivery identifier is required.");
+            return ValidationResponse.BadRequest(HttpContext, nameof(form.ClientRequestId), "required");
         var userId = currentUser.UserId;
         if (!await collaboration.CanAccessAsync(taskId, userId, ct))
             return Forbid();
 
         var content = form.Content?.Trim() ?? string.Empty;
+        if (!TaskTracker.Bussiness.ValidationRules.FluentValidation.RequestText.IsStorable(content))
+            return ValidationResponse.BadRequest(HttpContext, nameof(form.Content), "unsupported_characters");
         if (content.Length > SubTaskSubmission.MaxContentLength)
-            return BadRequest($"A submission must contain 1–{SubTaskSubmission.MaxContentLength} characters.");
+            return ValidationResponse.BadRequest(HttpContext, nameof(form.Content), "max_length");
         if (content.Length == 0 && form.Files.Count == 0)
             return BadRequest("Write a delivery summary or attach at least one file.");
         if (form.Files.Count > SubTaskSubmission.MaxDeliveryFileCount)
-            return BadRequest($"Attach at most {SubTaskSubmission.MaxDeliveryFileCount} files per submission.");
+            return BadRequest(AttachmentMessages.SubmissionFileLimit(SubTaskSubmission.MaxDeliveryFileCount));
 
         var uploads = new List<UploadFile>(form.Files.Count);
         foreach (var file in form.Files)
@@ -67,19 +68,6 @@ public sealed partial class TaskAttachmentController
         var totalBytes = uploads.Sum(x => x.File.Length);
         if (totalBytes > SubTaskBytesCeiling)
             return StatusCode(StatusCodes.Status413PayloadTooLarge, "The files exceed the maximum submission size.");
-
-        var identities = new List<DiscussionFileIdentity>(uploads.Count);
-        foreach (var upload in uploads)
-        {
-            await using var source = upload.File.OpenReadStream();
-            identities.Add(new(upload.Name, upload.File.Length, Convert.ToHexString(await SHA256.HashDataAsync(source, ct))));
-        }
-
-        if (identities.Distinct().Count() != uploads.Count)
-            return BadRequest("Remove duplicate files before submitting.");
-
-        var fingerprint = Convert.ToHexString(SHA256.HashData(
-            JsonSerializer.SerializeToUtf8Bytes(new { content, identities })));
 
         await using (var read = await db.Database.BeginTransactionAsync(ct))
         {
@@ -97,20 +85,23 @@ public sealed partial class TaskAttachmentController
             var previous = await FindSubTaskDeliveryAsync(taskId, subTaskId, userId, form.ClientRequestId, ct);
             if (previous is not null)
             {
-                var receipt = await SubTaskDeliveryReceiptAsync(taskId, subTaskId, userId, previous, fingerprint, ct);
+                var replayFingerprint = await DeliveryFingerprintAsync(content, uploads, ct);
+                if (replayFingerprint is null) return BadRequest("Remove duplicate files before submitting.");
+                var receipt = await SubTaskDeliveryReceiptAsync(taskId, subTaskId, userId, previous, replayFingerprint, ct);
                 await read.CommitAsync(ct);
                 return receipt;
             }
 
-            if (subTask.AssigneeUserId != userId || parent.OwnerId == userId ||
+            if ((subTask.Assignments.Count == 0 ? subTask.AssigneeUserId != userId : subTask.ActiveAssignment(userId) is null) ||
+                parent.OwnerId == userId ||
                 !await IsEligibleSubTaskAssigneeAsync(parent, userId, ct))
                 return Forbid();
             if (IsSubTaskParentLocked(parent))
-                return Conflict(new { code = "conflict", message = "The parent task is locked for subtask changes." });
+                return Conflict(new { code = "conflict", message = ApiMessageLocalization.Text("The parent task is locked for subtask changes.") });
             if (subTask.Version != form.Version)
-                return Conflict(new { code = "conflict", message = "The subtask changed. Refresh and retry." });
-            if (subTask.Status != TaskStatus.InProgress)
-                return Conflict(new { code = "conflict", message = "The subtask is in a state that does not allow this action." });
+                return Conflict(new { code = "conflict", message = ApiMessageLocalization.Text("The subtask changed. Refresh and retry.") });
+            if (!subTask.CanSubmitWork(userId))
+                return Conflict(new { code = "conflict", message = ApiMessageLocalization.Text("The subtask is in a state that does not allow this action.") });
 
             await read.CommitAsync(ct);
         }
@@ -125,8 +116,11 @@ public sealed partial class TaskAttachmentController
             if (quotaFailure is not null) return quotaFailure;
             var oversized = uploads.FirstOrDefault(x => x.File.Length > SubTaskFileLimit);
             if (oversized is not null)
-                return StatusCode(StatusCodes.Status413PayloadTooLarge, $"'{oversized.Name}' exceeds the configured file size limit.");
+                return StatusCode(StatusCodes.Status413PayloadTooLarge, AttachmentMessages.TooLarge(oversized.Name));
         }
+
+        var fingerprint = await DeliveryFingerprintAsync(content, uploads, ct);
+        if (fingerprint is null) return BadRequest("Remove duplicate files before submitting.");
 
         var staged = new List<(UploadFile File, string Key)>(uploads.Count);
         var commitStarted = false;
@@ -159,18 +153,21 @@ public sealed partial class TaskAttachmentController
             if (previous is not null)
                 return await SubTaskDeliveryReceiptAsync(taskId, subTaskId, userId, previous, fingerprint, ct);
 
-            if (subTask.AssigneeUserId != userId || parent.OwnerId == userId ||
+            var assignment = subTask.ActiveAssignment(userId);
+            if ((subTask.Assignments.Count == 0 ? subTask.AssigneeUserId != userId : assignment is null) ||
+                parent.OwnerId == userId ||
                 !await IsEligibleSubTaskAssigneeAsync(parent, userId, ct))
                 return Forbid();
             if (IsSubTaskParentLocked(parent))
-                return Conflict(new { code = "conflict", message = "The parent task is locked for subtask changes." });
+                return Conflict(new { code = "conflict", message = ApiMessageLocalization.Text("The parent task is locked for subtask changes.") });
             if (subTask.Version != form.Version)
-                return Conflict(new { code = "conflict", message = "The subtask changed. Refresh and retry." });
-            if (subTask.Status != TaskStatus.InProgress)
-                return Conflict(new { code = "conflict", message = "The subtask is in a state that does not allow this action." });
+                return Conflict(new { code = "conflict", message = ApiMessageLocalization.Text("The subtask changed. Refresh and retry.") });
+            if (!subTask.CanSubmitWork(userId))
+                return Conflict(new { code = "conflict", message = ApiMessageLocalization.Text("The subtask is in a state that does not allow this action.") });
 
             ownerId = parent.OwnerId;
             var latest = await subTasks.GetLatestSubmissionAsync(taskId, subTaskId);
+            var participantLatest = assignment is null ? null : await subTasks.GetAssignmentSubmissionAsync(assignment.Id);
             var submitter = await db.Users.SingleAsync(x => x.Id == userId, ct);
             var now = DateTime.UtcNow;
 
@@ -182,6 +179,8 @@ public sealed partial class TaskAttachmentController
                 SubmittedByUserId = userId,
                 SubmittedByUser = submitter,
                 RevisionNumber = checked((latest?.RevisionNumber ?? 0) + 1),
+                Assignment = assignment,
+                ParticipantRevision = assignment is null ? null : checked((participantLatest?.ParticipantRevision ?? 0) + 1),
                 Content = content,
                 ClientRequestId = form.ClientRequestId,
                 DeliveryFingerprint = fingerprint,
@@ -208,7 +207,8 @@ public sealed partial class TaskAttachmentController
             }
 
             var previousStatus = subTask.Status;
-            subTask.Status = TaskStatus.InReview;
+            if (assignment is null) subTask.Status = TaskStatus.InReview;
+            else subTask.ChangeParticipantStatus(assignment, TaskStatus.InReview);
             db.SubTaskActivities.Add(new SubTaskActivity
             {
                 TaskRequestId = taskId,
@@ -217,7 +217,7 @@ public sealed partial class TaskAttachmentController
                 ActorUserId = userId,
                 ActivityType = TaskActivityType.SubmissionCreated,
                 FromStatus = previousStatus,
-                ToStatus = TaskStatus.InReview,
+                ToStatus = subTask.Status,
                 Submission = submission,
                 CreatedAt = now
             });
@@ -239,7 +239,7 @@ public sealed partial class TaskAttachmentController
             if (previous is not null && await subTasks.HasActiveAsync(taskId, subTaskId, ct))
                 return await SubTaskDeliveryReceiptAsync(taskId, subTaskId, userId, previous, fingerprint, ct);
 
-            return Conflict(new { code = "conflict", message = "The subtask changed. Refresh and retry." });
+            return Conflict(new { code = "conflict", message = ApiMessageLocalization.Text("The subtask changed. Refresh and retry.") });
         }
         finally
         {
@@ -283,15 +283,15 @@ public sealed partial class TaskAttachmentController
             : Conflict(new
             {
                 code = "delivery_conflict",
-                message = "This delivery identifier was already used for a different submission."
+                message = ApiMessageLocalization.Text("This delivery identifier was already used for a different submission.")
             });
 
     private IActionResult SubTaskUploadUnavailable() => StatusCode(StatusCodes.Status503ServiceUnavailable,
-        new { code = "subtask_upload_unavailable", message = "Subtask delivery file uploads are unavailable." });
+        new { code = "subtask_upload_unavailable", message = ApiMessageLocalization.Text("Subtask delivery file uploads are unavailable.") });
 
     private IActionResult? CheckSubTaskQuota(int count, long bytes)
     {
-        if (count > SubTaskAttachmentLimit) return BadRequest($"Attach at most {SubTaskAttachmentLimit} files per submission.");
+        if (count > SubTaskAttachmentLimit) return BadRequest(AttachmentMessages.SubmissionFileLimit(SubTaskAttachmentLimit));
         if (bytes > SubTaskTotalLimit)
             return StatusCode(StatusCodes.Status413PayloadTooLarge, "The files exceed the configured submission size limit.");
         return null;

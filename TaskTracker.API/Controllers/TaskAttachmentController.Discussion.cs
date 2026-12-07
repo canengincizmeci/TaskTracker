@@ -50,12 +50,15 @@ public sealed partial class TaskAttachmentController
         var userId = currentUser.UserId;
         if (!await collaboration.CanAccessAsync(taskId, userId, ct)) return Forbid();
         var content = form.Content?.Trim() ?? "";
-        if (form.ClientRequestId == Guid.Empty) return BadRequest("A delivery identifier is required.");
-        if ((form.Content?.Length ?? 0) > TaskMessage.MaxContentLength)
-            return BadRequest("Message text must contain at most 4000 characters.");
+        if (!TaskTracker.Bussiness.ValidationRules.FluentValidation.RequestText.IsStorable(content))
+            return ValidationResponse.BadRequest(HttpContext, nameof(form.Content), "unsupported_characters");
+        if (form.ClientRequestId == Guid.Empty)
+            return ValidationResponse.BadRequest(HttpContext, nameof(form.ClientRequestId), "required");
+        if (content.Length > TaskMessage.MaxContentLength)
+            return ValidationResponse.BadRequest(HttpContext, nameof(form.Content), "max_length");
         if (content.Length == 0 && form.Files.Count == 0) return BadRequest("Write a message or attach at least one file.");
         if (form.Files.Count > TaskMessage.MaxDeliveryFileCount)
-            return BadRequest($"Send at most {TaskMessage.MaxDeliveryFileCount} files per message.");
+            return BadRequest(AttachmentMessages.DiscussionFileLimit(TaskMessage.MaxDeliveryFileCount));
 
         var uploads = new List<UploadFile>(form.Files.Count);
         foreach (var file in form.Files)
@@ -67,23 +70,18 @@ public sealed partial class TaskAttachmentController
         var totalBytes = uploads.Sum(x => x.File.Length);
         if (totalBytes > DiscussionBytesCeiling) return StatusCode(413, "The files exceed the maximum message size.");
 
-        var identities = new List<DiscussionFileIdentity>(uploads.Count);
-        foreach (var upload in uploads)
-        {
-            await using var source = upload.File.OpenReadStream();
-            identities.Add(new(upload.Name, upload.File.Length, Convert.ToHexString(await SHA256.HashDataAsync(source, ct))));
-        }
-        if (identities.Distinct().Count() != uploads.Count)
-            return BadRequest("Remove duplicate files before sending the message.");
-        var fingerprint = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new { content, identities })));
-
         // An acknowledged delivery can be replayed even if uploads have since been disabled.
         await using (var read = await db.Database.BeginTransactionAsync(ct))
         {
             await LockSubTaskScopeAsync(taskId, ct);
             if (!await collaboration.CanAccessAsync(taskId, userId, ct)) return Forbid();
             var previous = await FindDiscussionDeliveryAsync(taskId, userId, form.ClientRequestId, ct);
-            if (previous is not null) return DiscussionReceipt(previous, fingerprint);
+            if (previous is not null)
+            {
+                var replayFingerprint = await DeliveryFingerprintAsync(content, uploads, ct);
+                if (replayFingerprint is null) return BadRequest("Remove duplicate files before sending the message.");
+                return DiscussionReceipt(previous, replayFingerprint);
+            }
             await read.CommitAsync(ct);
         }
 
@@ -93,8 +91,11 @@ public sealed partial class TaskAttachmentController
             var quotaFailure = CheckDiscussionQuota(uploads.Count, totalBytes);
             if (quotaFailure is not null) return quotaFailure;
             var oversized = uploads.FirstOrDefault(x => x.File.Length > DiscussionFileLimit);
-            if (oversized is not null) return StatusCode(413, $"'{oversized.Name}' exceeds the configured file size limit.");
+            if (oversized is not null) return StatusCode(413, AttachmentMessages.TooLarge(oversized.Name));
         }
+
+        var fingerprint = await DeliveryFingerprintAsync(content, uploads, ct);
+        if (fingerprint is null) return BadRequest("Remove duplicate files before sending the message.");
 
         var staged = new List<(UploadFile File, string Key)>(uploads.Count);
         var commitStarted = false;
@@ -145,6 +146,18 @@ public sealed partial class TaskAttachmentController
         return Ok(dto);
     }
 
+    private static async Task<string?> DeliveryFingerprintAsync(string content, List<UploadFile> uploads, CancellationToken ct)
+    {
+        var identities = new List<DiscussionFileIdentity>(uploads.Count);
+        foreach (var upload in uploads)
+        {
+            await using var source = upload.File.OpenReadStream();
+            identities.Add(new(upload.Name, upload.File.Length, Convert.ToHexString(await SHA256.HashDataAsync(source, ct))));
+        }
+        if (identities.Distinct().Count() != uploads.Count) return null;
+        return Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new { content, identities })));
+    }
+
     private sealed record DiscussionFileIdentity(string Name, long SizeBytes, string Digest);
 
     private Task<TaskMessage?> FindDiscussionDeliveryAsync(int taskId, int userId, Guid requestId, CancellationToken ct) =>
@@ -153,10 +166,10 @@ public sealed partial class TaskAttachmentController
 
     private IActionResult DiscussionReceipt(TaskMessage previous, string fingerprint) =>
         previous.DeliveryFingerprint == fingerprint ? Ok(TaskMessageDto.From(previous)) :
-            Conflict(new { code = "delivery_conflict", message = "This delivery identifier was already used for a different message." });
+            Conflict(new { code = "delivery_conflict", message = ApiMessageLocalization.Text("This delivery identifier was already used for a different message.") });
 
     private IActionResult DiscussionUnavailable() => StatusCode(503,
-        new { code = "discussion_upload_unavailable", message = "Discussion file uploads are unavailable." });
+        new { code = "discussion_upload_unavailable", message = ApiMessageLocalization.Text("Discussion file uploads are unavailable.") });
 
     private Task<bool> CanAddLegacyDiscussionFileAsync(int taskId, int messageId, int userId, CancellationToken ct) =>
         db.TaskMessages.AnyAsync(x => x.Id == messageId && x.TaskRequestId == taskId &&
@@ -170,7 +183,7 @@ public sealed partial class TaskAttachmentController
 
     private IActionResult? CheckDiscussionQuota(int count, long bytes)
     {
-        if (count > DiscussionAttachmentLimit) return BadRequest($"Send at most {DiscussionAttachmentLimit} files per message.");
+        if (count > DiscussionAttachmentLimit) return BadRequest(AttachmentMessages.DiscussionFileLimit(DiscussionAttachmentLimit));
         if (bytes > DiscussionTotalLimit) return StatusCode(413, "The files exceed the configured message size limit.");
         return null;
     }

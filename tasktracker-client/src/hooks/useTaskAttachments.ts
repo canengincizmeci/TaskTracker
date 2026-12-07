@@ -1,3 +1,4 @@
+import { uiText } from "../i18n/uiText";
 import { createContext, useContext, useSyncExternalStore } from "react";
 import { isAxiosError } from "axios";
 import { getTaskAttachments } from "../api/taskAttachmentService";
@@ -32,7 +33,7 @@ export function createAttachmentCollection(taskId: number, accessScope: string |
     }).catch((reason: unknown) => {
       if (!controller.signal.aborted) {
         lastLoaded = 0;
-        publish({ files: [], loading: false, error: errorMessage(reason, "Could not load files.") });
+        publish({ files: [], loading: false, error: errorMessage(reason, uiText("feedback.filesLoadFailed")) });
         if (isAxiosError(reason) && reason.response?.status === 403) accessRevoked();
       }
       throw reason;

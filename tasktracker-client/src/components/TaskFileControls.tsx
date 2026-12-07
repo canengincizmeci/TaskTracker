@@ -1,3 +1,7 @@
+import type { Language } from "../i18n/language";
+import { formatDate, formatNumber } from "../i18n/format";
+import { useLocale, useTranslation } from "../i18n/localeContext";
+import { uiText, useUiText } from "../i18n/uiText";
 import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from "react";
 import { deleteTaskAttachment, downloadTaskAttachment, getTaskAttachmentBlob } from "../api/taskAttachmentService";
 import { errorMessage } from "../api/errorMessage";
@@ -7,10 +11,10 @@ import "../styles/task-collaboration.css";
 
 const accepted = ".pdf,.docx,.xlsx,.pptx,.txt,.csv,.png,.jpg,.jpeg,.webp,.zip";
 
-function fileSize(bytes: number) {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${Math.ceil(bytes / 1024)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+function fileSize(bytes: number, language: Language) {
+  if (bytes < 1024) return `${formatNumber(bytes, undefined, language)} B`;
+  if (bytes < 1024 * 1024) return `${formatNumber(Math.ceil(bytes / 1024), undefined, language)} KB`;
+  return `${formatNumber(bytes / (1024 * 1024), { minimumFractionDigits: 1, maximumFractionDigits: 1 }, language)} MB`;
 }
 
 const paths = {
@@ -33,9 +37,9 @@ export function CollaborationIcon({ name }: { name: keyof typeof paths }) {
 
 function fileIssue(file: File) {
   const extension = file.name.slice(file.name.lastIndexOf(".")).toLowerCase();
-  if (!file.size) return "Choose a non-empty file.";
-  if (file.name.length > 255) return "Use a filename under 256 characters.";
-  if (!accepted.split(",").includes(extension)) return "Choose a PDF, Office document, text file, CSV, PNG, JPEG, WebP or ZIP.";
+  if (!file.size) return uiText("feedback.fileEmpty");
+  if (file.name.length > 255) return uiText("feedback.fileNameLength");
+  if (!accepted.split(",").includes(extension)) return uiText("feedback.fileType");
   return "";
 }
 
@@ -79,15 +83,17 @@ function FileInput({ label, disabled, multiple, onFiles, picker, error, children
 export function FilePicker({ file, onChange, label, disabled = false }: {
   file: File | null; onChange: (next: File | null) => void; label: string; disabled?: boolean;
 }) {
+  const { language } = useLocale();
+  const feedback = useTranslation("workflowFeedback");
   const [error, setError] = useState("");
-  return <FileInput label={file ? "Change file" : label} disabled={disabled} error={error} onFiles={selected => {
-    const issue = selected.length > 1 ? "Choose one file at a time." : fileIssue(selected[0]);
+  return <FileInput label={file ? uiText("feedback.changeFile") : label} disabled={disabled} error={error} onFiles={selected => {
+    const issue = selected.length > 1 ? uiText("feedback.fileOne") : fileIssue(selected[0]);
     setError(issue);
     onChange(issue ? null : selected[0]);
   }}>
     {file && <span className="tc-selected">
-        <span>{file.name} <small>· {fileSize(file.size)}</small></span>
-        <button className="tc-icon-button" type="button" aria-label={`Clear ${file.name}`} disabled={disabled}
+        <span>{file.name} <small>· {fileSize(file.size, language)}</small></span>
+        <button className="tc-icon-button" type="button" aria-label={feedback("clearFile", { name: file.name })} disabled={disabled}
           onClick={() => { setError(""); onChange(null); }}><CollaborationIcon name="close" /></button>
       </span>}
   </FileInput>;
@@ -101,21 +107,24 @@ export function DiscussionFilePicker({ files, onChange, settings, disabled }: {
   files: SelectedDiscussionFile[]; onChange: (files: SelectedDiscussionFile[]) => void;
   settings: DiscussionAttachmentSettings; disabled: boolean;
 }) {
+  const ui = useUiText();
+  const { language } = useLocale();
+  const feedback = useTranslation("workflowFeedback");
   const [error, setError] = useState("");
   const input = useRef<HTMLInputElement>(null);
   const selectedList = useRef<HTMLUListElement>(null);
   const nextId = useRef(0);
 
   function add(selected: File[]) {
-    if (files.length + selected.length > settings.maxFiles) { setError(`Choose at most ${settings.maxFiles} files per message.`); return; }
+    if (files.length + selected.length > settings.maxFiles) { setError(feedback("chooseFiles", { count: settings.maxFiles })); return; }
     for (const file of selected) {
       const issue = fileIssue(file) || (file.size > settings.maxFileSizeBytes
-        ? `The file exceeds the ${fileSize(settings.maxFileSizeBytes)} limit.` : "");
-      if (issue) { setError(`${file.name}. ${issue}`); return; }
+        ? feedback("fileLimit", { size: fileSize(settings.maxFileSizeBytes, language) }) : "");
+      if (issue) { setError(feedback("fileIssue", { filename: file.name, detail: issue })); return; }
     }
     const total = files.reduce((size, item) => size + item.file.size, 0) + selected.reduce((size, file) => size + file.size, 0);
     if (total > settings.maxTotalBytes) {
-      setError(`Selected files exceed the ${fileSize(settings.maxTotalBytes)} total limit.`); return;
+      setError(feedback("fileTotal", { size: fileSize(settings.maxTotalBytes, language) })); return;
     }
     setError("");
     onChange([...files, ...selected.map(file => ({ id: nextId.current++, file }))]);
@@ -129,18 +138,18 @@ export function DiscussionFilePicker({ files, onChange, settings, disabled }: {
   }
 
   return <div className="tc-discussion-picker">
-    <FileInput label={files.length ? "Add files" : "Attach files"} picker={input} disabled={disabled || !settings.uploadsEnabled}
+    <FileInput label={ui(files.length ? "feedback.addFiles" : "feedback.attachFiles")} picker={input} disabled={disabled || !settings.uploadsEnabled}
       multiple onFiles={add} error={error} />
-    {files.length > 0 && <ul className="tc-selected-files" ref={selectedList} aria-label="Selected attachments">
+    {files.length > 0 && <ul className="tc-selected-files" ref={selectedList} aria-label={ui("files.selected")}>
       {files.map(({ id, file }, index) => <li key={id} className="tc-selected">
         {imageTypes.has(file.type) && file.size <= maxPreviewBytes && <SelectedImage file={file} />}
-        <span>{file.name} <small>· {fileSize(file.size)}</small></span>
-        <button className="tc-icon-button" type="button" aria-label={`Remove ${file.name}`} disabled={disabled} onClick={() => remove(index)}>
+        <span>{file.name} <small>· {fileSize(file.size, language)}</small></span>
+        <button className="tc-icon-button" type="button" aria-label={feedback("removeFile", { name: file.name })} disabled={disabled} onClick={() => remove(index)}>
           <CollaborationIcon name="close" />
         </button>
       </li>)}
     </ul>}
-    <small className="tc-muted">Up to {settings.maxFiles} files, {fileSize(settings.maxFileSizeBytes)} each and {fileSize(settings.maxTotalBytes)} total.</small>
+    <small className="tc-muted">{feedback("fileSummary", { count: settings.maxFiles, each: fileSize(settings.maxFileSizeBytes, language), total: fileSize(settings.maxTotalBytes, language) })}</small>
   </div>;
 }
 
@@ -158,6 +167,7 @@ function SelectedImage({ file }: { file: File }) {
 }
 
 function DiscussionImage({ file }: { file: TaskAttachment }) {
+  const feedback = useTranslation("workflowFeedback");
   const { id, contentType } = file;
   const target = useRef<HTMLDivElement>(null);
   const [preview, setPreview] = useState<{ id: number; url: string }>();
@@ -181,7 +191,7 @@ function DiscussionImage({ file }: { file: TaskAttachment }) {
   }, [id, contentType]);
 
   return <div className="tc-message-image" ref={target}>{preview?.id === file.id &&
-    <img src={preview.url} alt={`Preview of ${file.fileName}`} onError={event => { event.currentTarget.hidden = true; }} />}</div>;
+    <img src={preview.url} alt={feedback("previewFile", { name: file.fileName })} onError={event => { event.currentTarget.hidden = true; }} />}</div>;
 }
 
 export function AttachmentChips({ files, detailed = false, download = downloadTaskAttachment, previewImages = false }: {
@@ -196,6 +206,9 @@ export function AttachmentChips({ files, detailed = false, download = downloadTa
 function AttachmentItem({ file, detailed, download, previewImages }: {
   file: TaskAttachment; detailed: boolean; download: (file: TaskAttachment) => Promise<void>; previewImages: boolean;
 }) {
+  const ui = useUiText();
+  const feedback = useTranslation("workflowFeedback");
+  const { language } = useLocale();
   const [busy, setBusy] = useState<"download" | "delete" | null>(null);
   const [error, setError] = useState("");
   const [confirm, setConfirm] = useState(false);
@@ -208,7 +221,7 @@ function AttachmentItem({ file, detailed, download, previewImages }: {
       if (action === "download") await download(file);
       else { await deleteTaskAttachment(file); setConfirm(false); }
     } catch (reason) {
-      setError(errorMessage(reason, action === "download" ? "Could not download the file. Try again." : "Could not remove the file. Try again."));
+      setError(errorMessage(reason, action === "download" ? uiText("feedback.fileDownloadFailed") : uiText("feedback.fileRemoveFailed")));
     } finally {
       guard.current = false; setBusy(null);
     }
@@ -216,27 +229,27 @@ function AttachmentItem({ file, detailed, download, previewImages }: {
   const label = file.fileName.split(".").at(-1)?.toUpperCase() ?? "FILE";
   return <li className={detailed ? "tc-file-row" : "tc-file-chip"}>
     {previewImages && file.sizeBytes <= maxPreviewBytes && imageTypes.has(file.contentType) && <DiscussionImage file={file} />}
-    <button className="tc-file-download" type="button" disabled={!!busy} aria-label={`Download ${file.fileName}`}
+    <button className="tc-file-download" type="button" disabled={!!busy} aria-label={feedback("downloadFile", { name: file.fileName })}
       onClick={() => void operate("download")}>
       <span className="tc-file-type" aria-hidden="true">{detailed ? label : <CollaborationIcon name="file" />}</span>
       <span className="tc-file-info"><strong>{file.fileName}</strong>
-        <small>{detailed ? <>{fileSize(file.sizeBytes)} · {file.uploaderUserName} · <time dateTime={file.createdAt}>
-          {new Date(file.createdAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}</time></> : fileSize(file.sizeBytes)}</small>
+        <small>{detailed ? <>{fileSize(file.sizeBytes, language)} · {file.uploaderUserName} · <time dateTime={file.createdAt}>
+          {formatDate(file.createdAt, { dateStyle: "medium", timeStyle: "short" }, language)}</time></> : fileSize(file.sizeBytes, language)}</small>
       </span>
       <span className="tc-download-icon">{busy === "download" ? "…" : <CollaborationIcon name="download" />}</span>
     </button>
     {detailed && file.canDelete && <div className="tc-file-remove">
       <button className="tc-icon-button" ref={removeButton} type="button" disabled={!!busy} aria-expanded={confirm}
-        aria-label={`Remove ${file.fileName}`} title="Remove file" onClick={() => setConfirm((open) => !open)}>
+        aria-label={feedback("removeFile", { name: file.fileName })} title={ui("files.remove")} onClick={() => setConfirm((open) => !open)}>
         <CollaborationIcon name="trash" />
       </button>
     </div>}
-    {confirm && <div className="tc-confirm" role="group" aria-label={`Confirm removal of ${file.fileName}`}>
-      <span>Remove this reference file?</span>
+    {confirm && <div className="tc-confirm" role="group" aria-label={feedback("confirmFileRemoval", { name: file.fileName })}>
+      <span>{ui("files.removeConfirm")}</span>
       <button className="tc-action" type="button" disabled={!!busy}
-        onClick={() => { setConfirm(false); removeButton.current?.focus(); }}>Keep file</button>
+        onClick={() => { setConfirm(false); removeButton.current?.focus(); }}>{ui("files.keep")}</button>
       <button className="tc-action tc-action--danger" type="button" disabled={!!busy}
-        onClick={() => void operate("delete")}>{busy === "delete" ? "Removing…" : "Remove"}</button>
+        onClick={() => void operate("delete")}>{ui(busy === "delete" ? "files.removing" : "files.remove")}</button>
     </div>}
     {error && <p className="tc-error" role="alert">{error}</p>}
   </li>;
