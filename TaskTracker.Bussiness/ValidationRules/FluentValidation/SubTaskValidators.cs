@@ -12,16 +12,14 @@ internal static class SubTaskValidators
     internal static readonly IValidator<AssignSubTaskDto> Assignment = new AssignmentValidator();
     internal static readonly IValidator<CreateSubTaskSubmissionDto> Submission = new SubmissionValidator();
     internal static readonly IValidator<ReviewSubTaskSubmissionDto> Review = new ReviewValidator();
+    internal static readonly IValidator<UpdateSubTaskParticipationConsentDto> ParticipationConsent = new ParticipationConsentValidator();
 
     private sealed class DetailsValidator : AbstractValidator<CreateSubTaskDto>
     {
         public DetailsValidator()
         {
-            RuleFor(x => x.Title).Must(x => !string.IsNullOrWhiteSpace(x) && x.Trim().Length <= SubTask.MaxTitleLength)
-                .WithMessage($"A subtask title must contain 1–{SubTask.MaxTitleLength} characters.");
-            RuleFor(x => x.Description)
-                .Must(x => !string.IsNullOrWhiteSpace(x) && x.Trim().Length <= SubTask.MaxDescriptionLength)
-                .WithMessage($"A subtask description must contain 1–{SubTask.MaxDescriptionLength} characters.");
+            RuleFor(x => (string?)x.Title).PersistedText(RequestText.SubTaskTitleMax, 1);
+            RuleFor(x => (string?)x.Description).PersistedText(RequestText.SubTaskDescriptionMax, 1);
             RuleFor(x => x.Priority).IsInEnum();
             RuleFor(x => x.UtcOffsetMinutes).InclusiveBetween(TaskCalendar.MinOffsetMinutes, TaskCalendar.MaxOffsetMinutes);
         }
@@ -30,6 +28,7 @@ internal static class SubTaskValidators
     private sealed class CommandValidator : AbstractValidator<SubTaskCommandDto>
     {
         public CommandValidator() => RuleFor(x => x.Version).GreaterThanOrEqualTo(0)
+            .WithErrorCode("version_required")
             .WithMessage("A nonnegative subtask version is required.");
     }
 
@@ -40,9 +39,7 @@ internal static class SubTaskValidators
 
     private sealed class SubmissionValidator : AbstractValidator<CreateSubTaskSubmissionDto>
     {
-        public SubmissionValidator() => RuleFor(x => x.Content)
-            .Must(x => !string.IsNullOrWhiteSpace(x) && x.Trim().Length <= SubTaskSubmission.MaxContentLength)
-            .WithMessage($"A submission must contain 1–{SubTaskSubmission.MaxContentLength} characters.");
+        public SubmissionValidator() => RuleFor(x => (string?)x.Content).PersistedText(RequestText.SubmissionMax, 1);
     }
 
     private sealed class ReviewValidator : AbstractValidator<ReviewSubTaskSubmissionDto>
@@ -50,10 +47,27 @@ internal static class SubTaskValidators
         public ReviewValidator()
         {
             RuleFor(x => x.Decision).IsInEnum();
-            RuleFor(x => x.Feedback).Must(x => x is null || x.Trim().Length <= SubTaskSubmissionReview.MaxFeedbackLength)
-                .WithMessage($"Feedback may contain at most {SubTaskSubmissionReview.MaxFeedbackLength} characters.");
+            RuleFor(x => x.Feedback).PersistedText(RequestText.ReviewFeedbackMax);
             RuleFor(x => x.Feedback).NotEmpty().When(x => x.Decision == TaskReviewDecision.ChangesRequested)
                 .WithMessage("Changes requested requires nonblank feedback.");
+        }
+    }
+
+    private sealed class ParticipationConsentValidator : AbstractValidator<UpdateSubTaskParticipationConsentDto>
+    {
+        public ParticipationConsentValidator()
+        {
+            RuleFor(x => x.Granted).NotNull()
+                .WithErrorCode("required")
+                .WithMessage("A participation consent decision is required.");
+            RuleFor(x => x.Version).GreaterThanOrEqualTo(0).When(x => x.Version.HasValue)
+                .WithErrorCode("version_required")
+                .WithMessage("A nonnegative subtask version is required.");
+            RuleFor(x => x.AssignmentId).GreaterThan(0).When(x => x.AssignmentId.HasValue)
+                .WithErrorCode("invalid_value")
+                .WithMessage("Resource identifiers must be positive.");
+            RuleFor(x => x.PolicyVersion).MaximumLength(SubTaskParticipationConsentEvent.MaxPolicyVersionLength)
+                .When(x => x.PolicyVersion is not null);
         }
     }
 }

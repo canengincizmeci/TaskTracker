@@ -11,11 +11,11 @@ namespace TaskTracker.Bussiness.ValidationRules.FluentValidation
     {
         public TaskRequestCreateDtoValidator()
         {
-            RuleFor(x => x.Title).NotEmpty().MinimumLength(3).MaximumLength(100);
+            RuleFor(x => (string?)x.Title).PersistedText(RequestText.TaskTitleMax, RequestText.TaskTitleMin);
 
-            RuleFor(x => x.Description).NotEmpty().MinimumLength(5).MaximumLength(1000);
+            RuleFor(x => (string?)x.Description).PersistedText(RequestText.TaskDescriptionMax, RequestText.TaskDescriptionMin);
 
-            RuleFor(x => x.Category).NotEmpty().MaximumLength(TaskRequest.MaxCategoryLength);
+            RuleFor(x => (string?)x.Category).PersistedText(RequestText.TaskCategoryMax, 1);
 
             RuleFor(x => x.Priority).IsInEnum();
 
@@ -26,6 +26,9 @@ namespace TaskTracker.Bussiness.ValidationRules.FluentValidation
                 .Must((task, dueDate) => dueDate is null || dueDate >= TaskCalendar.LocalDay(DateTime.UtcNow, task.UtcOffsetMinutes))
                 .WithMessage("Due date must be today or later.")
                 .When(x => x.UtcOffsetMinutes is >= TaskCalendar.MinOffsetMinutes and <= TaskCalendar.MaxOffsetMinutes);
+            RuleFor(x => x.DueDate)
+                .Must(date => date is null || date <= TaskPlanningSnapshot.LastRepresentableDueDate)
+                .WithErrorCode("date_out_of_range");
         }
     }
 }

@@ -13,11 +13,12 @@ namespace TaskTracker.Bussiness.ValidationRules.FluentValidation
         {
             RuleFor(x => x.Id).GreaterThan(0);
 
-            RuleFor(x => x.Title).NotEmpty().MinimumLength(3).MaximumLength(100);
+            RuleFor(x => (string?)x.Title).PersistedText(RequestText.TaskTitleMax, RequestText.TaskTitleMin);
 
-            RuleFor(x => x.Description).NotEmpty().MinimumLength(5).MaximumLength(1000);
+            RuleFor(x => (string?)x.Description).PersistedText(RequestText.TaskDescriptionMax, RequestText.TaskDescriptionMin);
 
-            RuleFor(x => x.Category).NotEmpty().MaximumLength(TaskRequest.MaxCategoryLength);
+            RuleFor(x => (string?)x.Category).PersistedText(RequestText.TaskCategoryMax, 1);
+            RuleFor(x => x.Version).GreaterThanOrEqualTo(0).WithErrorCode("version_required");
             RuleFor(x => x.UtcOffsetMinutes).InclusiveBetween(TaskCalendar.MinOffsetMinutes, TaskCalendar.MaxOffsetMinutes);
 
             RuleFor(x => x.Priority).IsInEnum();

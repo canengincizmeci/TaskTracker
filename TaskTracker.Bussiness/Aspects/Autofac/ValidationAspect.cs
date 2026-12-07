@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.Text;
 using TaskTracker.Core.CrossCuttingConcerns.Validation;
 using TaskTracker.Core.Utilities.Interceptors;
+using TaskTracker.Core.Extensions;
 
 namespace TaskTracker.Bussiness.Aspects.Autofac
 {
@@ -25,10 +26,13 @@ namespace TaskTracker.Bussiness.Aspects.Autofac
         protected override void OnBefore(IInvocation invocation)
         {
             var validator = (IValidator)Activator.CreateInstance(_validatorType)!;
-            var entityType = _validatorType.BaseType!.GetGenericArguments()[0];
-            var entities = invocation.Arguments.Where(t => t.GetType() == entityType);
-            foreach (var entity in entities)
+            var parameters = invocation.Method.GetParameters();
+            for (var index = 0; index < parameters.Length; index++)
             {
+                if (!validator.CanValidateInstancesOfType(parameters[index].ParameterType)) continue;
+                var entity = invocation.Arguments[index];
+                if (entity is null)
+                    throw ValidationFieldError.CreateException([new("Request", "") { ErrorCode = "required" }]);
                 ValidationTool.Validate(validator, entity);
             }
         }

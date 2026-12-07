@@ -1,4 +1,7 @@
-﻿using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Localization;
+using System.Globalization;
+using TaskTracker.Core.Localization;
+using Microsoft.AspNetCore.Http;
 using FluentValidation;
 
 namespace TaskTracker.Core.Extensions
@@ -32,23 +35,19 @@ namespace TaskTracker.Core.Extensions
         private Task HandleExceptionAsync(HttpContext httpContext, Exception e)
         {
             httpContext.Response.ContentType = "application/json";
+            var turkish = ApplicationLanguage.IsTurkish(httpContext.Features.Get<IRequestCultureFeature>()?.RequestCulture.UICulture.Name
+                ?? CultureInfo.CurrentUICulture.Name);
             if (e is ValidationException validation)
             {
                 httpContext.Response.StatusCode = StatusCodes.Status400BadRequest;
-                return httpContext.Response.WriteAsync(new ValidationErrorDetails
-                {
-                    StatusCode = StatusCodes.Status400BadRequest,
-                    Code = "validation_failed",
-                    Message = ValidationFieldError.Summary,
-                    Errors = validation.Errors.Select(ValidationFieldError.FromFailure).ToArray()
-                }.ToString());
+                return httpContext.Response.WriteAsync(ValidationErrorDetails.Create(httpContext, validation.Errors).ToString());
             }
 
             httpContext.Response.StatusCode = StatusCodes.Status500InternalServerError;
             return httpContext.Response.WriteAsync(new ErrorDetails
             {
                 StatusCode = httpContext.Response.StatusCode,
-                Message = "Internal Server Error"
+                Message = turkish ? "Sunucu hatası." : "Internal Server Error"
             }.ToString());
         }
 
