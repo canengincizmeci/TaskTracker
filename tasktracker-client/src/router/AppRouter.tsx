@@ -17,14 +17,18 @@ import ForgotPasswordPage from "../pages/ForgotPasswordPage";
 import VerifyPasswordResetPage from "../pages/VerifyPasswordResetPage";
 import ResetPasswordPage from "../pages/ResetPasswordPage";
 import SecuritySettingsPage from "../pages/SecuritySettingsPage";
+import PrivacySettingsPage from "../pages/PrivacySettingsPage";
 import NotFoundPage from "../pages/NotFoundPage";
 import DashboardPage from "../pages/DashboardPage";
 import WorkspacesPage from "../pages/WorkspacesPage";
 import WorkspaceDetailPage from "../pages/WorkspaceDetailPage";
+import RouteAnalyticsTracker from "../components/RouteAnalyticsTracker";
 
 function AppRouter() {
   return (
-    <Routes>
+    <>
+      <RouteAnalyticsTracker />
+      <Routes>
       <Route path="/" element={<RootRoute />} />
 
       <Route path="/login" element={<LoginRoute />} />
@@ -56,6 +60,14 @@ function AppRouter() {
         element={
           <ProtectedRoute>
             <SecuritySettingsPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/settings/privacy"
+        element={
+          <ProtectedRoute>
+            <PrivacySettingsPage />
           </ProtectedRoute>
         }
       />
@@ -168,6 +180,7 @@ function AppRouter() {
      
       <Route path="*" element={<NotFoundPage />} />
     </Routes>
+    </>
   );
 }
 
