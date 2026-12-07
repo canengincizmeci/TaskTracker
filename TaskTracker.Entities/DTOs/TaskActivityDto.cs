@@ -10,6 +10,7 @@ public class TaskActivityDto
     public string? TargetUserName { get; set; }
     public string? FromStatus { get; set; }
     public string? ToStatus { get; set; }
+    public string? ReopeningReason { get; set; }
     public int? SubmissionId { get; set; }
     public int? ReviewId { get; set; }
     public int? RevisionNumber { get; set; }

@@ -10,5 +10,5 @@ public interface ITaskActivityWriter
         int? targetUserId = null, TaskShareInvitation? invitation = null,
         TaskStatus? fromStatus = null, TaskStatus? toStatus = null,
         TaskSubmission? submission = null, TaskSubmissionReview? review = null,
-        DateTime? createdAt = null);
+        DateTime? createdAt = null, string? reopeningReason = null);
 }

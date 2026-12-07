@@ -19,13 +19,14 @@ public class TaskActivityWriter : ITaskActivityWriter
         int? targetUserId = null, TaskShareInvitation? invitation = null,
         TaskStatus? fromStatus = null, TaskStatus? toStatus = null,
         TaskSubmission? submission = null, TaskSubmissionReview? review = null,
-        DateTime? createdAt = null)
+        DateTime? createdAt = null, string? reopeningReason = null)
     {
         var activity = new TaskActivity
         {
             TaskRequest = task, ActorUserId = actorUserId, ActivityType = type,
             TargetUserId = targetUserId, Invitation = invitation, FromStatus = fromStatus,
-            ToStatus = toStatus, Submission = submission, Review = review, CreatedAt = createdAt ?? DateTime.UtcNow
+            ToStatus = toStatus, Submission = submission, Review = review, CreatedAt = createdAt ?? DateTime.UtcNow,
+            ReopeningDetail = reopeningReason is null ? null : new TaskReopeningDetail { Reason = reopeningReason }
         };
         await _unitOfWork.GetRepository<TaskActivity>().AddAsync(activity);
         return activity;
