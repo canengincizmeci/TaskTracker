@@ -65,12 +65,13 @@ public class PostgreSqlSubTaskPlanningHistoryTests
             Priority = TaskPriority.Medium, DueDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(5)),
             CreatedAt = DateTime.UtcNow.AddDays(-10)
         };
-        context.SubTaskActivities.Add(new SubTaskActivity
-        {
-            SubTask = legacy, TaskRequestId = 1, ActorUserId = 1, ActivityType = TaskActivityType.TaskCreated,
-            CreatedAt = legacy.CreatedAt
-        });
+        context.SubTasks.Add(legacy);
         await context.SaveChangesAsync();
+        // Seed the activity with columns available to the original schema.
+        await context.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO "SubTaskActivities" ("SubTaskId", "TaskRequestId", "ActorUserId", "ActivityType", "CreatedAt")
+            VALUES ({legacy.Id}, 1, 1, 'TaskCreated', {legacy.CreatedAt})
+            """);
         legacy.Priority = TaskPriority.Low;
         await context.SaveChangesAsync();
 
@@ -79,6 +80,7 @@ public class PostgreSqlSubTaskPlanningHistoryTests
         Assert.Empty(await context.SubTaskPlanningSnapshots.ToListAsync());
         Assert.Empty(await context.SubTaskPlanningRevisions.ToListAsync());
         Assert.Equal(1, await context.SubTaskActivities.CountAsync());
+        Assert.Null((await context.SubTaskActivities.SingleAsync()).AssignmentId);
         var service = TaskCollaborationTestServices.SubTasks(context);
         var observed = Data(await service.GetAsync(1, legacy.Id, 1));
         Assert.Equal(legacy.DueDate, observed.DueDate);

@@ -11,21 +11,30 @@ public record CreateSubTaskDto
     public DateOnly? DueDate { get; init; }
     public int UtcOffsetMinutes { get; init; }
     public int? AssigneeUserId { get; init; }
+    public IReadOnlyList<int>? AssigneeUserIds { get; init; }
 }
 
 public sealed record UpdateSubTaskDto : CreateSubTaskDto
 {
+    [ExpectedVersion]
     public long Version { get; init; } = -1;
 }
 
 public record SubTaskCommandDto
 {
+    [ExpectedVersion]
     public long Version { get; init; } = -1;
+    public string? RemovalReason { get; init; }
 }
 
 public sealed record AssignSubTaskDto : SubTaskCommandDto
 {
     public int AssigneeUserId { get; init; }
+}
+
+public sealed record SetSubTaskAssignmentsDto : SubTaskCommandDto
+{
+    public required IReadOnlyList<int> UserIds { get; init; }
 }
 
 public sealed record CreateSubTaskSubmissionDto : SubTaskCommandDto
@@ -44,8 +53,12 @@ public sealed record SubTaskDto(int Id, int TaskRequestId, int CreatedByUserId, 
     int? CurrentSubmissionId)
 {
     public string? AssigneeUserName { get; init; }
+    public List<SubTaskParticipantDto> Participants { get; init; } = [];
     public SubTaskCapabilitiesDto? Capabilities { get; init; }
 }
+
+public sealed record SubTaskParticipantDto(int AssignmentId, int UserId, string UserName, TaskStatus Status,
+    int? LatestSubmissionId, bool NeedsRevision);
 
 public sealed record SubTaskCapabilitiesDto(bool CanEdit, bool CanDelete, bool CanAssign, bool CanStart,
     bool CanComplete, bool CanSubmit, bool CanReview, bool CanCancel, bool CanReopen);
@@ -58,6 +71,8 @@ public sealed record SubTaskSubmissionDto(int Id, int RevisionNumber, int Submit
 {
     public string? SubmittedByUserName { get; init; }
     public int DeliveryFileCount { get; init; }
+    public int? AssignmentId { get; init; }
+    public int? ParticipantRevision { get; init; }
 }
 
 public sealed record SubTaskReviewDto(int Id, int ReviewerUserId, TaskReviewDecision Decision, string? Feedback,

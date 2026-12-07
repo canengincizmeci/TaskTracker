@@ -125,7 +125,7 @@ public class SubTaskHardeningTests
         Assert.True(item.Capabilities!.CanReopen);
         item = Data(await service.ReopenAsync(1, item.Id, Version(item.Version), 1));
         recorded.Fail = true;
-        item = Data(await service.UnassignAsync(1, item.Id, Version(item.Version), 1));
+        item = Data(await service.UnassignAsync(1, item.Id, Version(item.Version) with { RemovalReason = "Work returned to owner" }, 1));
         Assert.Null(item.AssigneeUserId);
         Assert.Null((await context.SubTasks.AsNoTracking().SingleAsync()).AssigneeUserId);
         Assert.Equal([2, 1, 2, 1, 2, 2], recorded.Deliveries.Select(x => x.UserId));
@@ -139,7 +139,7 @@ public class SubTaskHardeningTests
         await context.SaveChangesAsync();
         item = Data(await service.AssignAsync(1, item.Id, new() { Version = item.Version, AssigneeUserId = 2 }, 1));
         var deliveries = recorded.Deliveries.Count;
-        item = Data(await service.AssignAsync(1, item.Id, new() { Version = item.Version, AssigneeUserId = 3 }, 1));
+        item = Data(await service.AssignAsync(1, item.Id, new() { Version = item.Version, AssigneeUserId = 3, RemovalReason = "Responsibility reassigned" }, 1));
         Assert.Equal(3, item.AssigneeUserId);
         Assert.Equal([(2, "Subtask unassigned"), (3, "Subtask assigned")],
             recorded.Deliveries.Skip(deliveries).Select(x => (x.UserId, x.Title)));

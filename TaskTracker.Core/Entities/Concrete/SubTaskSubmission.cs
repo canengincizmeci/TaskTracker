@@ -10,6 +10,9 @@ public class SubTaskSubmission : IEntity
     // The subtask's composite foreign key also fixes the authorization scope of its evidence.
     public int TaskRequestId { get; init; }
     public int SubmittedByUserId { get; init; }
+    public int? AssignmentId { get; init; }
+    public SubTaskAssignment? Assignment { get; init; }
+    public int? ParticipantRevision { get; init; }
     public int RevisionNumber { get; init; }
     public required string Content { get; init; }
     public Guid? ClientRequestId { get; init; }

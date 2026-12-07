@@ -66,6 +66,66 @@ public class SubTaskWorkflowTests
     }
 
     [Fact]
+    public async Task Legacy_assignment_mutations_require_auditable_removal_reason()
+    {
+        using var database = new TestDatabase();
+        await using var context = database.CreateContext();
+        await SeedPersonalAsync(context);
+        var service = TaskCollaborationTestServices.SubTasks(context);
+        var child = await StartDelegatedAsync(service, 2, "Protected obligation");
+        var period = Assert.Single(child.Participants).AssignmentId;
+
+        Assert.False((await service.AssignAsync(1, child.Id, new() { Version = child.Version, AssigneeUserId = 3 }, 1)).Success);
+        Assert.False((await service.UnassignAsync(1, child.Id, Version(child.Version), 1)).Success);
+        Assert.Null((await context.SubTaskAssignments.SingleAsync()).RemovedAtUtc);
+        Assert.Equal(child.Version, (await context.SubTasks.SingleAsync()).Version);
+
+        var updated = Data(await service.UnassignAsync(1, child.Id,
+            Version(child.Version) with { RemovalReason = "  Scope changed  " }, 1));
+        Assert.Empty(updated.Participants);
+        var historical = await context.SubTaskAssignments.SingleAsync();
+        Assert.Equal(period, historical.Id);
+        Assert.Equal("Scope changed", historical.RemovalReason);
+        Assert.Equal(TaskStatus.Pending, updated.Status);
+    }
+
+    [Fact]
+    public async Task Two_participants_submit_and_receive_independent_reviews_before_completion()
+    {
+        using var database = new TestDatabase();
+        await using var context = database.CreateContext();
+        await SeedPersonalAsync(context);
+        var service = TaskCollaborationTestServices.SubTasks(context);
+        var child = Data(await service.CreateAsync(1, Details() with { AssigneeUserIds = [2, 3] }, 1));
+        Assert.Null(child.AssigneeUserId);
+        Assert.Equal([2, 3], child.Participants.Select(p => p.UserId));
+        child = Data(await service.StartAsync(1, child.Id, Version(child.Version), 2));
+        child = Data(await service.SubmitAsync(1, child.Id, new() { Version = child.Version, Content = "A1" }, 2));
+        var first = child.Participants.Single(p => p.UserId == 2).LatestSubmissionId!.Value;
+        child = Data(await service.StartAsync(1, child.Id, Version(child.Version), 3));
+        child = Data(await service.SubmitAsync(1, child.Id, new() { Version = child.Version, Content = "B1" }, 3));
+        var second = child.Participants.Single(p => p.UserId == 3).LatestSubmissionId!.Value;
+        Assert.Null(child.CurrentSubmissionId);
+        Assert.Equal(TaskStatus.InReview, child.Status);
+        child = Data(await service.ReviewAsync(1, child.Id, first, Review(child.Version), 1));
+        Assert.Equal(TaskStatus.InReview, child.Status);
+        child = Data(await service.ReviewAsync(1, child.Id, second,
+            Review(child.Version, TaskReviewDecision.ChangesRequested, "Clarify B"), 1));
+        Assert.Equal(TaskStatus.InProgress, child.Status);
+        Assert.Equal(TaskStatus.Completed, child.Participants.Single(p => p.UserId == 2).Status);
+        Assert.True(child.Participants.Single(p => p.UserId == 3).NeedsRevision);
+        Assert.False((await service.CompleteAsync(1, child.Id, Version(child.Version), 1)).Success);
+        child = Data(await service.SubmitAsync(1, child.Id, new() { Version = child.Version, Content = "B2" }, 3));
+        var revised = child.CurrentSubmissionId!.Value;
+        Assert.False((await service.ReviewAsync(1, child.Id, second, Review(child.Version), 1)).Success);
+        child = Data(await service.ReviewAsync(1, child.Id, revised, Review(child.Version), 1));
+        Assert.Equal(TaskStatus.Completed, child.Status);
+        var history = Data(await service.GetSubmissionHistoryAsync(1, child.Id, 1));
+        Assert.Equal([2, 1, 1], history.Select(s => s.ParticipantRevision));
+        Assert.Equal([revised, second, first], history.Select(s => s.Id));
+    }
+
+    [Fact]
     public async Task Siblings_run_independently_with_their_own_assignees_revisions_and_reviews()
     {
         using var database = new TestDatabase();
@@ -210,7 +270,7 @@ public class SubTaskWorkflowTests
         var firstId = subTask.CurrentSubmissionId!.Value;
         subTask = Data(await service.ReviewAsync(1, subTask.Id, firstId,
             Review(subTask.Version, TaskReviewDecision.ChangesRequested, "Try again"), 1));
-        subTask = Data(await service.AssignAsync(1, subTask.Id, new() { Version = subTask.Version, AssigneeUserId = 3 }, 1));
+        subTask = Data(await service.AssignAsync(1, subTask.Id, new() { Version = subTask.Version, AssigneeUserId = 3, RemovalReason = "Responsibility reassigned" }, 1));
         Assert.Equal(TaskStatus.Pending, subTask.Status);
         var reset = Assert.Single(Data(await service.GetActivityHistoryAsync(1, subTask.Id, 1)),
             x => x.ActivityType == TaskActivityType.ResponsibilityReset);

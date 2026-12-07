@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
+using System.Text.Json;
 using TaskTracker.Core.Entities.Concrete;
 using TaskTracker.Core.Utilities.Enums;
 
@@ -7,6 +8,73 @@ namespace TaskTracker.Tests;
 
 public class PostgreSqlSubTaskPersistenceTests
 {
+    [PostgreSqlFact]
+    public async Task Assignment_activity_identifies_the_exact_period_and_records_review_exit_on_removal()
+    {
+        await using var database = await PostgreSqlTestDatabase.CreateAsync();
+        await using var context = database.CreateContext();
+        await SubTaskWorkflowTests.SeedPersonalAsync(context);
+        var service = TaskCollaborationTestServices.SubTasks(context);
+        var child = await SubTaskWorkflowTests.StartDelegatedAsync(service, 2, "Activity source");
+        var oldPeriod = Assert.Single(child.Participants).AssignmentId;
+        child = SubTaskWorkflowTests.Data(await service.SubmitAsync(1, child.Id,
+            new() { Version = child.Version, Content = "Synthetic work" }, 2));
+        var submitted = child.CurrentSubmissionId;
+        child = SubTaskWorkflowTests.Data(await service.SetAssignmentsAsync(1, child.Id,
+            new() { Version = child.Version, UserIds = [], RemovalReason = "Scope changed" }, 1));
+        child = SubTaskWorkflowTests.Data(await service.SetAssignmentsAsync(1, child.Id,
+            new() { Version = child.Version, UserIds = [2] }, 1));
+        var newPeriod = Assert.Single(child.Participants).AssignmentId;
+        Assert.NotEqual(oldPeriod, newPeriod);
+
+        var records = await context.SubTaskActivities.AsNoTracking().OrderBy(a => a.Id).ToListAsync();
+        Assert.Equal(oldPeriod, Assert.Single(records, a => a.ActivityType == TaskActivityType.WorkStarted).AssignmentId);
+        Assert.Equal(oldPeriod, (await context.SubTaskSubmissions.SingleAsync(s => s.Id == submitted)).AssignmentId);
+        var removal = Assert.Single(records, a => a.ActivityType == TaskActivityType.UserUnassigned);
+        Assert.Equal(oldPeriod, removal.AssignmentId);
+        Assert.Equal(TaskTracker.Core.Utilities.Enums.TaskStatus.InReview, removal.FromStatus);
+        Assert.Equal(TaskTracker.Core.Utilities.Enums.TaskStatus.Pending, removal.ToStatus);
+        Assert.Equal([oldPeriod, newPeriod], records.Where(a => a.ActivityType == TaskActivityType.UserAssigned).Select(a => a.AssignmentId));
+        var events = await context.AnalyticsOutboxMessages.Where(e => e.AggregateType == "subtask" &&
+            e.AggregateId == child.Id && e.EventType == "subtask.activity.UserUnassigned").ToListAsync();
+        var entry = Assert.Single(events);
+        using var payload = JsonDocument.Parse(entry.Payload);
+        Assert.Equal(removal.Id, payload.RootElement.GetProperty("activityId").GetInt32());
+        Assert.Equal("InReview", payload.RootElement.GetProperty("fromStatus").GetString());
+        Assert.Equal("Pending", payload.RootElement.GetProperty("toStatus").GetString());
+        Assert.DoesNotContain("Scope changed", entry.Payload);
+        Assert.Equal(oldPeriod, payload.RootElement.GetProperty("assignmentId").GetInt32());
+    }
+
+    [PostgreSqlFact]
+    public async Task Upgrade_backfills_current_review_and_keeps_other_authors_unlinked()
+    {
+        await using var database = await PostgreSqlTestDatabase.CreateAsync("20261204134251_SeparateTaskReopeningDetails");
+        await using var context = database.CreateContext();
+        await context.Database.ExecuteSqlRawAsync("""
+            INSERT INTO "TaskRequests" ("Id","Title","Description","Category","Priority","Status","Visibility","OwnerId","SharedCount")
+            VALUES (1,'Parent','Parent','Tests','Medium','Pending',0,1,0);
+            INSERT INTO "SubTasks" ("Id","TaskRequestId","CreatedByUserId","AssigneeUserId","Title","Description","Status","Priority")
+            VALUES (1,1,1,2,'Child','Child','InReview','Medium');
+            INSERT INTO "SubTaskSubmissions" ("Id","TaskRequestId","SubTaskId","SubmittedByUserId","RevisionNumber","Content")
+            VALUES (10,1,1,3,1,'Earlier evidence'), (11,1,1,2,2,'Current evidence');
+            INSERT INTO "SubTaskSubmissionReviews" ("SubTaskSubmissionId","ReviewerUserId","Decision")
+            VALUES (10,1,'Approved');
+            """);
+
+        await context.Database.MigrateAsync();
+
+        var assignment = await context.SubTaskAssignments.SingleAsync();
+        Assert.Equal(2, assignment.UserId);
+        Assert.Null(assignment.AssignedAtUtc);
+        Assert.Null(assignment.AssignedByUserId);
+        var submissions = await context.SubTaskSubmissions.OrderBy(x => x.Id).ToListAsync();
+        Assert.Null(submissions[0].AssignmentId);
+        Assert.Equal(assignment.Id, submissions[1].AssignmentId);
+        Assert.Equal(1, submissions[1].ParticipantRevision);
+        Assert.Equal(10, (await context.SubTaskSubmissionReviews.SingleAsync()).SubTaskSubmissionId);
+    }
+
     [PostgreSqlFact]
     public async Task Upgrade_preserves_existing_parent_submission_and_attachment()
     {

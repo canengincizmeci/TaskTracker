@@ -13,6 +13,7 @@ public interface ISubTaskService
     Task<IResult> DeleteAsync(int taskId, int subTaskId, SubTaskCommandDto dto, int userId);
     Task<IDataResult<SubTaskDto>> AssignAsync(int taskId, int subTaskId, AssignSubTaskDto dto, int userId);
     Task<IDataResult<SubTaskDto>> UnassignAsync(int taskId, int subTaskId, SubTaskCommandDto dto, int userId);
+    Task<IDataResult<SubTaskDto>> SetAssignmentsAsync(int taskId, int subTaskId, SetSubTaskAssignmentsDto dto, int userId);
     Task<IDataResult<SubTaskDto>> StartAsync(int taskId, int subTaskId, SubTaskCommandDto dto, int userId);
     Task<IDataResult<SubTaskDto>> CompleteAsync(int taskId, int subTaskId, SubTaskCommandDto dto, int userId);
     Task<IDataResult<SubTaskDto>> CancelAsync(int taskId, int subTaskId, SubTaskCommandDto dto, int userId);
@@ -22,4 +23,8 @@ public interface ISubTaskService
         int userId);
     Task<IDataResult<List<SubTaskSubmissionDto>>> GetSubmissionHistoryAsync(int taskId, int subTaskId, int userId);
     Task<IDataResult<List<SubTaskActivityDto>>> GetActivityHistoryAsync(int taskId, int subTaskId, int userId);
+    Task<IDataResult<SubTaskParticipationConsentDto>> GetParticipationConsentAsync(int taskId, int subTaskId,
+        int userId, int? assignmentId = null);
+    Task<IDataResult<SubTaskParticipationConsentDto>> UpdateParticipationConsentAsync(int taskId, int subTaskId,
+        UpdateSubTaskParticipationConsentDto dto, int userId);
 }

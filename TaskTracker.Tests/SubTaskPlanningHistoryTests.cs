@@ -99,7 +99,7 @@ public class SubTaskPlanningHistoryTests
         Assert.Equal(2, await context.SubTaskActivities.CountAsync());
 
         var started = Data(await service.StartAsync(1, created.Id, Version(created.Version), 2));
-        var unassigned = Data(await service.UnassignAsync(1, created.Id, Version(started.Version), 1));
+        var unassigned = Data(await service.UnassignAsync(1, created.Id, Version(started.Version) with { RemovalReason = "Work returned to owner" }, 1));
         var revision = await context.SubTaskPlanningRevisions.AsNoTracking().SingleAsync();
         Assert.Equal(started.Version + 1, unassigned.Version);
         Assert.Equal(unassigned.Version, revision.SubTaskVersion);

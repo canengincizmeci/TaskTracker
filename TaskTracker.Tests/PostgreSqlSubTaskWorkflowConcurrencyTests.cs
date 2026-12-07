@@ -4,6 +4,7 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using TaskTracker.Core.Entities.Concrete;
 using TaskTracker.Core.Utilities.Enums;
 using TaskTracker.Core.Utilities.Results;
+using TaskTracker.Entities.DTOs;
 using static TaskTracker.Tests.SubTaskWorkflowTests;
 using TaskStatus = TaskTracker.Core.Utilities.Enums.TaskStatus;
 
@@ -11,6 +12,51 @@ namespace TaskTracker.Tests;
 
 public class PostgreSqlSubTaskWorkflowConcurrencyTests
 {
+    [PostgreSqlFact]
+    public async Task Concurrent_different_participants_conflict_then_keep_both_first_revisions_and_review_rows()
+    {
+        await using var database = await PostgreSqlTestDatabase.CreateAsync();
+        int id;
+        long expectedVersion;
+        await using (var seed = database.CreateContext())
+        {
+            await SeedPersonalAsync(seed);
+            var tasks = TaskCollaborationTestServices.SubTasks(seed);
+            var child = Data(await tasks.CreateAsync(1, Details() with { AssigneeUserIds = [2, 3] }, 1));
+            child = Data(await tasks.StartAsync(1, child.Id, Version(child.Version), 2));
+            child = Data(await tasks.StartAsync(1, child.Id, Version(child.Version), 3));
+            (id, expectedVersion) = (child.Id, child.Version);
+        }
+
+        var barrier = new SaveBarrierInterceptor("""ORDER BY s."RevisionNumber" DESC""");
+        await using var first = database.CreateContext(barrier);
+        await using var second = database.CreateContext(barrier);
+        var submissions = await Task.WhenAll(
+            TaskCollaborationTestServices.SubTasks(first).SubmitAsync(1, id, new() { Version = expectedVersion, Content = "A" }, 2),
+            TaskCollaborationTestServices.SubTasks(second).SubmitAsync(1, id, new() { Version = expectedVersion, Content = "B" }, 3));
+        var winning = Data(Assert.Single(submissions, x => x.Success));
+        Assert.IsAssignableFrom<IConflictResult>(Assert.Single(submissions, x => !x.Success));
+        Assert.Equal(expectedVersion + 1, winning.Version);
+
+        await using var verify = database.CreateContext();
+        var tasksAfterRace = TaskCollaborationTestServices.SubTasks(verify);
+        var other = submissions[0].Success ? 3 : 2;
+        var both = Data(await tasksAfterRace.SubmitAsync(1, id, new() { Version = winning.Version, Content = "Retry" }, other));
+        Assert.Equal(2, both.Participants.Count(x => x.Status == TaskStatus.InReview));
+        Assert.Equal([1, 1], await verify.SubTaskSubmissions.OrderBy(x => x.Id).Select(x => x.ParticipantRevision).ToListAsync());
+        Assert.Equal(2, await verify.SubTaskActivities.CountAsync(x => x.ActivityType == TaskActivityType.SubmissionCreated));
+        var dashboard = TaskCollaborationTestServices.WorkDashboard(verify, 1);
+        var summary = Data(await dashboard.GetSummaryAsync());
+        Assert.Equal(2, summary.AwaitingMyReviewCount);
+        var review = Data(await dashboard.GetTasksAsync(new()
+        {
+            Scope = WorkTaskScope.Owned, Sort = WorkTaskSort.ReviewAge, Status = TaskStatus.InReview
+        }));
+        var pending = review.Items.Where(x => x.SubTaskId == id).ToList();
+        Assert.Equal(2, pending.Count);
+        Assert.Equal(2, pending.Select(x => x.LatestSubmissionId).Distinct().Count());
+    }
+
     [PostgreSqlFact]
     public async Task Concurrent_submissions_and_reviews_each_commit_exactly_one_transition_and_audit_record()
     {

@@ -1,3 +1,4 @@
+using TaskTracker.API.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using TaskTracker.Bussiness.Abstract;
@@ -53,6 +54,10 @@ public class SubTaskController(ISubTaskService subTasks, ICurrentUserService cur
     public async Task<IActionResult> Unassign(int taskId, int subTaskId, SubTaskCommandDto dto) =>
         Respond(await subTasks.UnassignAsync(taskId, subTaskId, dto, currentUser.UserId));
 
+    [HttpPut("{subTaskId:int}/assignments")]
+    public async Task<IActionResult> SetAssignments(int taskId, int subTaskId, SetSubTaskAssignmentsDto dto) =>
+        Respond(await subTasks.SetAssignmentsAsync(taskId, subTaskId, dto, currentUser.UserId));
+
     [HttpPost("{subTaskId:int}/start")]
     public async Task<IActionResult> Start(int taskId, int subTaskId, SubTaskCommandDto dto) =>
         Respond(await subTasks.StartAsync(taskId, subTaskId, dto, currentUser.UserId));
@@ -85,11 +90,21 @@ public class SubTaskController(ISubTaskService subTasks, ICurrentUserService cur
     public async Task<IActionResult> Activity(int taskId, int subTaskId) =>
         Respond(await subTasks.GetActivityHistoryAsync(taskId, subTaskId, currentUser.UserId));
 
+    [HttpGet("{subTaskId:int}/participation-consent")]
+    public async Task<IActionResult> GetParticipationConsent(int taskId, int subTaskId, [FromQuery] int? assignmentId = null) =>
+        Respond(await subTasks.GetParticipationConsentAsync(taskId, subTaskId, currentUser.UserId, assignmentId));
+
+    [HttpPut("{subTaskId:int}/participation-consent")]
+    public async Task<IActionResult> UpdateParticipationConsent(int taskId, int subTaskId,
+        UpdateSubTaskParticipationConsentDto dto) =>
+        Respond(await subTasks.UpdateParticipationConsentAsync(taskId, subTaskId, dto, currentUser.UserId));
+
     private IActionResult Respond<T>(IDataResult<T> result) => result.Success ? Ok(result.Data) : Failure(result);
 
     private IActionResult Failure(ServiceResult result) => result switch
     {
-        IConflictResult => Conflict(new { code = "conflict", message = result.Message }),
+        IInputValidationResult validation => ValidationResponse.BadRequest(HttpContext, validation.Failures),
+        IConflictResult => Conflict(new { code = "conflict", message = ApiMessageLocalization.Text(result.Message) }),
         _ when result.Message == Messages.DataNotFound => NotFound(result.Message),
         _ when result.Message == Messages.AuthorizationDenied => StatusCode(403, result.Message),
         _ => BadRequest(result.Message)

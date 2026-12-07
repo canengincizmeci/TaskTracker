@@ -10,6 +10,7 @@ public class TaskPlanningSnapshot : IEntity
 {
     public const string CurrentSchemaVersion = "1.0";
     public const int MaxSchemaVersionLength = 20;
+    public static readonly DateOnly LastRepresentableDueDate = new(9999, 12, 30);
 
     public int Id { get; init; }
     public int TaskRequestId { get; init; }
