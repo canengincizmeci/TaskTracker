@@ -40,6 +40,9 @@ public class SubTaskActivityConfiguration : IEntityTypeConfiguration<SubTaskActi
             .HasPrincipalKey(x => new { x.Id, x.TaskRequestId }).OnDelete(DeleteBehavior.Restrict);
         builder.HasOne(x => x.ActorUser).WithMany().HasForeignKey(x => x.ActorUserId).OnDelete(DeleteBehavior.Restrict);
         builder.HasOne(x => x.TargetUser).WithMany().HasForeignKey(x => x.TargetUserId).OnDelete(DeleteBehavior.Restrict);
+        builder.HasOne(x => x.Assignment).WithMany()
+            .HasForeignKey(x => new { x.AssignmentId, x.SubTaskId })
+            .HasPrincipalKey(x => new { x.Id, x.SubTaskId }).OnDelete(DeleteBehavior.Restrict);
         builder.HasOne(x => x.Submission).WithMany()
             .HasForeignKey(x => new { x.SubmissionId, x.SubTaskId })
             .HasPrincipalKey(x => new { x.Id, x.SubTaskId }).OnDelete(DeleteBehavior.Restrict);

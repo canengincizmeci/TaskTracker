@@ -31,6 +31,15 @@ public class EfSubTaskDal(TaskTrackerDbContext context) : ISubTaskDal
         SELECT "Id" FROM "SubTasks" WHERE "TaskRequestId" = {taskId} AND "Id" = {subTaskId} FOR NO KEY UPDATE
         """, ct);
 
+    public Task<bool> HasWorkingAccessEpochSchemaAsync(CancellationToken ct = default) =>
+        context.Database.IsNpgsql()
+            ? context.Database.SqlQueryRaw<bool>(
+                "SELECT to_regclass('public.\"TaskWorkingAccessEpochs\"') IS NOT NULL AS \"Value\"").SingleAsync(ct)
+            : Task.FromResult(true);
+
+    public void TouchSubTask(SubTask subTask) =>
+        context.Entry(subTask).Property(x => x.Version).IsModified = true;
+
     private Task LockAsync(FormattableString sql, CancellationToken ct)
     {
         if (context.Database.CurrentTransaction is null)
@@ -50,7 +59,7 @@ public class EfSubTaskDal(TaskTrackerDbContext context) : ISubTaskDal
         (x.Status == TaskStatus.Pending || x.Status == TaskStatus.InProgress || x.Status == TaskStatus.InReview));
 
     public Task<SubTask?> GetActiveAsync(int taskId, int subTaskId, CancellationToken ct = default) =>
-        Active(taskId).SingleOrDefaultAsync(x => x.Id == subTaskId, ct);
+        Active(taskId).Include(x => x.Assignments).SingleOrDefaultAsync(x => x.Id == subTaskId, ct);
 
     public Task<bool> HasActiveAsync(int taskId, int subTaskId, CancellationToken ct = default) =>
         Active(taskId).AnyAsync(x => x.Id == subTaskId, ct);
@@ -61,10 +70,19 @@ public class EfSubTaskDal(TaskTrackerDbContext context) : ISubTaskDal
         let unlocked = parent.Status == TaskStatus.Pending || parent.Status == TaskStatus.InProgress
         let owner = unlocked && parent.OwnerId == userId
         let editable = x.Status == TaskStatus.Pending || x.Status == TaskStatus.InProgress
+        let tracked = x.Assignments.Any()
+        let active = x.Assignments.Where(a => a.RemovedAtUtc == null)
+        let assigned = active.Any(a => a.UserId == userId)
+        let pending = active.Where(a => x.Status == TaskStatus.InReview && a.Status == TaskStatus.InReview &&
+            a.UserId != parent.OwnerId && (parent.WorkspaceId == null
+                ? parent.TaskShares.Any(s => s.SharedWithUserId == a.UserId &&
+                    s.Permission >= TaskPermission.Edit && s.Permission <= TaskPermission.Manage)
+                : parent.Workspace!.Members.Any(m => m.UserId == a.UserId && m.IsActive)))
         let delegated = x.AssigneeUserId != null && x.AssigneeUserId != parent.OwnerId
         let latestId = context.SubTaskSubmissions.Where(s => s.SubTaskId == x.Id && s.TaskRequestId == x.TaskRequestId)
             .OrderByDescending(s => s.RevisionNumber).Select(s => (int?)s.Id).FirstOrDefault()
-        let eligible = unlocked && editable && (x.AssigneeUserId ?? parent.OwnerId) == userId &&
+        let eligible = unlocked && (editable || x.Status == TaskStatus.InReview) &&
+            (tracked ? assigned || !active.Any() && parent.OwnerId == userId : (x.AssigneeUserId ?? parent.OwnerId) == userId) &&
             (parent.WorkspaceId == null ? parent.OwnerId == userId || parent.TaskShares.Any(s =>
                 s.SharedWithUserId == userId && s.Permission >= TaskPermission.Edit && s.Permission <= TaskPermission.Manage)
                 : parent.Workspace!.Members.Any(m => m.UserId == userId && m.IsActive))
@@ -74,14 +92,29 @@ public class EfSubTaskDal(TaskTrackerDbContext context) : ISubTaskDal
                 : parent.Workspace!.Members.Any(m => m.UserId == x.AssigneeUserId && m.IsActive)) &&
             latestId != null && context.SubTaskSubmissions.Any(s => s.Id == latestId && s.SubmittedByUserId == x.AssigneeUserId &&
                 !context.SubTaskSubmissionReviews.Any(r => r.SubTaskSubmissionId == s.Id))
+        let solePending = pending.Count() == 1 ? pending.Select(a => (int?)a.Id).FirstOrDefault() : null
         select new SubTaskDto(x.Id, x.TaskRequestId, x.CreatedByUserId, x.AssigneeUserId,
             x.Version, x.Title, x.Description, x.Priority, x.Status, x.DueDate, x.CreatedAt,
-            x.Status == TaskStatus.InReview ? latestId : null)
+            tracked ? context.SubTaskSubmissions.Where(s => solePending != null && s.AssignmentId == solePending)
+                .OrderByDescending(s => s.ParticipantRevision).Select(s => (int?)s.Id).FirstOrDefault()
+                : x.Status == TaskStatus.InReview ? latestId : null)
         {
             AssigneeUserName = x.Assignee == null ? null : x.Assignee.UserName,
-            Capabilities = new SubTaskCapabilitiesDto(owner && editable, owner, owner && editable,
-                eligible && x.Status == TaskStatus.Pending, owner && editable && !delegated,
-                eligible && delegated && x.Status == TaskStatus.InProgress, reviewable,
+            Participants = active.OrderBy(a => a.UserId).Select(a => new SubTaskParticipantDto(
+                a.Id, a.UserId, a.User.UserName, a.Status,
+                context.SubTaskSubmissions.Where(s => s.AssignmentId == a.Id).OrderByDescending(s => s.ParticipantRevision)
+                    .Select(s => (int?)s.Id).FirstOrDefault(),
+                context.SubTaskSubmissions.Where(s => s.AssignmentId == a.Id).OrderByDescending(s => s.ParticipantRevision)
+                    .Select(s => context.SubTaskSubmissionReviews.Any(r => r.SubTaskSubmissionId == s.Id &&
+                        r.Decision == TaskReviewDecision.ChangesRequested)).FirstOrDefault())).ToList(),
+            Capabilities = new SubTaskCapabilitiesDto(owner && editable, owner,
+                owner && (editable || tracked && x.Status == TaskStatus.InReview),
+                eligible && (tracked && assigned
+                    ? active.Any(a => a.UserId == userId && a.Status == TaskStatus.Pending)
+                    : x.Status == TaskStatus.Pending),
+                owner && editable && (tracked ? !active.Any(a => a.UserId != parent.OwnerId && a.Status != TaskStatus.Completed) : !delegated),
+                eligible && (tracked ? parent.OwnerId != userId && active.Any(a => a.UserId == userId && a.Status == TaskStatus.InProgress)
+                    : delegated && x.Status == TaskStatus.InProgress), tracked ? owner && pending.Any() : reviewable,
                 owner && (editable || x.Status == TaskStatus.InReview),
                 owner && (x.Status == TaskStatus.Completed || x.Status == TaskStatus.Cancelled))
         };
@@ -106,13 +139,14 @@ public class EfSubTaskDal(TaskTrackerDbContext context) : ISubTaskDal
     public Task<bool> HasOpenAsync(int taskId) => Open().AnyAsync(x => x.TaskRequestId == taskId);
 
     private IQueryable<SubTask> OpenAssignments(int userId) => Open()
-        .Where(x => x.AssigneeUserId == userId && x.TaskRequest.Activity).OrderBy(x => x.Id);
+        .Where(x => (x.Assignments.Any(a => a.UserId == userId && a.RemovedAtUtc == null) ||
+            !x.Assignments.Any() && x.AssigneeUserId == userId) && x.TaskRequest.Activity).OrderBy(x => x.Id);
 
     public Task<List<SubTask>> GetOpenTaskAssignmentsAsync(int taskId, int userId) =>
-        OpenAssignments(userId).Where(x => x.TaskRequestId == taskId).ToListAsync();
+        OpenAssignments(userId).Where(x => x.TaskRequestId == taskId).Include(x => x.Assignments).ToListAsync();
 
     public Task<List<SubTask>> GetOpenWorkspaceAssignmentsAsync(int workspaceId, int userId) =>
-        OpenAssignments(userId).Where(x => x.TaskRequest.WorkspaceId == workspaceId).ToListAsync();
+        OpenAssignments(userId).Where(x => x.TaskRequest.WorkspaceId == workspaceId).Include(x => x.Assignments).ToListAsync();
 
     private IQueryable<SubTaskSubmission> Submissions(int taskId, int subTaskId) =>
         context.SubTaskSubmissions.Where(x => x.TaskRequestId == taskId && x.SubTaskId == subTaskId)
@@ -120,6 +154,10 @@ public class EfSubTaskDal(TaskTrackerDbContext context) : ISubTaskDal
 
     public Task<SubTaskSubmission?> GetLatestSubmissionAsync(int taskId, int subTaskId) =>
         Submissions(taskId, subTaskId).FirstOrDefaultAsync();
+
+    public Task<SubTaskSubmission?> GetAssignmentSubmissionAsync(int assignmentId) =>
+        context.SubTaskSubmissions.Where(x => x.AssignmentId == assignmentId)
+            .OrderByDescending(x => x.ParticipantRevision).FirstOrDefaultAsync();
 
     public Task<List<SubTaskSubmissionDto>> GetSubmissionsAsync(int taskId, int subTaskId, CancellationToken ct = default) =>
         (from submission in Submissions(taskId, subTaskId)
@@ -132,7 +170,8 @@ public class EfSubTaskDal(TaskTrackerDbContext context) : ISubTaskDal
                  { ReviewerUserName = review.ReviewerUser.UserName })
          {
              SubmittedByUserName = submission.SubmittedByUser.UserName,
-             DeliveryFileCount = submission.DeliveryFileCount
+             DeliveryFileCount = submission.DeliveryFileCount, AssignmentId = submission.AssignmentId,
+             ParticipantRevision = submission.ParticipantRevision
          })
         .ToListAsync(ct);
 

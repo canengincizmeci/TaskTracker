@@ -22,6 +22,7 @@ public class SubTaskActivity : IEntity
     public TaskActivityType ActivityType { get; init; }
     public DateTime CreatedAt { get; init; } = DateTime.UtcNow;
     public int? TargetUserId { get; init; }
+    public int? AssignmentId { get; init; }
     public int? SubmissionId { get; init; }
     public int? ReviewId { get; init; }
     public TaskStatus? FromStatus { get; init; }
@@ -30,6 +31,7 @@ public class SubTaskActivity : IEntity
     public SubTask SubTask { get; init; } = null!;
     public User ActorUser { get; init; } = null!;
     public User? TargetUser { get; init; }
+    public SubTaskAssignment? Assignment { get; init; }
     public SubTaskSubmission? Submission { get; init; }
     public SubTaskSubmissionReview? Review { get; init; }
 }

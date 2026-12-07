@@ -26,4 +26,28 @@ public class SubTask : IEntity
     public User CreatedByUser { get; init; } = null!;
     public User? Assignee { get; set; }
     public User? DeletedByUser { get; set; }
+    public ICollection<SubTaskAssignment> Assignments { get; } = new List<SubTaskAssignment>();
+
+    public SubTaskAssignment? ActiveAssignment(int userId) =>
+        Assignments.SingleOrDefault(x => x.UserId == userId && x.RemovedAtUtc == null);
+
+    public bool AssignmentHasMultipleActiveUsers() => Assignments.Count(x => x.RemovedAtUtc == null) > 1;
+
+    public bool HasPendingReviewFrom(int userId) => Status == TaskStatus.InReview &&
+        (Assignments.Count == 0 ? AssigneeUserId == userId : ActiveAssignment(userId)?.Status == TaskStatus.InReview);
+
+    public bool CanSubmitWork(int userId) => Assignments.Count == 0
+        ? AssigneeUserId == userId && Status == TaskStatus.InProgress
+        : ActiveAssignment(userId)?.Status == TaskStatus.InProgress &&
+          Status is TaskStatus.InProgress or TaskStatus.InReview;
+
+    public void ChangeParticipantStatus(SubTaskAssignment assignment, TaskStatus status)
+    {
+        assignment.Status = status;
+        var active = Assignments.Where(x => x.RemovedAtUtc == null).ToArray();
+        Status = active.Length > 0 && active.All(x => x.Status == TaskStatus.Completed) ? TaskStatus.Completed
+            : active.Any(x => x.Status == TaskStatus.InReview) ? TaskStatus.InReview
+            : active.Any(x => x.Status != TaskStatus.Pending) ? TaskStatus.InProgress
+            : TaskStatus.Pending;
+    }
 }

@@ -10,6 +10,8 @@ public interface ISubTaskDal
     Task LockWorkspaceForMemberRemovalAsync(int workspaceId, CancellationToken ct = default);
     Task LockSubTaskForReadAsync(int taskId, int subTaskId, CancellationToken ct = default);
     Task LockSubTaskForWriteAsync(int taskId, int subTaskId, CancellationToken ct = default);
+    Task<bool> HasWorkingAccessEpochSchemaAsync(CancellationToken ct = default);
+    void TouchSubTask(SubTask subTask);
     Task<TaskRequest?> GetActiveParentAsync(int taskId, CancellationToken ct = default);
     Task<SubTask?> GetActiveAsync(int taskId, int subTaskId, CancellationToken ct = default);
     Task<bool> HasActiveAsync(int taskId, int subTaskId, CancellationToken ct = default);
@@ -20,6 +22,7 @@ public interface ISubTaskDal
     Task<List<SubTask>> GetOpenTaskAssignmentsAsync(int taskId, int userId);
     Task<List<SubTask>> GetOpenWorkspaceAssignmentsAsync(int workspaceId, int userId);
     Task<SubTaskSubmission?> GetLatestSubmissionAsync(int taskId, int subTaskId);
+    Task<SubTaskSubmission?> GetAssignmentSubmissionAsync(int assignmentId);
     Task<List<SubTaskSubmissionDto>> GetSubmissionsAsync(int taskId, int subTaskId, CancellationToken ct = default);
     Task<List<SubTaskActivityDto>> GetActivitiesAsync(int taskId, int subTaskId, CancellationToken ct = default);
 }
