@@ -339,19 +339,6 @@ Before rollout, provision real secrets outside the repository, configure TLS and
 
 The production template is a configuration example, not a ready-to-deploy secret file. CI success is not a substitute for these production checks.
 
-## Roadmap
-
-- [x] Collaborative work management and participant-level subtask execution
-- [x] Asynchronous messaging and real-time notifications
-- [x] Consent-aware ML dataset engineering and lineage
-- [x] Independent Product Analytics pipeline and Admin dashboard
-- [x] Privacy Center, data export and bilingual interface
-- [x] Automated container and migration validation
-- [ ] Deploy the new containerized release and verify production behavior
-- [ ] Collect and assess eligible real-world workflow data
-- [ ] Build reproducible ML baselines and evaluate predictive performance
-- [ ] Explore predictive process monitoring and AI-assisted work management after data validation
-
 ## Author
 
 **Can Engin Çizmeci**  
