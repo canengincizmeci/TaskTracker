@@ -3,7 +3,7 @@
   --landing-muted: var(--color-text-muted);
   --landing-line: var(--color-border-strong);
   --landing-accent: var(--color-primary);
-  min-width: 320px;
+  min-width: 0;
   overflow: hidden;
   background: var(--color-page);
   color: var(--color-text);

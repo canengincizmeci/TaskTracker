@@ -4,11 +4,18 @@
   grid-template-columns: var(--shell-sidebar-width) minmax(0, 1fr);
   background: var(--color-page);
   color: var(--color-text);
+  transition: grid-template-columns var(--transition-fast);
 }
 
+.app-shell--collapsed {
+  grid-template-columns: var(--shell-sidebar-collapsed-width) minmax(0, 1fr);
+}
+
+/* Desktop Sidebar */
 .app-shell__sidebar {
   position: sticky;
   top: 0;
+  z-index: var(--z-sidebar);
   height: 100svh;
   display: flex;
   flex-direction: column;
@@ -17,44 +24,91 @@
   border-right: 1px solid var(--color-border);
   background: var(--color-page-subtle);
   color: var(--color-text);
+  overflow-x: hidden;
+  overflow-y: auto;
 }
 
-.app-shell__brand,
-.app-shell__account-button {
-  min-height: 44px;
-  display: grid;
-  grid-template-columns: 30px minmax(0, 1fr) 16px;
+.app-shell--collapsed .app-shell__sidebar {
   align-items: center;
-  gap: 10px;
-  padding: 6px 8px;
+  padding: 12px 8px;
+}
+
+.app-shell__sidebar-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.app-shell--collapsed .app-shell__sidebar-header {
+  flex-direction: column;
+  width: 100%;
+}
+
+.app-shell__brand {
+  min-width: 0;
+  flex: 1;
+  min-height: 36px;
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  padding: 4px 6px;
   border: 1px solid transparent;
   border-radius: var(--radius-sm);
-  background: transparent;
   color: var(--color-text);
-  text-align: left;
   text-decoration: none;
   transition:
     background-color var(--transition-fast),
     border-color var(--transition-fast);
 }
 
-.app-shell__brand:hover,
-.app-shell__account-button:hover {
+.app-shell__brand:hover {
   border-color: var(--color-border);
   background: var(--color-surface-hover);
+}
+
+.app-shell--collapsed .app-shell__brand {
+  flex: 0 0 auto;
+  justify-content: center;
+  padding: 4px;
+}
+
+.app-shell__collapse-btn {
+  width: 30px;
+  height: 30px;
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-text-muted);
+  cursor: pointer;
+  transition:
+    background-color var(--transition-fast),
+    border-color var(--transition-fast),
+    color var(--transition-fast);
+}
+
+.app-shell__collapse-btn:hover {
+  border-color: var(--color-border);
+  background: var(--color-surface);
+  color: var(--color-text);
 }
 
 .app-shell__brand-mark,
 .app-shell__avatar {
   width: 28px;
   height: 28px;
+  flex: 0 0 auto;
   display: grid;
   place-items: center;
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
   background: var(--color-primary);
   color: var(--color-primary-contrast);
-  font-size: 12px;
-  font-weight: 760;
+  font-size: var(--text-xs);
+  font-weight: 700;
   box-shadow: var(--shadow-xs);
 }
 
@@ -76,25 +130,23 @@
 .app-shell__account-copy strong {
   overflow: hidden;
   color: var(--color-text);
-  font-size: 0.8125rem;
-  font-weight: 680;
+  font-size: var(--text-sm);
+  font-weight: 700;
   line-height: 1.25;
-  letter-spacing: -0.01em;
+  letter-spacing: -0.015em;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.app-shell__brand-copy small,
 .app-shell__account-copy small {
   overflow: hidden;
   color: var(--color-text-muted);
-  font-size: 0.6875rem;
+  font-size: var(--text-2xs);
   line-height: 1.2;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.app-shell__brand-chevron,
 .app-shell__chevron {
   width: 14px;
   height: 14px;
@@ -117,8 +169,8 @@
   background: var(--color-primary);
   color: var(--color-primary-contrast);
   box-shadow: var(--shadow-xs);
-  font-size: 0.8125rem;
-  font-weight: 640;
+  font-size: var(--text-sm);
+  font-weight: 600;
   text-decoration: none;
   transition:
     background-color var(--transition-fast),
@@ -132,22 +184,28 @@
   box-shadow: var(--shadow-sm);
 }
 
+.app-shell--collapsed .app-shell__create {
+  width: 38px;
+  padding: 0;
+}
+
 .app-shell__primary-nav {
+  width: 100%;
   display: grid;
   gap: 3px;
-  margin-top: 2px;
 }
 
 .app-shell__nav-label {
-  padding: 8px 10px 4px;
+  padding: 6px 10px 4px;
   color: var(--color-text-subtle);
-  font-size: 0.6875rem;
+  font-size: var(--text-2xs);
   font-weight: 700;
-  letter-spacing: 0.08em;
+  letter-spacing: var(--tracking-wide);
   text-transform: uppercase;
 }
 
 .app-shell__nav-link {
+  position: relative;
   width: 100%;
   min-height: 34px;
   display: flex;
@@ -159,8 +217,8 @@
   background: transparent;
   color: var(--color-text-muted);
   font: inherit;
-  font-size: 0.8125rem;
-  font-weight: 560;
+  font-size: var(--text-sm);
+  font-weight: 500;
   text-align: left;
   text-decoration: none;
   cursor: pointer;
@@ -170,7 +228,7 @@
     color var(--transition-fast);
 }
 
-.app-shell__nav-link > span:first-of-type {
+.app-shell__nav-text {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -186,12 +244,35 @@
   border-color: var(--color-border);
   background: var(--color-surface);
   color: var(--color-text);
-  font-weight: 650;
+  font-weight: 600;
   box-shadow: var(--shadow-xs);
 }
 
 .app-shell__nav-link--active .navigation-icon {
-  color: var(--color-primary);
+  color: var(--color-primary-text);
+}
+
+.app-shell--collapsed .app-shell__sidebar .app-shell__nav-link {
+  width: 40px;
+  height: 38px;
+  margin-inline: auto;
+  justify-content: center;
+  padding: 0;
+}
+
+.app-shell--collapsed .app-shell__sidebar .app-shell__nav-text {
+  display: none;
+}
+
+.app-shell--collapsed .app-shell__sidebar .app-shell__unread {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  min-width: 15px;
+  height: 15px;
+  margin: 0;
+  padding: 0 3px;
+  font-size: 0.625rem;
 }
 
 .app-shell__unread {
@@ -202,16 +283,104 @@
   place-items: center;
   padding: 0 6px;
   border: 1px solid var(--color-primary-border);
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   background: var(--color-primary-soft);
-  color: var(--color-primary);
-  font-size: 0.6875rem;
-  font-weight: 720;
+  color: var(--color-primary-text);
+  font-size: var(--text-2xs);
+  font-weight: 700;
   font-variant-numeric: tabular-nums;
 }
 
+/* Sidebar Workspaces Quick-Navigation */
+.app-shell__workspaces {
+  width: 100%;
+  display: grid;
+  gap: 2px;
+  padding-top: 6px;
+  border-top: 1px solid var(--color-border-subtle);
+}
+
+.app-shell__workspace-list {
+  display: grid;
+  gap: 2px;
+}
+
+.app-shell__workspace-link {
+  min-height: 32px;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+  font-weight: 500;
+  text-decoration: none;
+  transition:
+    background-color var(--transition-fast),
+    border-color var(--transition-fast),
+    color var(--transition-fast);
+}
+
+.app-shell__workspace-link:hover {
+  background: var(--color-surface-hover);
+  color: var(--color-text);
+}
+
+.app-shell__workspace-link--active {
+  border-color: var(--color-border);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font-weight: 600;
+  box-shadow: var(--shadow-xs);
+}
+
+.app-shell__workspace-badge {
+  width: 20px;
+  height: 20px;
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-xs);
+  background: var(--color-surface-muted);
+  color: var(--color-text-secondary);
+  font-size: var(--text-2xs);
+  font-weight: 700;
+}
+
+.app-shell__workspace-link--active .app-shell__workspace-badge {
+  border-color: var(--color-primary-border);
+  background: var(--color-primary-soft);
+  color: var(--color-primary-text);
+}
+
+.app-shell__workspace-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.app-shell__workspace-more,
+.app-shell__workspace-empty {
+  padding: 5px 10px;
+  color: var(--color-text-subtle);
+  font-size: var(--text-xs);
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.app-shell__workspace-more:hover,
+.app-shell__workspace-empty:hover {
+  color: var(--color-primary-text);
+}
+
+/* Sidebar Account Footer */
 .app-shell__account {
   position: relative;
+  width: 100%;
   margin-top: auto;
   display: grid;
   gap: 6px;
@@ -228,16 +397,52 @@
   background: var(--color-surface);
 }
 
+.app-shell--collapsed .app-shell__theme-toggle {
+  width: 38px;
+  margin-inline: auto;
+  justify-content: center;
+  padding: 0;
+}
+
 .app-shell__account-button {
   width: 100%;
+  min-height: 44px;
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr) 16px;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 8px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-text);
   font: inherit;
+  text-align: left;
   cursor: pointer;
+  transition:
+    background-color var(--transition-fast),
+    border-color var(--transition-fast);
+}
+
+.app-shell__account-button:hover {
+  border-color: var(--color-border);
+  background: var(--color-surface-hover);
+}
+
+.app-shell--collapsed .app-shell__account-button {
+  width: 40px;
+  min-height: 40px;
+  margin-inline: auto;
+  grid-template-columns: 28px;
+  justify-content: center;
+  padding: 0;
 }
 
 .app-shell__account-popover {
   position: absolute;
   inset: auto 0 calc(100% + 8px);
-  z-index: 40;
+  z-index: var(--z-popover);
+  min-width: 210px;
   display: grid;
   gap: 2px;
   padding: 6px;
@@ -245,6 +450,12 @@
   border-radius: var(--radius-md);
   background: var(--color-surface-elevated);
   box-shadow: var(--shadow-md);
+}
+
+.app-shell--collapsed .app-shell__account-popover {
+  left: calc(100% + 10px);
+  right: auto;
+  bottom: 0;
 }
 
 .app-shell__logout {
@@ -256,6 +467,7 @@
   background: var(--color-danger-soft);
 }
 
+/* Main Column & Unified Topbar */
 .app-shell__main {
   min-width: 0;
   min-height: 100svh;
@@ -263,7 +475,120 @@
   flex-direction: column;
 }
 
-.app-shell__topbar,
+.app-shell__topbar {
+  position: sticky;
+  top: 0;
+  z-index: var(--z-topbar);
+  height: var(--shell-topbar-height);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 var(--page-gutter);
+  border-bottom: 1px solid var(--color-border);
+  background: color-mix(in srgb, var(--color-surface) 90%, transparent);
+  backdrop-filter: blur(12px);
+}
+
+.app-shell__mobile-trigger {
+  display: none;
+}
+
+.app-shell__topbar-context {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.app-shell__topbar-brand {
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.app-shell__topbar-sep {
+  color: var(--color-text-subtle);
+  font-size: var(--text-sm);
+  user-select: none;
+}
+
+.app-shell__topbar-title {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--color-text);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.app-shell__topbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.app-shell__topbar-create {
+  min-height: 32px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 11px;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  text-decoration: none;
+  transition:
+    background-color var(--transition-fast),
+    border-color var(--transition-fast);
+}
+
+.app-shell__topbar-create:hover {
+  border-color: var(--color-primary-border);
+  background: var(--color-surface-hover);
+}
+
+.app-shell__topbar-inbox {
+  position: relative;
+  width: 32px;
+  height: 32px;
+  display: inline-grid;
+  place-items: center;
+  padding: 0;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+  color: var(--color-text-secondary);
+  text-decoration: none;
+  transition:
+    background-color var(--transition-fast),
+    border-color var(--transition-fast),
+    color var(--transition-fast);
+}
+
+.app-shell__topbar-inbox:hover {
+  border-color: var(--color-primary-border);
+  background: var(--color-surface-hover);
+  color: var(--color-text);
+}
+
+.app-shell__topbar-inbox .app-shell__unread {
+  position: absolute;
+  top: -5px;
+  right: -5px;
+  min-width: 16px;
+  height: 16px;
+  margin: 0;
+  padding: 0 4px;
+  font-size: 0.625rem;
+}
+
 .app-shell__mobile-nav {
   display: none;
 }
@@ -283,8 +608,10 @@
   outline-offset: 2px;
 }
 
+/* Tablet & Mobile Responsive Shell */
 @media (max-width: 960px) {
-  .app-shell {
+  .app-shell,
+  .app-shell--collapsed {
     grid-template-columns: minmax(0, 1fr);
   }
 
@@ -297,50 +624,14 @@
   }
 
   .app-shell__topbar {
-    position: sticky;
-    top: 0;
-    z-index: 30;
-    height: var(--shell-topbar-height);
     display: grid;
-    grid-template-columns: 40px minmax(0, 1fr) auto;
-    align-items: center;
+    grid-template-columns: 38px minmax(0, 1fr) auto;
     gap: 10px;
     padding: 0 12px;
-    border-bottom: 1px solid var(--color-border);
-    background: color-mix(in srgb, var(--color-surface) 90%, transparent);
-    backdrop-filter: blur(12px);
-  }
-
-  .app-shell__topbar > div:first-of-type {
-    min-width: 0;
-    display: grid;
-  }
-
-  .app-shell__topbar > div:first-of-type span {
-    color: var(--color-text-subtle);
-    font-size: 0.6875rem;
-    font-weight: 600;
-  }
-
-  .app-shell__topbar > div:first-of-type strong {
-    overflow: hidden;
-    color: var(--color-text);
-    font-size: 0.875rem;
-    font-weight: 680;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .app-shell__topbar-actions {
-    display: flex;
-    align-items: center;
-    gap: 6px;
   }
 
   .app-shell__mobile-trigger,
-  .app-shell__topbar-inbox,
   .app-shell__mobile-panel-close {
-    position: relative;
     width: 38px;
     height: 38px;
     display: inline-grid;
@@ -350,8 +641,17 @@
     border-radius: var(--radius-sm);
     background: var(--color-surface);
     color: var(--color-text);
-    text-decoration: none;
     cursor: pointer;
+  }
+
+  .app-shell__topbar-brand,
+  .app-shell__topbar-sep,
+  .app-shell__topbar-create {
+    display: none;
+  }
+
+  .app-shell__topbar-title {
+    font-size: var(--text-base);
   }
 
   .app-shell__topbar-theme {
@@ -359,86 +659,89 @@
     height: 38px;
   }
 
-  .app-shell__topbar-inbox .app-shell__unread {
-    position: absolute;
-    top: 3px;
-    right: 3px;
-    min-width: 15px;
-    height: 15px;
-    margin: 0;
-    padding: 0 3px;
-    font-size: 0.625rem;
+  .app-shell__topbar-inbox {
+    width: 38px;
+    height: 38px;
   }
 
   .app-shell__scrim {
     position: fixed;
-    inset: var(--shell-topbar-height) 0 0;
-    z-index: 34;
+    inset: 0;
+    z-index: calc(var(--z-drawer) - 1);
     border: 0;
     background: var(--color-backdrop);
   }
 
   .app-shell__mobile-panel {
     position: fixed;
-    inset: calc(var(--shell-topbar-height) + 8px) 12px auto;
-    z-index: 35;
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    gap: 10px;
-    padding: 12px;
-    border: 1px solid var(--color-border-strong);
-    border-radius: var(--radius-lg);
+    inset: 0 auto 0 0;
+    z-index: var(--z-drawer);
+    width: min(320px, 86vw);
+    display: flex;
+    flex-direction: column;
+    border-right: 1px solid var(--color-border-strong);
     background: var(--color-surface-elevated);
     box-shadow: var(--shadow-lg);
   }
 
-  .app-shell__mobile-panel header {
-    min-width: 0;
-    display: flex;
+  .app-shell__mobile-panel-header {
+    display: grid;
+    grid-template-columns: 30px minmax(0, 1fr) 36px;
     align-items: center;
     gap: 10px;
+    padding: 12px 14px;
+    border-bottom: 1px solid var(--color-border);
   }
 
-  .app-shell__mobile-panel header div {
+  .app-shell__mobile-user {
     min-width: 0;
     display: grid;
   }
 
-  .app-shell__mobile-panel header strong,
-  .app-shell__mobile-panel header small {
+  .app-shell__mobile-user strong,
+  .app-shell__mobile-user small {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
 
-  .app-shell__mobile-panel header strong {
-    font-size: 0.875rem;
+  .app-shell__mobile-user strong {
+    font-size: var(--text-sm);
+    font-weight: 600;
   }
 
-  .app-shell__mobile-panel header small {
+  .app-shell__mobile-user small {
     color: var(--color-text-muted);
-    font-size: 0.75rem;
+    font-size: var(--text-xs);
   }
 
-  .app-shell__mobile-panel nav {
-    grid-column: 1 / -1;
+  .app-shell__mobile-panel-body {
+    flex: 1;
+    overflow-y: auto;
     display: grid;
-    gap: 4px;
-    padding-top: 8px;
-    border-top: 1px solid var(--color-border);
+    align-content: start;
+    gap: 14px;
+    padding: 14px;
+  }
+
+  .app-shell__mobile-section {
+    display: grid;
+    gap: 3px;
+    padding-top: 10px;
+    border-top: 1px solid var(--color-border-subtle);
   }
 
   .app-shell__mobile-nav {
     position: fixed;
     inset: auto 0 0;
-    z-index: 30;
+    z-index: var(--z-topbar);
     min-height: var(--shell-mobile-nav-height);
     display: grid;
     grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 4px;
-    padding: 6px 8px calc(6px + env(safe-area-inset-bottom));
+    gap: 2px;
+    padding: 4px 6px calc(6px + env(safe-area-inset-bottom));
     border-top: 1px solid var(--color-border);
-    background: color-mix(in srgb, var(--color-surface) 92%, transparent);
+    background: color-mix(in srgb, var(--color-surface) 94%, transparent);
     backdrop-filter: blur(12px);
   }
 
@@ -448,20 +751,41 @@
     flex-direction: column;
     justify-content: center;
     gap: 3px;
-    padding: 4px;
-    font-size: 0.6875rem;
+    padding: 4px 2px;
+    font-size: var(--text-2xs);
     text-align: center;
+  }
+
+  .app-shell__mobile-nav .app-shell__nav-link--active::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    left: 25%;
+    right: 25%;
+    height: 2px;
+    border-radius: var(--radius-full);
+    background: var(--color-primary);
+  }
+
+  .app-shell__mobile-nav .app-shell__nav-text {
+    max-width: 100%;
+    font-size: 0.6875rem;
   }
 
   .app-shell__mobile-nav .app-shell__unread {
     position: absolute;
     top: 4px;
     right: calc(50% - 22px);
+    min-width: 15px;
+    height: 15px;
     margin: 0;
+    padding: 0 3px;
+    font-size: 0.625rem;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .app-shell,
   .app-shell *,
   .app-shell *::before,
   .app-shell *::after {
