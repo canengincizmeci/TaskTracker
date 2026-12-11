@@ -18,10 +18,44 @@
 }
 
 .tw-canvas {
-  width: min(100%, 880px);
+  width: min(100%, 900px);
   margin: 0 auto;
   display: grid;
   gap: 18px;
+}
+
+/* Signature Living Task Notebook Folio */
+.nb-folio {
+  --nb-binding: var(--color-border-strong);
+  position: relative;
+  padding: clamp(18px, 3vw, 28px);
+  border: 1px solid var(--color-border-strong);
+  border-left: 4px solid var(--nb-binding);
+  border-radius: var(--radius-lg);
+  background: var(--color-paper);
+  box-shadow: var(--shadow-paper);
+}
+
+.nb-folio[data-status="pending"] { --nb-binding: var(--color-text-subtle); }
+.nb-folio[data-status="inprogress"] { --nb-binding: var(--color-primary); }
+.nb-folio[data-status="inreview"] { --nb-binding: var(--color-review); }
+.nb-folio[data-status="completed"] { --nb-binding: var(--color-success); }
+.nb-folio[data-status="cancelled"] { --nb-binding: var(--color-danger); }
+
+.nb-folio__id {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  font-weight: 500;
+  color: var(--color-bookmark);
+  letter-spacing: 0.03em;
+}
+
+.nb-folio__category {
+  padding: 2px 8px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-xs);
+  background: var(--color-surface-muted);
+  color: var(--color-text-secondary);
 }
 
 .tw-state {
@@ -239,10 +273,11 @@
 .tw-header h1 {
   margin: 0;
   color: var(--color-text);
-  font-size: clamp(1.5rem, 2.8vw, 2rem);
-  font-weight: 730;
-  line-height: 1.15;
-  letter-spacing: -0.03em;
+  font-family: var(--font-serif);
+  font-size: clamp(1.65rem, 3vw, 2.25rem);
+  font-weight: 500;
+  line-height: 1.12;
+  letter-spacing: -0.025em;
   overflow-wrap: anywhere;
 }
 
@@ -266,44 +301,52 @@
 }
 
 .tw-tabbar {
+  flex-wrap: nowrap;
   gap: 4px;
-  padding: 4px;
-  border: 1px solid var(--color-border-strong);
-  border-radius: var(--radius-md);
-  background: var(--color-surface-muted);
+  padding: 0 4px;
+  border-bottom: 1px solid var(--color-border-strong);
+  background: transparent;
   overflow-x: auto;
-  scrollbar-width: thin;
+  scrollbar-width: none;
+}
+
+.tw-tabbar::-webkit-scrollbar {
+  display: none;
 }
 
 .tw-tabbar button {
-  min-height: 34px;
-  padding: 0 13px;
+  position: relative;
+  min-height: 36px;
+  padding: 0 14px;
   border: 1px solid transparent;
-  border-radius: var(--radius-sm);
+  border-bottom: 0;
+  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
   background: transparent;
   color: var(--color-text-muted);
   font-size: 0.8125rem;
-  font-weight: 630;
+  font-weight: 600;
   white-space: nowrap;
+  flex-shrink: 0;
   transition:
     background-color var(--transition-fast),
-    color var(--transition-fast),
-    box-shadow var(--transition-fast);
+    color var(--transition-fast);
 }
 
 .tw-tabbar button:hover {
   color: var(--color-text);
+  background: var(--color-surface-hover);
 }
 
 .tw-tabbar button[aria-selected="true"] {
-  border-color: var(--color-border);
+  border-color: var(--color-border-strong);
   background: var(--color-surface-elevated);
   color: var(--color-text);
-  box-shadow: var(--shadow-xs);
+  margin-bottom: -1px;
+  padding-bottom: 1px;
 }
 
 .tw-tabbar button[aria-selected="true"] .tw-icon {
-  color: var(--color-primary);
+  color: var(--color-primary-text);
 }
 
 .tw-panel[hidden] {
@@ -313,6 +356,18 @@
 .tw-panel {
   display: grid;
   gap: 18px;
+  animation: nb-page-turn var(--transition-fast);
+}
+
+@keyframes nb-page-turn {
+  from {
+    opacity: 0.72;
+    transform: translateY(2px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
 }
 
 .tw-notice {
@@ -350,29 +405,30 @@
 .tw-activity {
   display: grid;
   gap: 10px;
-  padding: 16px 18px;
-  border: 1px solid var(--color-border-strong);
+  padding: 18px 20px;
+  border: 1px solid var(--color-paper-ruled);
   border-radius: var(--radius-md);
-  background: var(--color-surface);
+  background: var(--color-surface-elevated);
   box-shadow: var(--shadow-xs);
 }
 
 .tw-description h2,
 .tw-activity h2 {
   margin: 0;
-  color: var(--color-text-muted);
-  font-size: 0.75rem;
-  font-weight: 700;
-  letter-spacing: 0.06em;
+  color: var(--color-text-subtle);
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
   text-transform: uppercase;
 }
 
 .tw-description p {
-  max-width: 72ch;
+  max-width: 70ch;
   margin: 0;
   color: var(--color-text);
-  font-size: 0.875rem;
-  line-height: 1.65;
+  font-size: 0.9375rem;
+  line-height: 1.72;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }

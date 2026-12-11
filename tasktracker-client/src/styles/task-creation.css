@@ -11,23 +11,25 @@
   padding: 0;
   overflow: hidden;
   border: 1px solid var(--color-border-strong);
+  border-left: 4px solid var(--color-bookmark);
   border-radius: var(--radius-lg);
-  background: var(--color-surface);
-  box-shadow: var(--shadow-sm);
+  background: var(--color-paper);
+  box-shadow: var(--shadow-paper);
 }
 
 .create-task-page__header {
   margin: 0;
   padding: 22px 24px 18px;
-  border-bottom: 1px solid var(--color-border);
+  border-bottom: 1px solid var(--color-paper-ruled);
   background: var(--color-surface-muted);
 }
 
 .create-task-page__eyebrow {
   margin: 0 0 4px;
-  color: var(--color-primary);
+  color: var(--color-bookmark);
+  font-family: var(--font-mono);
   font-size: 0.6875rem;
-  font-weight: 700;
+  font-weight: 600;
   letter-spacing: 0.08em;
   text-transform: uppercase;
 }
@@ -35,9 +37,10 @@
 .create-task-page__header h1 {
   margin: 0;
   color: var(--color-text);
-  font-size: clamp(1.4rem, 2.2vw, 1.75rem);
-  font-weight: 720;
-  line-height: 1.2;
+  font-family: var(--font-serif);
+  font-size: clamp(1.6rem, 2.6vw, 2.05rem);
+  font-weight: 500;
+  line-height: 1.15;
   letter-spacing: -0.025em;
 }
 

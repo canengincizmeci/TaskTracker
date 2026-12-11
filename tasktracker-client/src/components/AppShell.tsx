@@ -372,7 +372,6 @@ export default function AppShell({ children }: { children: ReactNode }) {
         )}
 
         <div className="app-shell__account" ref={accountContainerRef}>
-          <ThemeToggle compact={sidebarCollapsed} className="app-shell__theme-toggle" />
           <button
             ref={accountButtonRef}
             type="button"
@@ -425,12 +424,6 @@ export default function AppShell({ children }: { children: ReactNode }) {
           </div>
 
           <div className="app-shell__topbar-actions">
-            {isUserRole && pathname !== "/tasks/create-task" && (
-              <Link className="app-shell__topbar-create" to="/tasks/create-task">
-                <ShellIcon name="create" />
-                <span>{ui("nav.quickCreate")}</span>
-              </Link>
-            )}
             <ThemeToggle compact className="app-shell__topbar-theme" />
             <Link className="app-shell__topbar-inbox" to="/notifications" aria-label={inboxAriaLabel}>
               <ShellIcon name="inbox" />

@@ -59,6 +59,13 @@ function TaskRoute({ id }: { id: number }) {
   }, [id]);
 
   useEffect(() => {
+    if (typeof window !== "undefined" && typeof window.scrollTo === "function") {
+      try {
+        window.scrollTo({ top: 0, behavior: "instant" as ScrollBehavior });
+      } catch {
+        window.scrollTo(0, 0);
+      }
+    }
     const scope = ++generation.current;
     const start = window.setTimeout(() => { void refreshTask().catch(() => undefined); }, 0);
     return () => { window.clearTimeout(start); generation.current = scope + 1; };

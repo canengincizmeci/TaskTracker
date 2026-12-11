@@ -50,42 +50,68 @@ export default function DashboardWorkItem({ task }: { task: WorkTaskListItem }) 
   const taskStatusLabel = useTaskStatusLabel();
   const due = duePresentation(task.dueDate, task.status, language);
   const subtask = task.subTaskId != null;
-  const detailPath = task.subTaskId == null ? `/tasks/task-detail/${task.taskId}` :
-    subTaskLink(task.taskId, task.subTaskId, task.nextAction === "Review" ? task.latestSubmissionId : null);
-  const action = subtask && task.nextAction === "Start" ? ui("dashboard.startSubtask") :
-    subtask && task.nextAction === "View" ? ui("dashboard.openSubtask") : ui(actionLabels[task.nextAction]);
+  const detailPath =
+    task.subTaskId == null
+      ? `/tasks/task-detail/${task.taskId}`
+      : subTaskLink(task.taskId, task.subTaskId, task.nextAction === "Review" ? task.latestSubmissionId : null);
+  const action =
+    subtask && task.nextAction === "Start"
+      ? ui("dashboard.startSubtask")
+      : subtask && task.nextAction === "View"
+        ? ui("dashboard.openSubtask")
+        : ui(actionLabels[task.nextAction]);
   const relationships = [
     task.isOwned ? ui("work.scopeOwned") : null,
     task.isAssigned ? ui("dashboard.assignedToYou") : null,
     task.isShared ? ui("work.scopeShared") : null,
   ].filter((relationship): relationship is string => relationship !== null);
 
-  return <article className={`dashboard-work-item dashboard-work-item--${due.state}`}>
-    <span className={`dashboard-work-item__signal dashboard-work-item__signal--${task.status.toLowerCase()}`}
-      aria-hidden="true" />
-    <div className="dashboard-work-item__body">
-      <div className="dashboard-work-item__title-row">
-        <h3><Link to={detailPath}>{task.title}</Link></h3>
-        <span className={`dashboard-work-item__priority dashboard-work-item__priority--${task.priority.toLowerCase()}`}>
-          <span aria-hidden="true" />{ui(`priority.${task.priority}`)}
+  return (
+    <article
+      className={`dashboard-work-item dashboard-work-item--${due.state}${subtask ? " dashboard-work-item--subtask" : ""}`}
+    >
+      <span
+        className={`dashboard-work-item__signal dashboard-work-item__signal--${task.status.toLowerCase()}`}
+        aria-hidden="true"
+      />
+      <div className="dashboard-work-item__body">
+        <div className="dashboard-work-item__title-row">
+          <span className="dashboard-work-item__folio">
+            #{task.taskId}{subtask ? `.${task.subTaskId}` : ""}
+          </span>
+          <h3>
+            <Link to={detailPath}>{task.title}</Link>
+          </h3>
+          <span className={`dashboard-work-item__priority dashboard-work-item__priority--${task.priority.toLowerCase()}`}>
+            <span aria-hidden="true" />
+            {ui(`priority.${task.priority}`)}
+          </span>
+        </div>
+        {task.description && <p>{task.description}</p>}
+        <div className="dashboard-work-item__context">
+          <span className="dashboard-work-item__category">
+            {subtask ? translate(language, "dashboard", "subtaskOf", { title: task.parentTitle ?? "" }) : task.category}
+          </span>
+          <span>{relationships.join(" · ") || ui("dashboard.available")}</span>
+          <span>{task.assigneeUserName ?? task.ownerUserName}</span>
+        </div>
+      </div>
+      <div className="dashboard-work-item__state">
+        <span className={`dashboard-work-badge dashboard-work-badge--${task.status.toLowerCase()}`}>
+          {taskStatusLabel(task.status)}
+        </span>
+        <span className={`dashboard-work-item__due dashboard-work-item__due--${due.state}`}>
+          {due.label}
         </span>
       </div>
-      {task.description && <p>{task.description}</p>}
-      <div className="dashboard-work-item__context">
-        <span className="dashboard-work-item__category">{subtask ? translate(language, "dashboard", "subtaskOf", { title: task.parentTitle ?? "" }) : task.category}</span>
-        <span>{relationships.join(" · ") || ui("dashboard.available")}</span>
-        <span>{task.assigneeUserName ?? task.ownerUserName}</span>
-      </div>
-    </div>
-    <div className="dashboard-work-item__state">
-      <span className={`dashboard-work-badge dashboard-work-badge--${task.status.toLowerCase()}`}>
-        {taskStatusLabel(task.status)}
-      </span>
-      <span className={`dashboard-work-item__due dashboard-work-item__due--${due.state}`}>{due.label}</span>
-    </div>
-    <Link className="dashboard-work-item__action" to={detailPath}
-      aria-label={`${action}: ${task.title}`}>
-      <span>{action}</span><span aria-hidden="true">→</span>
-    </Link>
-  </article>;
+      <Link
+        className="dashboard-work-item__action"
+        to={detailPath}
+        aria-label={`${action}: ${task.title}`}
+      >
+        <span>{action}</span>
+        <span aria-hidden="true">→</span>
+      </Link>
+    </article>
+  );
 }

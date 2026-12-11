@@ -185,10 +185,10 @@ export default function TaskWorkspace({ task, view, refreshTask, refreshFailed }
 
   const terminal = task.status === "Completed" || task.status === "Cancelled";
   const date = task.dueDate?.slice(0, 10);
-  return <main className="task-detail-page tw-page"><div className="tw-canvas">
+  return <main className="task-detail-page tw-page"><div className="tw-canvas nb-folio" data-status={task.status.toLowerCase()}>
     <header className="tw-header">
       <div className="tw-utility"><Link to={back} className="tw-back"><Icon name="back" />
-        {task.workspaceId != null ? task.workspaceName ?? "Workspace" : ui("nav.myWork")}</Link>
+        {task.workspaceId != null ? task.workspaceName ?? ui("common.workspace") : ui("notebook.backToDesk")}</Link>
         <div className="tw-tools">{task.canEdit && <button ref={editButton} className="tw-control" type="button" disabled={blocked}
           onClick={() => { clearFeedback(); setEditing(true); }}><Icon name="edit" />{ui("tasks.edit")}</button>}
           {(task.isOwner || task.canDelete || task.collaborativeMlConsent) && <div ref={menu} className="tw-more" onBlur={event => {
@@ -208,8 +208,11 @@ export default function TaskWorkspace({ task, view, refreshTask, refreshFailed }
               {task.canDelete && <button type="button" className="tw-danger" disabled={blocked} onClick={() => ask("delete")}>{ui("tasks.delete")}</button>}
             </div>}</div>}</div>
       </div>
-      <div className="tw-context"><span className={`tw-status tw-status--${task.status.toLowerCase()}`}>{taskStatusLabel(task.status)}</span>
-        {task.category && <span>{task.category}</span>}</div>
+      <div className="tw-context">
+        <span className="nb-folio__id">{ui("notebook.folio")} #{task.id}</span>
+        <span className={`tw-status tw-status--${task.status.toLowerCase()}`}>{taskStatusLabel(task.status)}</span>
+        {task.category && <span className="nb-folio__category">{task.category}</span>}
+      </div>
       <h1>{task.title}</h1>
       <div className="tw-properties">
         <TaskResponsibility task={task} onChanged={refreshTask} disabled={blocked || editing} />

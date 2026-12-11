@@ -1,6 +1,6 @@
 import { uiText, useUiText } from "../i18n/uiText";
 import { useEffect, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import toast from "react-hot-toast";
 
 import { errorMessage } from "../api/errorMessage";
@@ -21,7 +21,11 @@ import {
 function CreateTaskPage() {
   const ui = useUiText();
   const navigate = useNavigate();
-  const [draft, setDraft] = useState<TaskCreationFormValue>(createEmptyTaskCreationValue);
+  const [searchParams] = useSearchParams();
+  const [draft, setDraft] = useState<TaskCreationFormValue>(() => ({
+    ...createEmptyTaskCreationValue(),
+    title: searchParams.get("title") ?? "",
+  }));
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
   const requestId = useRef(0);
