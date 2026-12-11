@@ -194,6 +194,7 @@ export default function WorkspaceTasksSection({ workspace }: { workspace: Worksp
       ) : (
         <>
           <NexusWorkspaceStage
+            workspaceId={workspace.id}
             tasks={tasks}
             workspaceName={workspace.name}
             memberCount={workspace.members.length}

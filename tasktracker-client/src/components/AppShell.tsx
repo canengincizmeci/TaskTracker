@@ -226,6 +226,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
   const routeMood = pathname.startsWith("/tasks/task-detail/") ? 1.2 : pathname.startsWith("/workspaces") ? 0.6 : 0;
   const hasDedicated3DStage =
     pathname === "/dashboard" ||
+    pathname === "/tasks/create-task" ||
     pathname.startsWith("/tasks/task-detail/") ||
     pathname.startsWith("/workspaces/");
 

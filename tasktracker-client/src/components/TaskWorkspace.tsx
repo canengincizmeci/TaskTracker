@@ -197,6 +197,22 @@ export default function TaskWorkspace({ task, view, refreshTask, refreshFailed }
     params.delete("view");
     navigate({ pathname: location.pathname, search: params.toString(), hash: "" }, { replace: true, preventScrollReset: true });
   };
+  const clearSubTaskFocusFromStage = () => {
+    const params = new URLSearchParams(location.search);
+    params.delete("subtask");
+    navigate({ pathname: location.pathname, search: params.toString(), hash: "" }, { replace: true, preventScrollReset: true });
+  };
+
+  const participantLabels = new Set<string>();
+  if (task.ownerUserName) participantLabels.add(task.ownerUserName);
+  if (task.assigneeUserName) participantLabels.add(task.assigneeUserName);
+  for (const st of subTasks.items ?? []) {
+    if (st.assigneeUserName) participantLabels.add(st.assigneeUserName);
+    for (const p of st.participants ?? []) {
+      if (p.userName) participantLabels.add(p.userName);
+    }
+  }
+  const stageParticipants = Array.from(participantLabels).map((label) => ({ label }));
   return <main className="task-detail-page tw-page"><div className="tw-canvas nb-folio nx-notebook" data-status={task.status.toLowerCase()}>
     <header className="tw-header nx-notebook__header">
       <div className="tw-utility"><Link to={back} className="tw-back"><Icon name="back" />
@@ -239,8 +255,10 @@ export default function TaskWorkspace({ task, view, refreshTask, refreshFailed }
       <NexusTaskStage
         status={task.status}
         subTasks={subTasks.items ?? []}
+        participants={stageParticipants}
         selectedSubTaskId={selectedSubTaskId}
         onSelectSubTask={selectSubTaskFromStage}
+        onClearSubTaskFocus={clearSubTaskFocusFromStage}
       />
     </header>
 

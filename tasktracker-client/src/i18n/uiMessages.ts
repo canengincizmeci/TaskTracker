@@ -1241,4 +1241,11 @@ export const uiMessages = {
   "nexus.subtaskBranches": ["Subtask branches", "Alt görev dalları"],
   "nexus.show3DSpace": ["3D Space", "3B Alan"],
   "nexus.hide3DSpace": ["List only", "Yalnızca liste"],
+  "nexus.forgePreview": ["Live 3D task crystal preview", "Canlı 3B görev kristali önizlemesi"],
+  "nexus.forgeBlueprint": ["Spatial Task Blueprint", "Uzamsal Görev Taslağı"],
+  "nexus.forgeUntitled": ["Untitled Task Node", "Adsız Görev Düğümü"],
+  "nexus.expandBranches": ["Expand branches", "Dalları genişlet"],
+  "nexus.collapseBranches": ["Collapse branches", "Dalları daralt"],
+  "nexus.participants": ["Participants", "Katılımcılar"],
+  "nexus.focusOverview": ["Focus overview", "Genel görünüme dön"],
 } as const;

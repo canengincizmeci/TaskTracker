@@ -8,7 +8,7 @@ import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { createServer } from "vite";
 
 const globals = new Map();
-let vite, dom, AuthContext, LocaleProvider, TaskUniverseBoundary, NexusTaskUniverse, CreateTaskPage, root;
+let vite, dom, AuthContext, LocaleProvider, TaskUniverseBoundary, NexusTaskUniverse, NexusTaskForge, CreateTaskPage, root;
 
 function setGlobal(name, value) {
   if (!globals.has(name)) {
@@ -51,6 +51,7 @@ before(async () => {
   ({ LocaleProvider } = await vite.ssrLoadModule("/src/i18n/LocaleProvider.tsx"));
   ({ default: TaskUniverseBoundary } = await vite.ssrLoadModule("/src/features/task-universe/TaskUniverseBoundary.tsx"));
   ({ default: NexusTaskUniverse } = await vite.ssrLoadModule("/src/features/nexus-3d/NexusTaskUniverse.tsx"));
+  ({ default: NexusTaskForge } = await vite.ssrLoadModule("/src/features/nexus-3d/NexusTaskForge.tsx"));
   ({ default: CreateTaskPage } = await vite.ssrLoadModule("/src/pages/CreateTaskPage.tsx"));
 });
 
@@ -247,4 +248,136 @@ test("NexusTaskUniverse renders accessible fallback clusters when WebGL is unava
 
   assert.ok(container.querySelector(".tu-fallback"), "NexusTaskUniverse should render fallback when WebGL is unavailable");
   assert.ok(container.querySelector('a[href="/tasks/task-detail/55"]'), "Should link to task notebook");
+});
+
+test("NexusTaskForge renders live spatial blueprint readout when WebGL is unavailable", async () => {
+  const container = dom.window.document.getElementById("root");
+  root = createRoot(container);
+
+  await act(async () => {
+    root.render(
+      h(
+        MemoryRouter,
+        null,
+        h(
+          AuthContext.Provider,
+          {
+            value: {
+              token: null,
+              user: null,
+              isAuthenticated: false,
+              loginToContext: () => {},
+              logout: () => {},
+            },
+          },
+          h(
+            LocaleProvider,
+            null,
+            h(NexusTaskForge, {
+              draft: {
+                title: "Quantum Navigation Matrix",
+                description: "Build spatial routes",
+                category: "Architecture",
+                priority: "Critical",
+                dueDate: null,
+                assigneeUserId: null,
+                mlConsentGranted: true,
+              },
+              submitting: false,
+            })
+          )
+        )
+      )
+    );
+  });
+
+  const stage = container.querySelector(".nx-forge-stage--fallback");
+  assert.ok(stage, "NexusTaskForge should render accessible fallback when WebGL is unavailable");
+  assert.match(container.textContent, /Quantum Navigation Matrix/);
+  assert.match(container.textContent, /100%/);
+});
+
+test("NexusTaskUniverse selects task matching materializedTitle", async () => {
+  const container = dom.window.document.getElementById("root");
+  root = createRoot(container);
+
+  await act(async () => {
+    root.render(
+      h(
+        MemoryRouter,
+        null,
+        h(
+          AuthContext.Provider,
+          {
+            value: {
+              token: null,
+              user: null,
+              isAuthenticated: false,
+              loginToContext: () => {},
+              logout: () => {},
+            },
+          },
+          h(
+            LocaleProvider,
+            null,
+            h(NexusTaskUniverse, {
+              materializedTitle: "Second Materialized Node",
+              tasks: [
+              {
+                taskId: 10,
+                subTaskId: null,
+                parentTitle: null,
+                version: 1,
+                title: "First Existing Node",
+                description: "First",
+                category: "Ops",
+                status: "Pending",
+                priority: "Low",
+                dueDate: null,
+                ownerId: 1,
+                ownerUserName: "ux_owner",
+                assigneeUserId: 1,
+                assigneeUserName: "ux_owner",
+                isOwned: true,
+                isAssigned: true,
+                isShared: false,
+                nextAction: "Start",
+                latestSubmissionId: null,
+                reviewSubmittedAt: null,
+                createdAt: "2026-12-11T09:00:00Z",
+              },
+              {
+                taskId: 11,
+                subTaskId: null,
+                parentTitle: null,
+                version: 1,
+                title: "Second Materialized Node",
+                description: "Second",
+                category: "Product",
+                status: "Pending",
+                priority: "High",
+                dueDate: null,
+                ownerId: 1,
+                ownerUserName: "ux_owner",
+                assigneeUserId: 1,
+                assigneeUserName: "ux_owner",
+                isOwned: true,
+                isAssigned: true,
+                isShared: false,
+                nextAction: "Start",
+                latestSubmissionId: null,
+                reviewSubmittedAt: null,
+                createdAt: "2026-12-11T10:00:00Z",
+              },
+            ],
+            })
+          )
+        )
+      )
+    );
+  });
+
+  const activeButton = container.querySelector('.tu-node-card__select[aria-pressed="true"]');
+  assert.ok(activeButton, "A task node should be selected");
+  assert.match(activeButton.textContent, /Second Materialized Node/);
 });

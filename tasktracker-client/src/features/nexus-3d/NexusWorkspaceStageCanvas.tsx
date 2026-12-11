@@ -17,20 +17,46 @@ const STATUS_COLORS: Record<string, string> = {
   Cancelled: "#fb7185",
 };
 
-function WorkspaceHubCore({ memberCount, reduced }: { memberCount: number; reduced: boolean }) {
+const WORKSPACE_PALETTES = [
+  { primary: "#0891b2", rim: "#a78bfa" },
+  { primary: "#7c3aed", rim: "#22d3ee" },
+  { primary: "#0d9488", rim: "#38bdf8" },
+  { primary: "#2563eb", rim: "#34d399" },
+  { primary: "#db2777", rim: "#a78bfa" },
+];
+
+function WorkspaceHubCore({
+  workspaceId,
+  memberCount,
+  reduced,
+}: {
+  workspaceId: number;
+  memberCount: number;
+  reduced: boolean;
+}) {
   const coreRef = useRef<THREE.Mesh>(null);
   const ringRef = useRef<THREE.Mesh>(null);
   const matRef = useRef<THREE.ShaderMaterial>(null);
 
+  const palette = WORKSPACE_PALETTES[Math.abs(workspaceId) % WORKSPACE_PALETTES.length];
+
   const initialUniforms = useMemo(
     () => ({
       uTime: { value: 0 },
-      uColor: { value: new THREE.Color("#0891b2") },
-      uRimColor: { value: new THREE.Color("#a78bfa") },
+      uColor: { value: new THREE.Color(palette.primary) },
+      uRimColor: { value: new THREE.Color(palette.rim) },
       uOpacity: { value: 0.42 },
     }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     []
   );
+
+  useEffect(() => {
+    if (matRef.current) {
+      (matRef.current.uniforms.uColor.value as THREE.Color).set(palette.primary);
+      (matRef.current.uniforms.uRimColor.value as THREE.Color).set(palette.rim);
+    }
+  }, [palette.primary, palette.rim]);
 
   useFrame((_, delta) => {
     if (reduced) return;
@@ -72,12 +98,14 @@ function WorkspaceHubCore({ memberCount, reduced }: { memberCount: number; reduc
 }
 
 function WorkspaceScene({
+  workspaceId,
   tasks,
   memberCount,
   selectedId,
   onSelect,
   reduced,
 }: {
+  workspaceId: number;
   tasks: Task[];
   memberCount: number;
   selectedId: number | null;
@@ -118,7 +146,7 @@ function WorkspaceScene({
       <ambientLight intensity={0.85} />
       <directionalLight position={[6, 8, 6]} intensity={1.1} />
 
-      <WorkspaceHubCore memberCount={memberCount} reduced={reduced} />
+      <WorkspaceHubCore workspaceId={workspaceId} memberCount={memberCount} reduced={reduced} />
 
       {nodes.map((node, idx) => {
         const active = node.task.id === selectedId || node.task.id === hoveredId;
@@ -169,7 +197,7 @@ function WorkspaceScene({
       <CameraRig
         targetPosition={cameraPos}
         lookAt={lookAt}
-        focusTrigger={`${selectedId ?? "hub"}:${tasks.length}`}
+        focusTrigger={`${workspaceId}-${selectedId ?? "hub"}:${tasks.length}`}
         reduced={reduced}
       />
     </>
@@ -177,12 +205,14 @@ function WorkspaceScene({
 }
 
 export default function NexusWorkspaceStageCanvas({
+  workspaceId,
   tasks,
   memberCount,
   selectedId,
   onSelect,
   reduced,
 }: {
+  workspaceId: number;
   tasks: Task[];
   memberCount: number;
   selectedId: number | null;
@@ -203,6 +233,7 @@ export default function NexusWorkspaceStageCanvas({
           gl={{ alpha: true, antialias: true }}
         >
           <WorkspaceScene
+            workspaceId={workspaceId}
             tasks={tasks}
             memberCount={memberCount}
             selectedId={selected?.id ?? null}

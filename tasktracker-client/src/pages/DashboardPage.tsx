@@ -123,6 +123,10 @@ export default function DashboardPage() {
     const state = location.state as { successMessage?: unknown } | null;
     return typeof state?.successMessage === "string" ? state.successMessage : "";
   });
+  const [materializedTitle] = useState(() => {
+    const state = location.state as { materializedTitle?: unknown } | null;
+    return typeof state?.materializedTitle === "string" ? state.materializedTitle : "";
+  });
 
   const scope = valueOrDefault(searchParams.get("scope"), validScope, "all");
   const search = normalizeText(searchParams.get("search") ?? "");
@@ -452,7 +456,12 @@ export default function DashboardPage() {
           </div>
 
           {/* Primary Living 3D Task Universe */}
-          <NexusTaskUniverse tasks={work?.items ?? []} />
+          <NexusTaskUniverse
+            tasks={work?.items ?? []}
+            materializedTitle={materializedTitle}
+            activeStatus={status}
+            onStatusFilter={(nextStatus) => updateQuery({ status: nextStatus, page: 1 })}
+          />
         </section>
 
         {/* Streamlined Spatial Toolbar */}

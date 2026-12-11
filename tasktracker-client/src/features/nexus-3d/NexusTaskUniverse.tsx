@@ -1,6 +1,6 @@
 import { Suspense, lazy, useMemo, useState } from "react";
 import { useUiText } from "../../i18n/uiText";
-import type { WorkTaskListItem } from "../../types/workDashboard";
+import type { WorkTaskListItem, WorkTaskStatus } from "../../types/workDashboard";
 import TaskUniverseFallback from "../task-universe/TaskUniverseFallback";
 import { toUniverseNodes } from "../task-universe/types";
 import type { UniverseLayoutMode, UniverseQuality } from "./NexusTaskUniverseCanvas";
@@ -9,7 +9,17 @@ import "../../styles/nexus-3d.css";
 
 const LazyTaskUniverse = lazy(() => import("./NexusTaskUniverseCanvas"));
 
-export default function NexusTaskUniverse({ tasks }: { tasks: WorkTaskListItem[] }) {
+export default function NexusTaskUniverse({
+  tasks,
+  materializedTitle,
+  activeStatus,
+  onStatusFilter,
+}: {
+  tasks: WorkTaskListItem[];
+  materializedTitle?: string;
+  activeStatus?: WorkTaskStatus | "";
+  onStatusFilter?: (status: WorkTaskStatus | "") => void;
+}) {
   const ui = useUiText();
   const nodes = useMemo(() => toUniverseNodes(tasks), [tasks]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -21,6 +31,14 @@ export default function NexusTaskUniverse({ tasks }: { tasks: WorkTaskListItem[]
   const canWebGL = useMemo(() => detectWebGLSupport(), []);
   const reduced = useMemo(() => prefersReducedMotion(), []);
 
+  const materializedNode = useMemo(() => {
+    if (!materializedTitle) return null;
+    const normalized = materializedTitle.trim().toLowerCase();
+    return nodes.find((n) => n.subTaskId == null && n.title.trim().toLowerCase() === normalized) ?? null;
+  }, [materializedTitle, nodes]);
+
+  const effectiveSelectedId = selectedId ?? materializedNode?.id ?? nodes[0]?.id ?? null;
+
   const handleSelect = (id: string) => {
     setResetKey(0);
     setSelectedId(id);
@@ -29,7 +47,7 @@ export default function NexusTaskUniverse({ tasks }: { tasks: WorkTaskListItem[]
   const fallback = (
     <TaskUniverseFallback
       nodes={nodes}
-      selectedId={selectedId ?? nodes[0]?.id ?? null}
+      selectedId={effectiveSelectedId}
       onSelect={handleSelect}
       showNotice={!canWebGL}
     />
@@ -115,7 +133,10 @@ export default function NexusTaskUniverse({ tasks }: { tasks: WorkTaskListItem[]
             <LazyTaskUniverse
               nodes={nodes}
               layout={layout}
-              selectedId={selectedId ?? nodes[0]?.id ?? null}
+              selectedId={effectiveSelectedId}
+              materializedId={materializedNode?.id ?? null}
+              activeStatus={activeStatus}
+              onStatusFilter={onStatusFilter}
               onSelect={handleSelect}
               resetKey={resetKey}
               quality={quality}

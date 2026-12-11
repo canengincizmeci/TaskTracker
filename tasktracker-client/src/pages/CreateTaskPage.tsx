@@ -12,6 +12,7 @@ import {
   trackFormLifecycle,
 } from "../analytics/productAnalytics";
 import TaskCreationForm from "../components/TaskCreationForm";
+import NexusTaskForge from "../features/nexus-3d/NexusTaskForge";
 import type { CreateTaskRequest } from "../types/CreateTaskRequest";
 import {
   createEmptyTaskCreationValue,
@@ -78,7 +79,10 @@ function CreateTaskPage() {
       trackFormLifecycle("form_submitted", "create_task");
       trackFeatureUsed("create_task");
       navigate("/dashboard?scope=owned", {
-        state: { successMessage: uiText("feedback.taskCreate") },
+        state: {
+          successMessage: uiText("feedback.taskCreate"),
+          materializedTitle: request.title,
+        },
       });
     } catch (reason: unknown) {
       if (!isCurrent()) return;
@@ -94,25 +98,31 @@ function CreateTaskPage() {
   };
 
   return (
-    <main className="create-task-page">
-      <section className="create-task-page__card">
-        <div className="create-task-page__header">
-          <p className="create-task-page__eyebrow">{ui("nav.myWork")}</p>
-          <h1>{ui("tasks.createTitle")}</h1>
-          <p>{ui("tasks.createDescription")}</p>
-        </div>
+    <main className="create-task-page nx-forge-page">
+      <div className="nx-forge-studio">
+        <aside className="nx-forge-studio__preview">
+          <NexusTaskForge draft={draft} submitting={submitting} />
+        </aside>
 
-        <TaskCreationForm
-          idPrefix="personal-task"
-          value={draft}
-          onChange={handleDraftChange}
-          onSubmit={handleSubmit}
-          onCancel={() => navigate("/dashboard")}
-          submitting={submitting}
-          error={error}
-          onClearError={() => setError("")}
-        />
-      </section>
+        <section className="create-task-page__card nx-forge-studio__form">
+          <div className="create-task-page__header">
+            <p className="create-task-page__eyebrow">{ui("nav.myWork")}</p>
+            <h1>{ui("tasks.createTitle")}</h1>
+            <p>{ui("tasks.createDescription")}</p>
+          </div>
+
+          <TaskCreationForm
+            idPrefix="personal-task"
+            value={draft}
+            onChange={handleDraftChange}
+            onSubmit={handleSubmit}
+            onCancel={() => navigate("/dashboard")}
+            submitting={submitting}
+            error={error}
+            onClearError={() => setError("")}
+          />
+        </section>
+      </div>
     </main>
   );
 }

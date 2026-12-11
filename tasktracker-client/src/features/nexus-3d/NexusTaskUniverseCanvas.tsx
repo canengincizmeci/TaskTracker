@@ -197,12 +197,69 @@ function StagePlatform({
   );
 }
 
+function isOverdueOrToday(dueDate: string | null, status: WorkTaskStatus): boolean {
+  if (!dueDate || status === "Completed" || status === "Cancelled") return false;
+  const [year, month, day] = dueDate.split("-").map(Number);
+  if (!year || !month || !day) return false;
+  const today = new Date();
+  const localToday = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+  const due = new Date(year, month - 1, day);
+  return due <= localToday;
+}
+
+function MaterializationBurst({
+  position,
+  color,
+  reduced,
+}: {
+  position: [number, number, number];
+  color: string;
+  reduced: boolean;
+}) {
+  const meshRef = useRef<THREE.Mesh>(null);
+  const matRef = useRef<THREE.ShaderMaterial>(null);
+
+  const initialUniforms = useMemo(
+    () => ({
+      uTime: { value: 0 },
+      uColor: { value: new THREE.Color(color) },
+      uActive: { value: 1 },
+    }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    []
+  );
+
+  useFrame((_, delta) => {
+    if (reduced) return;
+    const dt = Math.min(delta, 0.05);
+    if (matRef.current) matRef.current.uniforms.uTime.value += dt * 2.2;
+    if (meshRef.current) {
+      const s = 1 + Math.sin(matRef.current ? matRef.current.uniforms.uTime.value * 2.4 : 0) * 0.25;
+      meshRef.current.scale.set(s, s, 1);
+    }
+  });
+
+  return (
+    <mesh ref={meshRef} position={[position[0], position[1] - 0.5, position[2]]} rotation={[-Math.PI / 2, 0, 0]}>
+      <planeGeometry args={[2.6, 2.6]} />
+      <shaderMaterial
+        ref={matRef}
+        vertexShader={spatialRingVertex}
+        fragmentShader={spatialRingFragment}
+        uniforms={initialUniforms}
+        transparent
+        depthWrite={false}
+      />
+    </mesh>
+  );
+}
+
 function SpatialTaskNode({
   item,
   selected,
   hovered,
-  geometry,
-  subGeometry,
+  hasChildren,
+  geometries,
   reduced,
   onSelect,
   onHover,
@@ -210,24 +267,43 @@ function SpatialTaskNode({
   item: PositionedTask;
   selected: boolean;
   hovered: boolean;
-  geometry: THREE.BufferGeometry;
-  subGeometry: THREE.BufferGeometry;
+  hasChildren: boolean;
+  geometries: {
+    inProgress: THREE.BufferGeometry;
+    inReview: THREE.BufferGeometry;
+    completed: THREE.BufferGeometry;
+    pending: THREE.BufferGeometry;
+    sub: THREE.BufferGeometry;
+  };
   reduced: boolean;
   onSelect: (id: string) => void;
   onHover: (id: string | null) => void;
 }) {
   const groupRef = useRef<THREE.Group>(null);
+  const energyRingRef = useRef<THREE.Mesh>(null);
   const matRef = useRef<THREE.ShaderMaterial>(null);
   const spawnRef = useRef(reduced ? 1 : 0.15);
   const isChild = item.node.subTaskId != null;
   const active = selected || hovered;
+  const urgent = isOverdueOrToday(item.node.dueDate, item.node.status);
+  const highPrio = item.node.priority === "Critical" || item.node.priority === "High";
+
+  const nodeGeo = isChild
+    ? geometries.sub
+    : item.node.status === "Completed"
+      ? geometries.completed
+      : item.node.status === "InReview"
+        ? geometries.inReview
+        : item.node.status === "InProgress"
+          ? geometries.inProgress
+          : geometries.pending;
 
   const initialUniforms = useMemo(
     () => ({
       uTime: { value: 0 },
       uColor: { value: new THREE.Color(item.color) },
-      uRimColor: { value: new THREE.Color(selected ? "#fbbf24" : "#ffffff") },
-      uOpacity: { value: 0.45 },
+      uRimColor: { value: new THREE.Color(selected ? "#fbbf24" : urgent ? "#fb7185" : "#ffffff") },
+      uOpacity: { value: highPrio ? 0.56 : 0.45 },
     }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     []
@@ -236,9 +312,12 @@ function SpatialTaskNode({
   useEffect(() => {
     if (matRef.current) {
       (matRef.current.uniforms.uColor.value as THREE.Color).set(item.color);
-      (matRef.current.uniforms.uRimColor.value as THREE.Color).set(selected ? "#fbbf24" : item.color);
+      (matRef.current.uniforms.uRimColor.value as THREE.Color).set(
+        selected ? "#fbbf24" : urgent ? "#fb7185" : item.color
+      );
+      matRef.current.uniforms.uOpacity.value = highPrio ? 0.56 : 0.45;
     }
-  }, [item.color, selected]);
+  }, [item.color, selected, urgent, highPrio]);
 
   useFrame((_, delta) => {
     const dt = Math.min(delta, 0.05);
@@ -249,18 +328,22 @@ function SpatialTaskNode({
       if (spawnRef.current < 1) {
         spawnRef.current = Math.min(1, spawnRef.current + dt * 3.5);
       }
-      const targetScale = item.scale * (active ? 1.2 : 1.0) * spawnRef.current;
+      const prioBoost = item.node.priority === "Critical" ? 1.15 : item.node.priority === "High" ? 1.07 : 1.0;
+      const targetScale = item.scale * prioBoost * (active ? 1.2 : 1.0) * spawnRef.current;
       groupRef.current.scale.setScalar(targetScale);
       if (!reduced) {
-        groupRef.current.rotation.y += dt * (active ? 0.9 : 0.35);
+        groupRef.current.rotation.y += dt * (active ? 0.9 : item.node.status === "InProgress" ? 0.55 : 0.28);
       }
+    }
+    if (energyRingRef.current && !reduced) {
+      energyRingRef.current.rotation.z -= dt * 1.1;
     }
   });
 
   return (
     <group ref={groupRef} position={item.position}>
       <mesh
-        geometry={isChild ? subGeometry : geometry}
+        geometry={nodeGeo}
         onClick={(e) => {
           e.stopPropagation();
           onSelect(item.node.id);
@@ -283,14 +366,36 @@ function SpatialTaskNode({
           transparent
         />
       </mesh>
-      {(selected || item.node.status === "Completed") && (
+
+      {item.node.status === "InProgress" && !isChild && (
+        <mesh ref={energyRingRef} rotation={[Math.PI / 2.6, 0.3, 0]}>
+          <torusGeometry args={[0.68, 0.022, 8, 36]} />
+          <meshBasicMaterial color="#22d3ee" transparent opacity={0.85} />
+        </mesh>
+      )}
+
+      {item.node.status === "InReview" && !isChild && (
+        <mesh rotation={[-Math.PI / 2.4, -0.3, 0]}>
+          <torusGeometry args={[0.74, 0.022, 8, 36]} />
+          <meshBasicMaterial color="#a78bfa" transparent opacity={0.88} />
+        </mesh>
+      )}
+
+      {(selected || item.node.status === "Completed" || urgent) && (
         <mesh rotation={[Math.PI / 2, 0, 0]}>
-          <torusGeometry args={[0.72, 0.025, 8, 32]} />
+          <torusGeometry args={[urgent ? 0.82 : 0.72, urgent ? 0.03 : 0.024, 8, 32]} />
           <meshBasicMaterial
-            color={selected ? "#fbbf24" : "#34d399"}
+            color={selected ? "#fbbf24" : urgent ? "#fb7185" : "#34d399"}
             transparent
-            opacity={0.85}
+            opacity={0.88}
           />
+        </mesh>
+      )}
+
+      {hasChildren && !isChild && (
+        <mesh position={[0, -0.62, 0]} rotation={[Math.PI / 2, 0, 0]}>
+          <torusGeometry args={[0.56, 0.016, 6, 24]} />
+          <meshBasicMaterial color="#38bdf8" transparent opacity={0.6} />
         </mesh>
       )}
     </group>
@@ -330,6 +435,8 @@ function UniverseScene({
   nodes,
   layout,
   selectedId,
+  materializedId,
+  collapsedParents,
   onSelect,
   resetKey,
   quality,
@@ -338,25 +445,53 @@ function UniverseScene({
   nodes: UniverseNode[];
   layout: UniverseLayoutMode;
   selectedId: string | null;
+  materializedId: string | null;
+  collapsedParents: Set<number>;
   onSelect: (id: string) => void;
   resetKey: number;
   quality: UniverseQuality;
   reduced: boolean;
 }) {
   const [hoveredId, setHoveredId] = useState<string | null>(null);
-  const positioned = useMemo(() => computeTaskPositions(nodes, layout), [nodes, layout]);
-  const parentGeometry = useMemo(() => new THREE.IcosahedronGeometry(0.46, 0), []);
-  const subGeometry = useMemo(() => new THREE.OctahedronGeometry(0.38, 0), []);
+  const visibleNodes = useMemo(
+    () => nodes.filter((n) => n.subTaskId == null || !collapsedParents.has(n.taskId)),
+    [nodes, collapsedParents]
+  );
+  const parentChildCounts = useMemo(() => {
+    const counts = new Map<number, number>();
+    for (const n of nodes) {
+      if (n.subTaskId != null) {
+        counts.set(n.taskId, (counts.get(n.taskId) ?? 0) + 1);
+      }
+    }
+    return counts;
+  }, [nodes]);
+
+  const positioned = useMemo(() => computeTaskPositions(visibleNodes, layout), [visibleNodes, layout]);
+  const geometries = useMemo(
+    () => ({
+      inProgress: new THREE.IcosahedronGeometry(0.46, 0),
+      inReview: new THREE.OctahedronGeometry(0.48, 0),
+      completed: new THREE.DodecahedronGeometry(0.46, 0),
+      pending: new THREE.BoxGeometry(0.62, 0.62, 0.62),
+      sub: new THREE.TetrahedronGeometry(0.36, 0),
+    }),
+    []
+  );
 
   useEffect(() => {
     return () => {
-      parentGeometry.dispose();
-      subGeometry.dispose();
+      geometries.inProgress.dispose();
+      geometries.inReview.dispose();
+      geometries.completed.dispose();
+      geometries.pending.dispose();
+      geometries.sub.dispose();
       document.body.style.cursor = "auto";
     };
-  }, [parentGeometry, subGeometry]);
+  }, [geometries]);
 
   const selectedItem = positioned.find((p) => p.node.id === selectedId) ?? null;
+  const materializedItem = materializedId ? positioned.find((p) => p.node.id === materializedId) ?? null : null;
 
   // Parent-to-subtask curved Bezier relationship routes
   const subtaskEdges = useMemo(() => {
@@ -465,14 +600,22 @@ function UniverseScene({
         />
       ))}
 
+      {materializedItem && (
+        <MaterializationBurst
+          position={materializedItem.position}
+          color={materializedItem.color}
+          reduced={reduced}
+        />
+      )}
+
       {positioned.map((item) => (
         <SpatialTaskNode
           key={item.node.id}
           item={item}
           selected={item.node.id === selectedId}
           hovered={item.node.id === hoveredId}
-          geometry={parentGeometry}
-          subGeometry={subGeometry}
+          hasChildren={(parentChildCounts.get(item.node.taskId) ?? 0) > 0}
+          geometries={geometries}
           reduced={reduced}
           onSelect={onSelect}
           onHover={setHoveredId}
@@ -493,6 +636,9 @@ export default function NexusTaskUniverseCanvas({
   nodes,
   layout,
   selectedId,
+  materializedId,
+  activeStatus,
+  onStatusFilter,
   onSelect,
   resetKey,
   quality,
@@ -501,6 +647,9 @@ export default function NexusTaskUniverseCanvas({
   nodes: UniverseNode[];
   layout: UniverseLayoutMode;
   selectedId: string | null;
+  materializedId?: string | null;
+  activeStatus?: WorkTaskStatus | "";
+  onStatusFilter?: (status: WorkTaskStatus | "") => void;
   onSelect: (id: string) => void;
   resetKey: number;
   quality: UniverseQuality;
@@ -509,7 +658,22 @@ export default function NexusTaskUniverseCanvas({
   const ui = useUiText();
   const { language } = useLocale();
   const statusLabel = useTaskStatusLabel();
+  const [collapsedParents, setCollapsedParents] = useState<Set<number>>(() => new Set());
   const selected = nodes.find((n) => n.id === selectedId) ?? nodes[0] ?? null;
+
+  const selectedChildCount = selected
+    ? nodes.filter((n) => n.taskId === selected.taskId && n.subTaskId != null).length
+    : 0;
+  const isParentCollapsed = selected ? collapsedParents.has(selected.taskId) : false;
+
+  const toggleParentBranches = (taskId: number) => {
+    setCollapsedParents((prev) => {
+      const next = new Set(prev);
+      if (next.has(taskId)) next.delete(taskId);
+      else next.add(taskId);
+      return next;
+    });
+  };
 
   return (
     <div className="nx-universe-stage">
@@ -524,19 +688,46 @@ export default function NexusTaskUniverseCanvas({
             nodes={nodes}
             layout={layout}
             selectedId={selected?.id ?? null}
+            materializedId={materializedId ?? null}
+            collapsedParents={collapsedParents}
             onSelect={onSelect}
             resetKey={resetKey}
             quality={quality}
             reduced={reduced}
           />
         </Canvas>
-        <div className="nx-core-legend" aria-hidden="true">
-          {WORKFLOW_STAGES.map((st) => (
-            <span key={st} className="nx-core-legend-item">
-              <span className="nx-core-legend-dot" style={{ background: STATUS_COLORS[st] }} />
-              {statusLabel(st)}
-            </span>
-          ))}
+        <div className="nx-core-legend">
+          {onStatusFilter ? (
+            <div className="nx-stage-filter-row" role="group" aria-label={ui("common.status")}>
+              <button
+                type="button"
+                className={`nx-stage-pill${activeStatus === "" ? " nx-stage-pill--current" : ""}`}
+                aria-pressed={activeStatus === ""}
+                onClick={() => onStatusFilter("")}
+              >
+                {ui("work.allStatuses")}
+              </button>
+              {WORKFLOW_STAGES.map((st) => (
+                <button
+                  key={st}
+                  type="button"
+                  className={`nx-stage-pill${activeStatus === st ? " nx-stage-pill--current" : ""}`}
+                  aria-pressed={activeStatus === st}
+                  onClick={() => onStatusFilter(st)}
+                >
+                  <span className="nx-core-legend-dot" style={{ background: STATUS_COLORS[st] }} aria-hidden="true" />
+                  {statusLabel(st)}
+                </button>
+              ))}
+            </div>
+          ) : (
+            WORKFLOW_STAGES.map((st) => (
+              <span key={st} className="nx-core-legend-item">
+                <span className="nx-core-legend-dot" style={{ background: STATUS_COLORS[st] }} />
+                {statusLabel(st)}
+              </span>
+            ))
+          )}
         </div>
       </div>
 
@@ -557,9 +748,23 @@ export default function NexusTaskUniverseCanvas({
                 <span>{formatDate(selected.dueDate, { dateStyle: "medium" }, language)}</span>
               )}
             </div>
-            <Link className="primary-button" to={selected.detailPath}>
-              {ui("universe.openTask")} →
-            </Link>
+            <div className="nx-lens__actions">
+              <Link className="primary-button" to={selected.detailPath}>
+                {ui("universe.openTask")} →
+              </Link>
+              {selected.subTaskId == null && selectedChildCount > 0 && (
+                <button
+                  type="button"
+                  className="secondary-button"
+                  aria-expanded={!isParentCollapsed}
+                  onClick={() => toggleParentBranches(selected.taskId)}
+                >
+                  {isParentCollapsed
+                    ? ui("nexus.expandBranches")
+                    : ui("nexus.collapseBranches")} ({selectedChildCount})
+                </button>
+              )}
+            </div>
           </div>
         ) : (
           <p className="nx-lens__empty">{ui("universe.empty")}</p>

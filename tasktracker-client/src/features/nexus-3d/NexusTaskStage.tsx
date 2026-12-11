@@ -10,13 +10,17 @@ const LazyTaskStage = lazy(() => import("./NexusTaskStageCanvas"));
 export default function NexusTaskStage({
   status,
   subTasks,
+  participants,
   selectedSubTaskId,
   onSelectSubTask,
+  onClearSubTaskFocus,
 }: {
   status: Task["status"];
   subTasks: SubTask[];
+  participants: Array<{ label: string }>;
   selectedSubTaskId: number | null;
   onSelectSubTask: (id: number) => void;
+  onClearSubTaskFocus?: () => void;
 }) {
   const ui = useUiText();
   const canWebGL = useMemo(() => detectWebGLSupport(), []);
@@ -36,8 +40,10 @@ export default function NexusTaskStage({
         <LazyTaskStage
           status={status}
           subTasks={subTasks}
+          participants={participants}
           selectedSubTaskId={selectedSubTaskId}
           onSelectSubTask={onSelectSubTask}
+          onClearSubTaskFocus={onClearSubTaskFocus}
           reduced={reduced}
         />
       </Suspense>

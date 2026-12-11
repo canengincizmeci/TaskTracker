@@ -7,10 +7,12 @@ import "../../styles/nexus-3d.css";
 const LazyWorkspaceStage = lazy(() => import("./NexusWorkspaceStageCanvas"));
 
 export default function NexusWorkspaceStage({
+  workspaceId,
   tasks,
   workspaceName,
   memberCount,
 }: {
+  workspaceId: number;
   tasks: Task[];
   workspaceName: string;
   memberCount: number;
@@ -44,6 +46,7 @@ export default function NexusWorkspaceStage({
         <NexusErrorBoundary fallback={null}>
           <Suspense fallback={<div className="tu-loading" role="status">{ui("universe.loading")}</div>}>
             <LazyWorkspaceStage
+              workspaceId={workspaceId}
               tasks={tasks}
               memberCount={memberCount}
               selectedId={selectedId ?? tasks[0]?.id ?? null}

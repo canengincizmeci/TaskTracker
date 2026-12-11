@@ -7,7 +7,7 @@ import type { SubTask } from "../../types/subTask";
 import type { Task } from "../../types/task";
 import CameraRig from "./engine/CameraRig";
 import WorkflowRouteMesh from "./engine/WorkflowRouteMesh";
-import { hologramPrismFragment, hologramPrismVertex } from "./shaders";
+import { hologramPrismFragment, hologramPrismVertex, spatialRingFragment, spatialRingVertex } from "./shaders";
 
 const STAGES: Array<Task["status"]> = ["Pending", "InProgress", "InReview", "Completed"];
 const STAGE_X: Record<string, number> = {
@@ -140,21 +140,114 @@ function SubTaskBranchNode({
   );
 }
 
+function StageTransitionBurst({
+  x,
+  color,
+  reduced,
+}: {
+  x: number;
+  color: string;
+  reduced: boolean;
+}) {
+  const matRef = useRef<THREE.ShaderMaterial>(null);
+  const initialUniforms = useMemo(
+    () => ({
+      uTime: { value: 0 },
+      uColor: { value: new THREE.Color(color) },
+      uActive: { value: 1 },
+    }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    []
+  );
+
+  useEffect(() => {
+    if (matRef.current) {
+      (matRef.current.uniforms.uColor.value as THREE.Color).set(color);
+      matRef.current.uniforms.uTime.value = 0;
+    }
+  }, [color, x]);
+
+  useFrame((_, delta) => {
+    if (reduced || !matRef.current) return;
+    matRef.current.uniforms.uTime.value += Math.min(delta, 0.05) * 2.4;
+  });
+
+  return (
+    <mesh position={[x, -0.32, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+      <planeGeometry args={[2.3, 2.3]} />
+      <shaderMaterial
+        ref={matRef}
+        vertexShader={spatialRingVertex}
+        fragmentShader={spatialRingFragment}
+        uniforms={initialUniforms}
+        transparent
+        depthWrite={false}
+      />
+    </mesh>
+  );
+}
+
+function ParticipantOrbitals({
+  x,
+  count,
+  reduced,
+}: {
+  x: number;
+  count: number;
+  reduced: boolean;
+}) {
+  const groupRef = useRef<THREE.Group>(null);
+  const clamped = Math.min(Math.max(count, 0), 8);
+
+  useFrame((_, delta) => {
+    if (reduced || !groupRef.current) return;
+    groupRef.current.rotation.y += Math.min(delta, 0.05) * 0.65;
+  });
+
+  if (clamped === 0) return null;
+
+  return (
+    <group ref={groupRef} position={[x, 0.35, 0]}>
+      {Array.from({ length: clamped }).map((_, idx) => {
+        const angle = (idx / clamped) * Math.PI * 2;
+        const r = 0.98;
+        return (
+          <mesh key={idx} position={[Math.cos(angle) * r, Math.sin(angle * 2) * 0.14, Math.sin(angle) * r]}>
+            <sphereGeometry args={[0.075, 10, 10]} />
+            <meshStandardMaterial color="#38bdf8" emissive="#22d3ee" emissiveIntensity={0.85} />
+          </mesh>
+        );
+      })}
+    </group>
+  );
+}
+
 function TaskStageScene({
   status,
   subTasks,
+  participants,
   selectedSubTaskId,
   onSelectSubTask,
   reduced,
 }: {
   status: Task["status"];
   subTasks: SubTask[];
+  participants: Array<{ label: string }>;
   selectedSubTaskId: number | null;
   onSelectSubTask: (id: number) => void;
   reduced: boolean;
 }) {
   const activeIdx = STAGES.indexOf(status);
   const currentStageX = STAGE_X[status] ?? -1.4;
+  const prevStatusRef = useRef(status);
+  const [burstKey, setBurstKey] = useState(0);
+
+  useEffect(() => {
+    if (prevStatusRef.current !== status) {
+      prevStatusRef.current = status;
+      setBurstKey((k) => k + 1);
+    }
+  }, [status]);
 
   const branchNodes = useMemo(() => {
     return subTasks.map((st, idx) => {
@@ -163,6 +256,14 @@ function TaskStageScene({
       return { subTask: st, pos };
     });
   }, [subTasks, currentStageX]);
+
+  const selectedBranch = branchNodes.find((b) => b.subTask.id === selectedSubTaskId) ?? null;
+  const cameraTarget: [number, number, number] = selectedBranch
+    ? [selectedBranch.pos[0] + 0.8, selectedBranch.pos[1] + 1.5, selectedBranch.pos[2] + 3.8]
+    : [currentStageX * 0.35, 1.4, 7.6];
+  const cameraLookAt: [number, number, number] = selectedBranch
+    ? selectedBranch.pos
+    : [currentStageX * 0.2, 0, 0.3];
 
   useEffect(() => {
     return () => {
@@ -185,6 +286,15 @@ function TaskStageScene({
           reduced={reduced}
         />
       ))}
+
+      <StageTransitionBurst
+        key={`${status}-${burstKey}`}
+        x={currentStageX}
+        color={STAGE_COLORS[status] ?? "#22d3ee"}
+        reduced={reduced}
+      />
+
+      <ParticipantOrbitals x={currentStageX} count={participants.length} reduced={reduced} />
 
       {STAGES.slice(0, -1).map((stage, idx) => {
         const next = STAGES[idx + 1];
@@ -235,11 +345,11 @@ function TaskStageScene({
       ))}
 
       <CameraRig
-        targetPosition={[0, 1.4, 7.6]}
-        lookAt={[0, 0, 0.3]}
-        focusTrigger={status}
+        targetPosition={cameraTarget}
+        lookAt={cameraLookAt}
+        focusTrigger={`${status}:${selectedSubTaskId ?? "overview"}`}
         reduced={reduced}
-        minDistance={4}
+        minDistance={3.2}
         maxDistance={14}
       />
     </>
@@ -249,14 +359,18 @@ function TaskStageScene({
 export default function NexusTaskStageCanvas({
   status,
   subTasks,
+  participants,
   selectedSubTaskId,
   onSelectSubTask,
+  onClearSubTaskFocus,
   reduced,
 }: {
   status: Task["status"];
   subTasks: SubTask[];
+  participants: Array<{ label: string }>;
   selectedSubTaskId: number | null;
   onSelectSubTask: (id: number) => void;
+  onClearSubTaskFocus?: () => void;
   reduced: boolean;
 }) {
   const ui = useUiText();
@@ -274,6 +388,7 @@ export default function NexusTaskStageCanvas({
           <TaskStageScene
             status={status}
             subTasks={subTasks}
+            participants={participants}
             selectedSubTaskId={selectedSubTaskId}
             onSelectSubTask={onSelectSubTask}
             reduced={reduced}
@@ -292,6 +407,16 @@ export default function NexusTaskStageCanvas({
             </span>
           ))}
         </div>
+        {participants.length > 0 && (
+          <div className="nx-task-stage__branches">
+            <span className="nx-task-stage__label">{ui("nexus.participants")}:</span>
+            {participants.slice(0, 5).map((p) => (
+              <span key={p.label} className="nx-stage-pill">
+                {p.label}
+              </span>
+            ))}
+          </div>
+        )}
         {subTasks.length > 0 && (
           <div className="nx-task-stage__branches">
             <span className="nx-task-stage__label">{ui("nexus.subtaskBranches")}:</span>
@@ -305,6 +430,15 @@ export default function NexusTaskStageCanvas({
                 {st.title}
               </button>
             ))}
+            {selectedSubTaskId != null && onClearSubTaskFocus && (
+              <button
+                type="button"
+                className="secondary-button"
+                onClick={onClearSubTaskFocus}
+              >
+                {ui("nexus.focusOverview")}
+              </button>
+            )}
           </div>
         )}
       </div>
