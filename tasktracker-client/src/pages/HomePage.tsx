@@ -8,7 +8,7 @@ function HomePage() {
   const ui = useUiText();
   return (
     <main className="home-landing-page">
-      <NexusAmbientBackdrop mood={0.3} />
+      <NexusAmbientBackdrop mood={0.3} disableWebGL />
 
       <div className="nx-landing-inner">
         <section className="landing-hero" aria-labelledby="landing-title">

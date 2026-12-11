@@ -224,6 +224,10 @@ export default function AppShell({ children }: { children: ReactNode }) {
     pathname.startsWith("/tasks/invitations/");
 
   const routeMood = pathname.startsWith("/tasks/task-detail/") ? 1.2 : pathname.startsWith("/workspaces") ? 0.6 : 0;
+  const hasDedicated3DStage =
+    pathname === "/dashboard" ||
+    pathname.startsWith("/tasks/task-detail/") ||
+    pathname.startsWith("/workspaces/");
 
   const accountLinks = (
     <>
@@ -242,7 +246,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
 
   return (
     <div className={`app-shell app-shell--spatial${isUserRole ? " app-shell--user" : ""}`}>
-      <NexusAmbientBackdrop mood={routeMood} />
+      <NexusAmbientBackdrop mood={routeMood} disableWebGL={hasDedicated3DStage} />
       <a className="app-shell__skip-link" href="#main-content">{ui("nav.skip")}</a>
 
       {/* Floating Spatial Command Dock */}

@@ -8,7 +8,7 @@ import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { createServer } from "vite";
 
 const globals = new Map();
-let vite, dom, AuthContext, LocaleProvider, TaskUniverseBoundary, CreateTaskPage, root;
+let vite, dom, AuthContext, LocaleProvider, TaskUniverseBoundary, NexusTaskUniverse, CreateTaskPage, root;
 
 function setGlobal(name, value) {
   if (!globals.has(name)) {
@@ -50,6 +50,7 @@ before(async () => {
   ({ AuthContext } = await vite.ssrLoadModule("/src/context/authContextValue.ts"));
   ({ LocaleProvider } = await vite.ssrLoadModule("/src/i18n/LocaleProvider.tsx"));
   ({ default: TaskUniverseBoundary } = await vite.ssrLoadModule("/src/features/task-universe/TaskUniverseBoundary.tsx"));
+  ({ default: NexusTaskUniverse } = await vite.ssrLoadModule("/src/features/nexus-3d/NexusTaskUniverse.tsx"));
   ({ default: CreateTaskPage } = await vite.ssrLoadModule("/src/pages/CreateTaskPage.tsx"));
 });
 
@@ -186,4 +187,64 @@ test("CreateTaskPage prefills task title from ?title= query parameter", async ()
   const titleInput = container.querySelector('input[name="title"]');
   assert.ok(titleInput, "Title input should be rendered");
   assert.equal(titleInput.value, "Review editorial draft");
+});
+
+test("NexusTaskUniverse renders accessible fallback clusters when WebGL is unavailable", async () => {
+  const container = dom.window.document.getElementById("root");
+  root = createRoot(container);
+
+  await act(async () => {
+    root.render(
+      h(
+        MemoryRouter,
+        null,
+        h(
+          AuthContext.Provider,
+          {
+            value: {
+              token: null,
+              user: null,
+              isAuthenticated: false,
+              loginToContext: () => {},
+              logout: () => {},
+            },
+          },
+          h(
+            LocaleProvider,
+            null,
+            h(NexusTaskUniverse, {
+              tasks: [
+                {
+                  taskId: 55,
+                  subTaskId: null,
+                  parentTitle: null,
+                  version: 1,
+                  title: "Nexus Spatial Route",
+                  description: "Verify fallback",
+                  category: "Engineering",
+                  status: "InProgress",
+                  priority: "High",
+                  dueDate: null,
+                  ownerId: 1,
+                  ownerUserName: "ux_owner",
+                  assigneeUserId: 1,
+                  assigneeUserName: "ux_owner",
+                  isOwned: true,
+                  isAssigned: true,
+                  isShared: false,
+                  nextAction: "Submit",
+                  latestSubmissionId: null,
+                  reviewSubmittedAt: null,
+                  createdAt: "2026-12-11T10:00:00Z",
+                },
+              ],
+            })
+          )
+        )
+      )
+    );
+  });
+
+  assert.ok(container.querySelector(".tu-fallback"), "NexusTaskUniverse should render fallback when WebGL is unavailable");
+  assert.ok(container.querySelector('a[href="/tasks/task-detail/55"]'), "Should link to task notebook");
 });

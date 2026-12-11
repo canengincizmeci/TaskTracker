@@ -5,13 +5,19 @@ import "../../styles/nexus-3d.css";
 
 const LazyAmbientCanvas = lazy(() => import("./NexusAmbientCanvas"));
 
-export default function NexusAmbientBackdrop({ mood = 0 }: { mood?: number }) {
+export default function NexusAmbientBackdrop({
+  mood = 0,
+  disableWebGL = false,
+}: {
+  mood?: number;
+  disableWebGL?: boolean;
+}) {
   const { theme } = useTheme();
   const isDark = theme === "dark";
   const canWebGL = useMemo(() => detectWebGLSupport(), []);
   const reduced = useMemo(() => prefersReducedMotion(), []);
 
-  if (!canWebGL) {
+  if (disableWebGL || !canWebGL) {
     return <div className="nx-ambient nx-ambient--css" aria-hidden="true" />;
   }
 

@@ -7,6 +7,7 @@ import { createWorkspaceTask, getWorkspaceTasks } from "../api/workspaceService"
 import { errorMessage } from "../api/errorMessage";
 import LoadingSpinner from "./LoadingSpinner";
 import TaskCreationForm from "./TaskCreationForm";
+import NexusWorkspaceStage from "../features/nexus-3d/NexusWorkspaceStage";
 import type { Task } from "../types/task";
 import {
   createEmptyTaskCreationValue,
@@ -191,7 +192,13 @@ export default function WorkspaceTasksSection({ workspace }: { workspace: Worksp
           <span>{canCreate ? "Create the first task for this workspace." : "An Owner or Admin can create tasks here."}</span>
         </div>
       ) : (
-        <div className="workspace-task-list">
+        <>
+          <NexusWorkspaceStage
+            tasks={tasks}
+            workspaceName={workspace.name}
+            memberCount={workspace.members.length}
+          />
+          <div className="workspace-task-list">
           {tasks.map((task) => (
             <Link className="workspace-task-row" key={task.id} to={`/tasks/task-detail/${task.id}`}>
               <span className={`workspace-task-signal workspace-task-signal--${task.status.toLowerCase()}`}
@@ -218,7 +225,8 @@ export default function WorkspaceTasksSection({ workspace }: { workspace: Worksp
               </div>
             </Link>
           ))}
-        </div>
+          </div>
+        </>
       )}
     </section>
   );

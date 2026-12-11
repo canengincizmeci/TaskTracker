@@ -9,7 +9,7 @@ import { errorMessage } from "../api/errorMessage";
 import { trackFeatureUsed, trackSearchResults } from "../analytics/productAnalytics";
 import DashboardWorkItem from "../components/DashboardWorkItem";
 import LoadingSpinner from "../components/LoadingSpinner";
-import NexusCommandCore from "../features/nexus-3d/NexusCommandCore";
+import NexusTaskUniverse from "../features/nexus-3d/NexusTaskUniverse";
 import { normalizeText, textCapacityIssue } from "../validation/text";
 import { validationContract } from "../validation/contract.generated";
 import type {
@@ -451,8 +451,8 @@ export default function DashboardPage() {
             )}
           </div>
 
-          {/* Default Visible Live 3D Spatial Core */}
-          <NexusCommandCore tasks={work?.items ?? []} />
+          {/* Primary Living 3D Task Universe */}
+          <NexusTaskUniverse tasks={work?.items ?? []} />
         </section>
 
         {/* Streamlined Spatial Toolbar */}

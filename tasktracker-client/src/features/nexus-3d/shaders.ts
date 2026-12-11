@@ -38,7 +38,6 @@ export const auroraBackdropFragment = /* glsl */ `
     vec3 color = mix(base, glowA, nebula * 0.55 * radial);
     color = mix(color, glowB, (1.0 - nebula) * 0.42 * radial);
 
-    // Subtle spatial coordinate grid lines
     vec2 grid = abs(fract(uv * vec2(18.0, 11.0) - 0.5) - 0.5) / fwidth(uv * vec2(18.0, 11.0));
     float line = 1.0 - min(min(grid.x, grid.y), 1.0);
     float gridAlpha = mix(0.04, 0.075, uDark) * radial;
@@ -82,5 +81,57 @@ export const hologramPrismFragment = /* glsl */ `
     float alpha = clamp(uOpacity + fresnel * 0.48, 0.16, 0.96);
 
     gl_FragColor = vec4(col, alpha);
+  }
+`;
+
+export const energyStreamVertex = /* glsl */ `
+  varying vec2 vUv;
+  void main() {
+    vUv = uv;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }
+`;
+
+export const energyStreamFragment = /* glsl */ `
+  uniform float uTime;
+  uniform vec3 uColor;
+  uniform float uHighlight;
+  uniform float uSpeed;
+  varying vec2 vUv;
+
+  void main() {
+    float flow = fract(vUv.x * 3.0 - uTime * uSpeed);
+    float pulse = smoothstep(0.0, 0.25, flow) * (1.0 - smoothstep(0.25, 0.72, flow));
+    float core = 0.28 + pulse * 0.72;
+    vec3 col = uColor * (0.85 + uHighlight * 0.85 + pulse * 0.7);
+    float alpha = clamp(core * (0.42 + uHighlight * 0.45), 0.16, 0.95);
+    gl_FragColor = vec4(col, alpha);
+  }
+`;
+
+export const spatialRingVertex = /* glsl */ `
+  varying vec2 vUv;
+  void main() {
+    vUv = uv;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }
+`;
+
+export const spatialRingFragment = /* glsl */ `
+  uniform float uTime;
+  uniform vec3 uColor;
+  uniform float uActive;
+  varying vec2 vUv;
+
+  void main() {
+    vec2 p = vUv * 2.0 - 1.0;
+    float r = length(p);
+    float outerRing = smoothstep(0.96, 0.91, r) * smoothstep(0.76, 0.84, r);
+    float innerRing = smoothstep(0.56, 0.52, r) * smoothstep(0.45, 0.49, r);
+    float angle = atan(p.y, p.x);
+    float sweep = 0.55 + 0.45 * sin(angle * 2.0 - uTime * 1.4);
+    float fill = (1.0 - smoothstep(0.0, 0.92, r)) * (0.08 + uActive * 0.14);
+    float alpha = clamp(outerRing * sweep * (0.45 + uActive * 0.45) + innerRing * 0.35 + fill, 0.0, 0.9);
+    gl_FragColor = vec4(uColor, alpha);
   }
 `;

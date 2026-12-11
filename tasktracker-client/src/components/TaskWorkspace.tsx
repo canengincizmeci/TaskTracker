@@ -22,7 +22,7 @@ import { TaskWorkspaceActivity } from "./TaskCollaborationPanel";
 import TaskEditDialog, { TaskDialog } from "./TaskEditDialog";
 import TaskMlConsentDialog from "./TaskMlConsentDialog";
 import SubTasksSection from "./SubTasksSection";
-import NexusHolographicHeader from "../features/nexus-3d/NexusHolographicHeader";
+import NexusTaskStage from "../features/nexus-3d/NexusTaskStage";
 
 import { tabs, type View } from "../utils/taskWorkspaceViews";
 
@@ -186,8 +186,17 @@ export default function TaskWorkspace({ task, view, refreshTask, refreshFailed }
 
   const terminal = task.status === "Completed" || task.status === "Cancelled";
   const date = task.dueDate?.slice(0, 10);
-  const totalSubTasks = subTasks.items?.length ?? 0;
-  const completedSubTasks = subTasks.items?.filter(item => item.status === "Completed").length ?? 0;
+  const selectedSubTaskParam = new URLSearchParams(location.search).get("subtask");
+  const selectedSubTaskId = selectedSubTaskParam && /^[1-9]\d*$/.test(selectedSubTaskParam)
+    ? Number(selectedSubTaskParam)
+    : null;
+  const selectSubTaskFromStage = (subTaskId: number) => {
+    const params = new URLSearchParams(location.search);
+    params.delete("submission");
+    params.set("subtask", String(subTaskId));
+    params.delete("view");
+    navigate({ pathname: location.pathname, search: params.toString(), hash: "" }, { replace: true, preventScrollReset: true });
+  };
   return <main className="task-detail-page tw-page"><div className="tw-canvas nb-folio nx-notebook" data-status={task.status.toLowerCase()}>
     <header className="tw-header nx-notebook__header">
       <div className="tw-utility"><Link to={back} className="tw-back"><Icon name="back" />
@@ -226,12 +235,13 @@ export default function TaskWorkspace({ task, view, refreshTask, refreshFailed }
             <span className="tw-meta"><Icon name="priority" />{workText("priority", { priority: taskPriorityLabel(task.priority, ui) })}</span>
           </div>
         </div>
-        <NexusHolographicHeader
-          status={task.status}
-          completedSubtasks={completedSubTasks}
-          totalSubtasks={totalSubTasks}
-        />
       </div>
+      <NexusTaskStage
+        status={task.status}
+        subTasks={subTasks.items ?? []}
+        selectedSubTaskId={selectedSubTaskId}
+        onSelectSubTask={selectSubTaskFromStage}
+      />
     </header>
 
     <div className="tw-tabbar" role="tablist" aria-label={ui("tasks.views")} ref={tabList}>

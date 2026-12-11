@@ -24,10 +24,10 @@
   font-weight: 600;
 }
 
-/* Spatial Command Deck */
+/* Spatial Command Deck: Full-width Living 3D Universe + Briefing Strip */
 .nx-command-deck {
   display: grid;
-  grid-template-columns: minmax(320px, 0.92fr) minmax(0, 1.28fr);
+  grid-template-columns: minmax(0, 1fr);
   gap: 16px;
   align-items: stretch;
 }

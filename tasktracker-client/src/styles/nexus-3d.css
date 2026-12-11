@@ -301,3 +301,107 @@
     height: 300px;
   }
 }
+
+/* Phase 2: Living 3D Task Universe, Workflow Stage & Workspace Hub */
+.nx-universe-shell {
+  padding: 16px;
+}
+
+.nx-universe-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.nx-universe-stage {
+  display: grid;
+  grid-template-columns: minmax(0, 1.55fr) minmax(260px, 0.85fr);
+  gap: 14px;
+  align-items: stretch;
+}
+
+.nx-universe-canvas-wrap {
+  position: relative;
+  min-height: 360px;
+  height: clamp(360px, 46vw, 460px);
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-lg);
+  background: radial-gradient(circle at 50% 45%, var(--color-primary-soft), transparent 76%);
+  overflow: hidden;
+}
+
+/* Spatial Task Notebook Stage */
+.nx-task-stage {
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface-muted);
+}
+
+.nx-task-stage__canvas {
+  height: 180px;
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-md);
+  background: radial-gradient(circle at 50% 50%, var(--color-primary-soft), transparent 76%);
+  overflow: hidden;
+}
+
+.nx-task-stage__hud {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 14px;
+}
+
+.nx-task-stage__label {
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--color-primary-text);
+}
+
+.nx-task-stage__stages,
+.nx-task-stage__branches {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.nx-stage-pill {
+  padding: 3px 9px;
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-full);
+  font-size: var(--text-2xs);
+  color: var(--color-text-muted);
+}
+
+.nx-stage-pill--current {
+  border-color: var(--color-primary-border);
+  background: var(--color-primary-soft);
+  color: var(--color-primary-text);
+  font-weight: 700;
+}
+
+@media (max-width: 900px) {
+  .nx-universe-stage {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .nx-universe-canvas-wrap {
+    min-height: 280px;
+    height: 300px;
+  }
+}
+
+@media (max-width: 520px) {
+  .nx-task-stage__canvas {
+    height: 150px;
+  }
+}
