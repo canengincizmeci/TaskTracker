@@ -1,0 +1,303 @@
+/* Project Nexus Spatial 3D Surfaces */
+
+.nx-ambient {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-ambient);
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.nx-ambient--css {
+  background:
+    radial-gradient(circle at 18% 20%, var(--color-primary-soft), transparent 46%),
+    radial-gradient(circle at 82% 76%, var(--color-review-soft), transparent 48%),
+    var(--color-page);
+}
+
+/* Command Center 3D Core */
+.nx-core-shell {
+  position: relative;
+  display: grid;
+  gap: 12px;
+  padding: 16px;
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-xl);
+  background: var(--glass-bg);
+  backdrop-filter: var(--glass-blur);
+  box-shadow: var(--shadow-md);
+}
+
+.nx-core-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.nx-core-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  font-weight: 600;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--color-primary-text);
+}
+
+.nx-core-pulse {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--color-primary-text);
+  box-shadow: 0 0 10px var(--color-primary-text);
+}
+
+.nx-core-stage {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(240px, 0.85fr);
+  gap: 14px;
+  align-items: stretch;
+}
+
+.nx-core-canvas-wrap {
+  position: relative;
+  min-height: 300px;
+  height: 340px;
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-lg);
+  background: radial-gradient(circle at 50% 45%, var(--color-primary-soft), transparent 72%);
+  overflow: hidden;
+}
+
+.nx-core-canvas-wrap--expanded {
+  height: 460px;
+}
+
+.nx-core-legend {
+  position: absolute;
+  left: 10px;
+  bottom: 10px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 5px 10px;
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-full);
+  background: var(--glass-bg-strong);
+  backdrop-filter: var(--glass-blur);
+  font-size: var(--text-2xs);
+  color: var(--color-text-secondary);
+  pointer-events: none;
+}
+
+.nx-core-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.nx-core-legend-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+}
+
+/* Holographic Task Lens (HTML Overlay / Inspector) */
+.nx-lens {
+  display: grid;
+  align-content: space-between;
+  gap: 12px;
+  padding: 14px;
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface-muted);
+}
+
+.nx-lens__card {
+  display: grid;
+  gap: 8px;
+}
+
+.nx-lens__folio {
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  color: var(--color-primary-text);
+}
+
+.nx-lens__card h3 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 1.05rem;
+  font-weight: 600;
+  line-height: 1.25;
+  color: var(--color-text);
+}
+
+.nx-lens__card p {
+  margin: 0;
+  font-size: var(--text-xs);
+  line-height: 1.45;
+  color: var(--color-text-muted);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.nx-lens__meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  font-size: var(--text-2xs);
+  color: var(--color-text-secondary);
+}
+
+.nx-lens__pills {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  max-height: 112px;
+  overflow-y: auto;
+}
+
+.nx-lens__pill {
+  padding: 4px 8px;
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-full);
+  background: var(--glass-bg);
+  color: var(--color-text-secondary);
+  font: inherit;
+  font-size: var(--text-2xs);
+  font-weight: 500;
+  cursor: pointer;
+  max-width: 170px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transition:
+    border-color var(--transition-fast),
+    background-color var(--transition-fast),
+    color var(--transition-fast);
+}
+
+.nx-lens__pill:hover {
+  border-color: var(--color-primary-border);
+  color: var(--color-text);
+}
+
+.nx-lens__pill--active {
+  border-color: var(--color-primary);
+  background: var(--color-primary-soft);
+  color: var(--color-primary-text);
+  font-weight: 600;
+}
+
+/* Holographic Task Notebook 3D Header Prism */
+.nx-holo-header {
+  width: 116px;
+  height: 92px;
+  flex: 0 0 auto;
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-md);
+  background: radial-gradient(circle at 50% 50%, var(--color-primary-soft), transparent 74%);
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+}
+
+.nx-holo-fallback {
+  width: 44px;
+  height: 44px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-primary-border);
+  background: linear-gradient(135deg, var(--color-primary-soft), var(--color-review-soft));
+  box-shadow: var(--glow-primary);
+  transform: rotate(12deg);
+}
+
+/* Landing Hero 3D Stage */
+.nx-landing-3d {
+  position: relative;
+  min-height: 380px;
+  height: clamp(360px, 46vw, 500px);
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-xl);
+  background: var(--glass-bg);
+  backdrop-filter: var(--glass-blur);
+  box-shadow: var(--shadow-lg), var(--glow-primary);
+  overflow: hidden;
+}
+
+.nx-landing-3d__hud {
+  position: absolute;
+  inset: auto 16px 16px 16px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-md);
+  background: var(--glass-bg-strong);
+  backdrop-filter: var(--glass-blur);
+  pointer-events: none;
+}
+
+.nx-landing-3d__hud strong {
+  font-family: var(--font-display);
+  font-size: var(--text-sm);
+  color: var(--color-text);
+}
+
+.nx-landing-3d__hud span {
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  color: var(--color-primary-text);
+}
+
+.nx-landing-fallback {
+  height: 100%;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+}
+
+.nx-landing-fallback__stack {
+  width: min(100%, 340px);
+  height: 220px;
+  border: 1px solid var(--color-primary-border);
+  border-radius: var(--radius-lg);
+  background: linear-gradient(145deg, var(--color-primary-soft), var(--color-review-soft));
+  box-shadow: var(--glow-primary);
+}
+
+@media (max-width: 900px) {
+  .nx-core-stage {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .nx-core-canvas-wrap {
+    min-height: 240px;
+    height: 260px;
+  }
+}
+
+@media (max-width: 560px) {
+  .nx-holo-header {
+    width: 84px;
+    height: 72px;
+  }
+
+  .nx-landing-3d {
+    min-height: 280px;
+    height: 300px;
+  }
+}

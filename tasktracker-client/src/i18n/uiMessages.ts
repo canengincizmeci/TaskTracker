@@ -1221,4 +1221,13 @@ export const uiMessages = {
   "universe.selectHint": ["Select any node in 3D space or from the index below to inspect details.", "Ayrıntıları görmek için 3B alandan veya aşağıdaki dizinden bir düğüm seçin."],
   "universe.keyboardList": ["Task index", "Görev dizini"],
   "universe.loading": ["Loading 3D Task Universe…", "3B Görev Evreni yükleniyor…"],
+  "nexus.commandCenter": ["Command Center", "Komuta Merkezi"],
+  "nexus.commandPalette": ["Command palette", "Komut paleti"],
+  "nexus.commandPlaceholder": ["Jump to a workspace, page, or action…", "Bir çalışma alanına, sayfaya veya eyleme geçin…"],
+  "nexus.commandEmpty": ["No matching commands", "Eşleşen komut yok"],
+  "nexus.spatialCore": ["Spatial Work Core · Live 3D", "Uzamsal Çalışma Çekirdeği · Canlı 3B"],
+  "nexus.expandSpace": ["Expand 3D", "3B Genişlet"],
+  "nexus.compactSpace": ["Compact 3D", "3B Küçült"],
+  "nexus.holographicView": ["Holographic Workspace · 2035", "Holografik Çalışma Alanı · 2035"],
+  "nexus.landingTag": ["Spatial Task Operating System", "Uzamsal Görev İşletim Sistemi"],
 } as const;

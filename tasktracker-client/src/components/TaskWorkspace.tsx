@@ -22,6 +22,7 @@ import { TaskWorkspaceActivity } from "./TaskCollaborationPanel";
 import TaskEditDialog, { TaskDialog } from "./TaskEditDialog";
 import TaskMlConsentDialog from "./TaskMlConsentDialog";
 import SubTasksSection from "./SubTasksSection";
+import NexusHolographicHeader from "../features/nexus-3d/NexusHolographicHeader";
 
 import { tabs, type View } from "../utils/taskWorkspaceViews";
 
@@ -185,8 +186,10 @@ export default function TaskWorkspace({ task, view, refreshTask, refreshFailed }
 
   const terminal = task.status === "Completed" || task.status === "Cancelled";
   const date = task.dueDate?.slice(0, 10);
-  return <main className="task-detail-page tw-page"><div className="tw-canvas nb-folio" data-status={task.status.toLowerCase()}>
-    <header className="tw-header">
+  const totalSubTasks = subTasks.items?.length ?? 0;
+  const completedSubTasks = subTasks.items?.filter(item => item.status === "Completed").length ?? 0;
+  return <main className="task-detail-page tw-page"><div className="tw-canvas nb-folio nx-notebook" data-status={task.status.toLowerCase()}>
+    <header className="tw-header nx-notebook__header">
       <div className="tw-utility"><Link to={back} className="tw-back"><Icon name="back" />
         {task.workspaceId != null ? task.workspaceName ?? ui("common.workspace") : ui("notebook.backToDesk")}</Link>
         <div className="tw-tools">{task.canEdit && <button ref={editButton} className="tw-control" type="button" disabled={blocked}
@@ -208,17 +211,26 @@ export default function TaskWorkspace({ task, view, refreshTask, refreshFailed }
               {task.canDelete && <button type="button" className="tw-danger" disabled={blocked} onClick={() => ask("delete")}>{ui("tasks.delete")}</button>}
             </div>}</div>}</div>
       </div>
-      <div className="tw-context">
-        <span className="nb-folio__id">{ui("notebook.folio")} #{task.id}</span>
-        <span className={`tw-status tw-status--${task.status.toLowerCase()}`}>{taskStatusLabel(task.status)}</span>
-        {task.category && <span className="nb-folio__category">{task.category}</span>}
-      </div>
-      <h1>{task.title}</h1>
-      <div className="tw-properties">
-        <TaskResponsibility task={task} onChanged={refreshTask} disabled={blocked || editing} />
-        <span className="tw-meta" title={ui("common.date")}><Icon name="calendar" />
-          {date ? <time dateTime={date}>{ui("common.due")} {formatDate(date, { dateStyle: "medium" }, language)}</time> : ui("tasks.noDeadline")}</span>
-        <span className="tw-meta"><Icon name="priority" />{workText("priority", { priority: taskPriorityLabel(task.priority, ui) })}</span>
+      <div className="nx-notebook__hero">
+        <div className="nx-notebook__hero-copy">
+          <div className="tw-context">
+            <span className="nb-folio__id">{ui("notebook.folio")} #{task.id}</span>
+            <span className={`tw-status tw-status--${task.status.toLowerCase()}`}>{taskStatusLabel(task.status)}</span>
+            {task.category && <span className="nb-folio__category">{task.category}</span>}
+          </div>
+          <h1>{task.title}</h1>
+          <div className="tw-properties">
+            <TaskResponsibility task={task} onChanged={refreshTask} disabled={blocked || editing} />
+            <span className="tw-meta" title={ui("common.date")}><Icon name="calendar" />
+              {date ? <time dateTime={date}>{ui("common.due")} {formatDate(date, { dateStyle: "medium" }, language)}</time> : ui("tasks.noDeadline")}</span>
+            <span className="tw-meta"><Icon name="priority" />{workText("priority", { priority: taskPriorityLabel(task.priority, ui) })}</span>
+          </div>
+        </div>
+        <NexusHolographicHeader
+          status={task.status}
+          completedSubtasks={completedSubTasks}
+          totalSubtasks={totalSubTasks}
+        />
       </div>
     </header>
 

@@ -6,10 +6,10 @@ import { getMyWorkspaces } from "../api/workspaceService";
 import { useUnreadCount } from "../hooks/useUnreadCount";
 import { useAuth } from "../context/AuthContext";
 import type { WorkspaceListItem } from "../types/workspace";
+import NexusAmbientBackdrop from "../features/nexus-3d/NexusAmbientBackdrop";
 import BrandMark from "./BrandMark";
+import CommandPalette from "./CommandPalette";
 import ThemeToggle from "./ThemeToggle";
-
-const SIDEBAR_STORAGE_KEY = "tasktracker-sidebar-collapsed";
 
 type ShellIconName =
   | "work"
@@ -23,8 +23,7 @@ type ShellIconName =
   | "logout"
   | "menu"
   | "close"
-  | "collapse"
-  | "expand";
+  | "search";
 
 function ShellIcon({ name }: { name: ShellIconName }) {
   const paths: Record<ShellIconName, ReactNode> = {
@@ -39,8 +38,7 @@ function ShellIcon({ name }: { name: ShellIconName }) {
     logout: <><path d="M10 5H5v14h5M14 8l4 4-4 4M9 12h9" /></>,
     menu: <path d="M4 7h16M4 12h16M4 17h16" />,
     close: <path d="m6 6 12 12M18 6 6 18" />,
-    collapse: <><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M9 4v16M15 10l-2 2 2 2" /></>,
-    expand: <><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M9 4v16M13 10l2 2-2 2" /></>,
+    search: <><circle cx="11" cy="11" r="6" /><path d="m16 16 4 4" /></>,
   };
 
   return <svg className="navigation-icon" aria-hidden="true" viewBox="0 0 24 24">{paths[name]}</svg>;
@@ -49,15 +47,6 @@ function ShellIcon({ name }: { name: ShellIconName }) {
 function UnreadBadge({ count }: { count: number }) {
   if (count <= 0) return null;
   return <span className="app-shell__unread" aria-hidden="true">{count > 99 ? "99+" : count}</span>;
-}
-
-function readInitialSidebarCollapsed(): boolean {
-  if (typeof window === "undefined") return false;
-  try {
-    return window.localStorage?.getItem(SIDEBAR_STORAGE_KEY) === "true";
-  } catch {
-    return false;
-  }
 }
 
 function pageTitle(pathname: string, ui: (key: UiKey) => string, workspaces: WorkspaceListItem[]) {
@@ -87,7 +76,6 @@ function ShellNavLink({
   count,
   end = false,
   active = false,
-  collapsed = false,
   onClick,
 }: {
   to: string;
@@ -96,7 +84,6 @@ function ShellNavLink({
   count?: number;
   end?: boolean;
   active?: boolean;
-  collapsed?: boolean;
   onClick?: () => void;
 }) {
   const t = useTranslation("navigation");
@@ -105,7 +92,6 @@ function ShellNavLink({
       to={to}
       end={end}
       onClick={onClick}
-      title={collapsed ? label : undefined}
       aria-label={count ? t("unread", { label, count }) : label}
       aria-current={active ? "page" : undefined}
       className={({ isActive }) => `app-shell__nav-link${isActive || active ? " app-shell__nav-link--active" : ""}`}
@@ -125,11 +111,13 @@ export default function AppShell({ children }: { children: ReactNode }) {
   const { isAuthenticated, token, user, logout } = useAuth();
   const displayedUnreadCount = useUnreadCount(isAuthenticated ? token : null);
   const [accountOpen, setAccountOpen] = useState(false);
+  const [wsOpen, setWsOpen] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
-  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(readInitialSidebarCollapsed);
+  const [paletteOpen, setPaletteOpen] = useState(false);
   const [workspaces, setWorkspaces] = useState<WorkspaceListItem[]>([]);
   const accountContainerRef = useRef<HTMLDivElement>(null);
   const accountButtonRef = useRef<HTMLButtonElement>(null);
+  const wsContainerRef = useRef<HTMLDivElement>(null);
   const mobileButtonRef = useRef<HTMLButtonElement>(null);
   const mobileCloseButtonRef = useRef<HTMLButtonElement>(null);
 
@@ -137,34 +125,40 @@ export default function AppShell({ children }: { children: ReactNode }) {
   const pathname = location.pathname;
 
   useEffect(() => {
-    if (!isAuthenticated || !isUserRole) {
-      return;
-    }
-
+    if (!isAuthenticated || !isUserRole) return;
     let cancelled = false;
     getMyWorkspaces()
       .then((list) => {
-        if (!cancelled && Array.isArray(list)) {
-          setWorkspaces(list);
-        }
+        if (!cancelled && Array.isArray(list)) setWorkspaces(list);
       })
-      .catch(() => {
-        // Silently ignore workspace quick-nav load failures so shell never blocks navigation
-      });
-
-    return () => {
-      cancelled = true;
-    };
+      .catch(() => {});
+    return () => { cancelled = true; };
   }, [isAuthenticated, isUserRole, token, pathname]);
 
   useEffect(() => {
-    if (!accountOpen && !mobileOpen) return;
+    const onGlobalKey = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        setAccountOpen(false);
+        setWsOpen(false);
+        setMobileOpen(false);
+        setPaletteOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener("keydown", onGlobalKey);
+    return () => window.removeEventListener("keydown", onGlobalKey);
+  }, []);
+
+  useEffect(() => {
+    if (!accountOpen && !mobileOpen && !wsOpen) return;
 
     const closeOnEscape = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
       if (mobileOpen) {
         setMobileOpen(false);
         mobileButtonRef.current?.focus();
+      } else if (wsOpen) {
+        setWsOpen(false);
       } else {
         setAccountOpen(false);
         accountButtonRef.current?.focus();
@@ -172,8 +166,12 @@ export default function AppShell({ children }: { children: ReactNode }) {
     };
 
     const closeOnOutsidePointer = (event: PointerEvent) => {
-      if (accountOpen && accountContainerRef.current && !accountContainerRef.current.contains(event.target as Node)) {
+      const target = event.target as Node;
+      if (accountOpen && accountContainerRef.current && !accountContainerRef.current.contains(target)) {
         setAccountOpen(false);
+      }
+      if (wsOpen && wsContainerRef.current && !wsContainerRef.current.contains(target)) {
+        setWsOpen(false);
       }
     };
 
@@ -183,22 +181,11 @@ export default function AppShell({ children }: { children: ReactNode }) {
       window.removeEventListener("keydown", closeOnEscape);
       document.removeEventListener("pointerdown", closeOnOutsidePointer);
     };
-  }, [accountOpen, mobileOpen]);
-
-  const toggleSidebarCollapsed = () => {
-    setSidebarCollapsed((prev) => {
-      const next = !prev;
-      try {
-        window.localStorage?.setItem(SIDEBAR_STORAGE_KEY, String(next));
-      } catch {
-        // Ignore storage restrictions
-      }
-      return next;
-    });
-  };
+  }, [accountOpen, mobileOpen, wsOpen]);
 
   const closeNavigation = () => {
     setAccountOpen(false);
+    setWsOpen(false);
     setMobileOpen(false);
   };
 
@@ -236,31 +223,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
   const inboxActive = pathname === "/notifications" || pathname === "/tasks/invitations" ||
     pathname.startsWith("/tasks/invitations/");
 
-  const visibleWorkspaces = activeWorkspaces.slice(0, 5);
-
-  const primaryNavItems = (collapsed: boolean, onItemClick?: () => void) => (
-    <>
-      {isUserRole && (
-        <>
-          <ShellNavLink to="/dashboard" icon="work" label={ui("nav.myWork")} end active={myWorkActive} collapsed={collapsed} onClick={onItemClick} />
-          <ShellNavLink to="/workspaces" icon="workspace" label={ui("nav.workspaces")} end={false} active={workspacesActive} collapsed={collapsed} onClick={onItemClick} />
-        </>
-      )}
-      <ShellNavLink
-        to="/notifications"
-        icon="inbox"
-        label={ui("nav.inbox")}
-        count={displayedUnreadCount}
-        end
-        active={inboxActive}
-        collapsed={collapsed}
-        onClick={onItemClick}
-      />
-      {user?.role === "Admin" && (
-        <ShellNavLink to="/admin-dashboard" icon="admin" label={ui("account.admin")} end collapsed={collapsed} onClick={onItemClick} />
-      )}
-    </>
-  );
+  const routeMood = pathname.startsWith("/tasks/task-detail/") ? 1.2 : pathname.startsWith("/workspaces") ? 0.6 : 0;
 
   const accountLinks = (
     <>
@@ -277,134 +240,14 @@ export default function AppShell({ children }: { children: ReactNode }) {
     </>
   );
 
-  const shellClassName = [
-    "app-shell",
-    isUserRole ? "app-shell--user" : "",
-    sidebarCollapsed ? "app-shell--collapsed" : "",
-  ].filter(Boolean).join(" ");
-
   return (
-    <div className={shellClassName}>
+    <div className={`app-shell app-shell--spatial${isUserRole ? " app-shell--user" : ""}`}>
+      <NexusAmbientBackdrop mood={routeMood} />
       <a className="app-shell__skip-link" href="#main-content">{ui("nav.skip")}</a>
 
-      <aside className="app-shell__sidebar" aria-label={ui("nav.sidebar")}>
-        <div className="app-shell__sidebar-header">
-          <Link
-            className="app-shell__brand"
-            to={user?.role === "Admin" ? "/admin-dashboard" : "/dashboard"}
-            aria-label="TaskTracker"
-            title={sidebarCollapsed ? "TaskTracker" : undefined}
-          >
-            <span className="app-shell__brand-mark" aria-hidden="true">
-              <BrandMark />
-            </span>
-            {!sidebarCollapsed && (
-              <span className="app-shell__brand-copy">
-                <strong>TaskTracker</strong>
-              </span>
-            )}
-          </Link>
-
-          <button
-            type="button"
-            className="app-shell__collapse-btn"
-            aria-expanded={!sidebarCollapsed}
-            aria-label={ui(sidebarCollapsed ? "nav.expandSidebar" : "nav.collapseSidebar")}
-            title={ui(sidebarCollapsed ? "nav.expandSidebar" : "nav.collapseSidebar")}
-            onClick={toggleSidebarCollapsed}
-          >
-            <ShellIcon name={sidebarCollapsed ? "expand" : "collapse"} />
-          </button>
-        </div>
-
-        {isUserRole && (
-          <Link
-            className="app-shell__create"
-            to="/tasks/create-task"
-            aria-label={ui("common.createTask")}
-            title={sidebarCollapsed ? ui("common.createTask") : undefined}
-          >
-            <ShellIcon name="create" />
-            {!sidebarCollapsed && <span>{ui("common.createTask")}</span>}
-          </Link>
-        )}
-
-        <nav className="app-shell__primary-nav" aria-label={ui("nav.primary")}>
-          {!sidebarCollapsed && <span className="app-shell__nav-label">{ui("nav.general")}</span>}
-          {primaryNavItems(sidebarCollapsed)}
-        </nav>
-
-        {isUserRole && !sidebarCollapsed && (
-          <div className="app-shell__workspaces" aria-label={ui("nav.yourWorkspaces")}>
-            <div className="app-shell__workspaces-header">
-              <span className="app-shell__nav-label">{ui("nav.yourWorkspaces")}</span>
-            </div>
-            {visibleWorkspaces.length > 0 ? (
-              <div className="app-shell__workspace-list">
-                {visibleWorkspaces.map((ws) => {
-                  const wsPath = `/workspaces/${ws.id}`;
-                  const initial = ws.name.trim().charAt(0).toUpperCase() || "W";
-                  return (
-                    <NavLink
-                      key={ws.id}
-                      to={wsPath}
-                      className={({ isActive }) =>
-                        `app-shell__workspace-link${isActive ? " app-shell__workspace-link--active" : ""}`
-                      }
-                    >
-                      <span className="app-shell__workspace-badge" aria-hidden="true">{initial}</span>
-                      <span className="app-shell__workspace-name">{ws.name}</span>
-                    </NavLink>
-                  );
-                })}
-                {activeWorkspaces.length > 5 && (
-                  <Link className="app-shell__workspace-more" to="/workspaces">
-                    {ui("nav.allWorkspaces")}
-                  </Link>
-                )}
-              </div>
-            ) : (
-              <Link className="app-shell__workspace-empty" to="/workspaces">
-                {ui("nav.noWorkspaces")}
-              </Link>
-            )}
-          </div>
-        )}
-
-        <div className="app-shell__account" ref={accountContainerRef}>
-          <button
-            ref={accountButtonRef}
-            type="button"
-            className="app-shell__account-button"
-            aria-expanded={accountOpen}
-            aria-controls="shell-account-navigation"
-            aria-label={ui(accountOpen ? "nav.closeAccount" : "nav.openAccount")}
-            title={sidebarCollapsed ? accountLabel : undefined}
-            onClick={() => setAccountOpen((current) => !current)}
-          >
-            <span className="app-shell__avatar" aria-hidden="true">{accountInitial}</span>
-            {!sidebarCollapsed && (
-              <>
-                <span className="app-shell__account-copy">
-                  <strong>{accountLabel}</strong>
-                  <small>{user?.role ?? "Account"}</small>
-                </span>
-                <svg className="app-shell__chevron" aria-hidden="true" viewBox="0 0 24 24">
-                  <path d="m8 10 4 4 4-4" />
-                </svg>
-              </>
-            )}
-          </button>
-          {accountOpen && (
-            <nav id="shell-account-navigation" className="app-shell__account-popover" aria-label={ui("nav.account")}>
-              {accountLinks}
-            </nav>
-          )}
-        </div>
-      </aside>
-
-      <div className="app-shell__main">
-        <header className="app-shell__topbar">
+      {/* Floating Spatial Command Dock */}
+      <header className="app-shell__dock">
+        <div className="app-shell__dock-left">
           <button
             ref={mobileButtonRef}
             type="button"
@@ -417,70 +260,47 @@ export default function AppShell({ children }: { children: ReactNode }) {
             <ShellIcon name={mobileOpen ? "close" : "menu"} />
           </button>
 
-          <div className="app-shell__topbar-context">
-            <span className="app-shell__topbar-brand">TaskTracker</span>
-            <span className="app-shell__topbar-sep" aria-hidden="true">/</span>
-            <strong className="app-shell__topbar-title">{currentTitle}</strong>
-          </div>
+          <Link
+            className="app-shell__brand"
+            to={user?.role === "Admin" ? "/admin-dashboard" : "/dashboard"}
+            aria-label="TaskTracker"
+          >
+            <span className="app-shell__brand-mark" aria-hidden="true">
+              <BrandMark />
+            </span>
+            <span className="app-shell__brand-copy">
+              <strong>TaskTracker</strong>
+            </span>
+          </Link>
 
-          <div className="app-shell__topbar-actions">
-            <ThemeToggle compact className="app-shell__topbar-theme" />
-            <Link className="app-shell__topbar-inbox" to="/notifications" aria-label={inboxAriaLabel}>
-              <ShellIcon name="inbox" />
-              <UnreadBadge count={displayedUnreadCount} />
-            </Link>
-          </div>
-        </header>
+          <span className="app-shell__dock-crumb" aria-hidden="true">/</span>
+          <span className="app-shell__dock-page">{currentTitle}</span>
+        </div>
 
-        {mobileOpen && (
-          <>
-            <button
-              type="button"
-              className="app-shell__scrim"
-              aria-label={ui("nav.closeMenu")}
-              onClick={() => {
-                setMobileOpen(false);
-                mobileButtonRef.current?.focus();
-              }}
-            />
-            <aside id="shell-mobile-panel" className="app-shell__mobile-panel" aria-label={ui("nav.navigation")}>
-              <header className="app-shell__mobile-panel-header">
-                <span className="app-shell__avatar" aria-hidden="true">{accountInitial}</span>
-                <div className="app-shell__mobile-user">
-                  <strong>{accountLabel}</strong>
-                  <small>{user?.role ?? "Account"}</small>
-                </div>
-                <button
-                  ref={mobileCloseButtonRef}
-                  type="button"
-                  className="app-shell__mobile-panel-close"
-                  aria-label={ui("nav.closeMenu")}
-                  onClick={() => {
-                    setMobileOpen(false);
-                    mobileButtonRef.current?.focus();
-                  }}
-                >
-                  <ShellIcon name="close" />
-                </button>
-              </header>
-
-              <div className="app-shell__mobile-panel-body">
-                {isUserRole && (
-                  <Link className="app-shell__create" to="/tasks/create-task" onClick={closeNavigation}>
-                    <ShellIcon name="create" />
-                    <span>{ui("common.createTask")}</span>
-                  </Link>
+        {/* Center Spatial Navigation Pills (Desktop) */}
+        <nav className="app-shell__dock-nav" aria-label={ui("nav.primary")}>
+          {isUserRole && (
+            <>
+              <ShellNavLink to="/dashboard" icon="work" label={ui("nav.myWork")} end active={myWorkActive} />
+              <div className="app-shell__ws-switcher" ref={wsContainerRef}>
+                <ShellNavLink to="/workspaces" icon="workspace" label={ui("nav.workspaces")} active={workspacesActive} />
+                {activeWorkspaces.length > 0 && (
+                  <button
+                    type="button"
+                    className="app-shell__ws-chevron"
+                    aria-expanded={wsOpen}
+                    aria-label={ui("nav.yourWorkspaces")}
+                    onClick={() => setWsOpen((v) => !v)}
+                  >
+                    <svg className="app-shell__chevron" aria-hidden="true" viewBox="0 0 24 24">
+                      <path d="m8 10 4 4 4-4" />
+                    </svg>
+                  </button>
                 )}
-
-                <nav className="app-shell__mobile-section" aria-label={ui("nav.primary")}>
-                  <span className="app-shell__nav-label">{ui("nav.general")}</span>
-                  {primaryNavItems(false, closeNavigation)}
-                </nav>
-
-                {isUserRole && visibleWorkspaces.length > 0 && (
-                  <nav className="app-shell__mobile-section" aria-label={ui("nav.yourWorkspaces")}>
+                {wsOpen && (
+                  <div className="app-shell__ws-popover" role="region" aria-label={ui("nav.yourWorkspaces")}>
                     <span className="app-shell__nav-label">{ui("nav.yourWorkspaces")}</span>
-                    {visibleWorkspaces.map((ws) => (
+                    {activeWorkspaces.slice(0, 6).map((ws) => (
                       <NavLink
                         key={ws.id}
                         to={`/workspaces/${ws.id}`}
@@ -495,24 +315,181 @@ export default function AppShell({ children }: { children: ReactNode }) {
                         <span className="app-shell__workspace-name">{ws.name}</span>
                       </NavLink>
                     ))}
-                  </nav>
+                    <Link className="app-shell__workspace-more" to="/workspaces" onClick={closeNavigation}>
+                      {ui("nav.allWorkspaces")} →
+                    </Link>
+                  </div>
                 )}
-
-                <nav className="app-shell__mobile-section" aria-label={ui("nav.administration")}>
-                  <span className="app-shell__nav-label">{ui("account.settings")}</span>
-                  {accountLinks}
-                  <ThemeToggle className="app-shell__theme-toggle" />
-                </nav>
               </div>
-            </aside>
-          </>
-        )}
+            </>
+          )}
+          <ShellNavLink
+            to="/notifications"
+            icon="inbox"
+            label={ui("nav.inbox")}
+            count={displayedUnreadCount}
+            end
+            active={inboxActive}
+          />
+          {user?.role === "Admin" && (
+            <ShellNavLink to="/admin-dashboard" icon="admin" label={ui("account.admin")} end />
+          )}
+        </nav>
 
-        <main id="main-content" className="app-shell__content" tabIndex={-1}>
-          {children}
-        </main>
-      </div>
+        {/* Right Spatial Actions */}
+        <div className="app-shell__dock-right">
+          <button
+            type="button"
+            className="app-shell__palette-trigger"
+            onClick={() => setPaletteOpen(true)}
+            aria-label={ui("nexus.commandPalette")}
+            title={`${ui("nexus.commandPalette")} (Ctrl+K)`}
+          >
+            <ShellIcon name="search" />
+            <kbd>Ctrl K</kbd>
+          </button>
 
+          {isUserRole && (
+            <Link className="app-shell__create" to="/tasks/create-task" aria-label={ui("common.createTask")}>
+              <ShellIcon name="create" />
+              <span>{ui("common.createTask")}</span>
+            </Link>
+          )}
+
+          <ThemeToggle compact className="app-shell__topbar-theme" />
+
+          <Link className="app-shell__topbar-inbox" to="/notifications" aria-label={inboxAriaLabel}>
+            <ShellIcon name="inbox" />
+            <UnreadBadge count={displayedUnreadCount} />
+          </Link>
+
+          <div className="app-shell__account" ref={accountContainerRef}>
+            <button
+              ref={accountButtonRef}
+              type="button"
+              className="app-shell__account-button"
+              aria-expanded={accountOpen}
+              aria-controls="shell-account-navigation"
+              aria-label={ui(accountOpen ? "nav.closeAccount" : "nav.openAccount")}
+              onClick={() => setAccountOpen((current) => !current)}
+            >
+              <span className="app-shell__avatar" aria-hidden="true">{accountInitial}</span>
+              <span className="app-shell__account-copy">
+                <strong>{accountLabel}</strong>
+              </span>
+              <svg className="app-shell__chevron" aria-hidden="true" viewBox="0 0 24 24">
+                <path d="m8 10 4 4 4-4" />
+              </svg>
+            </button>
+            {accountOpen && (
+              <nav id="shell-account-navigation" className="app-shell__account-popover" aria-label={ui("nav.account")}>
+                {accountLinks}
+              </nav>
+            )}
+          </div>
+        </div>
+      </header>
+
+      {/* Mobile Slide-Over Glass Drawer */}
+      {mobileOpen && (
+        <>
+          <button
+            type="button"
+            className="app-shell__scrim"
+            aria-label={ui("nav.closeMenu")}
+            onClick={() => {
+              setMobileOpen(false);
+              mobileButtonRef.current?.focus();
+            }}
+          />
+          <aside id="shell-mobile-panel" className="app-shell__mobile-panel" aria-label={ui("nav.navigation")}>
+            <header className="app-shell__mobile-panel-header">
+              <span className="app-shell__avatar" aria-hidden="true">{accountInitial}</span>
+              <div className="app-shell__mobile-user">
+                <strong>{accountLabel}</strong>
+                <small>{user?.role ?? "Account"}</small>
+              </div>
+              <button
+                ref={mobileCloseButtonRef}
+                type="button"
+                className="app-shell__mobile-panel-close"
+                aria-label={ui("nav.closeMenu")}
+                onClick={() => {
+                  setMobileOpen(false);
+                  mobileButtonRef.current?.focus();
+                }}
+              >
+                <ShellIcon name="close" />
+              </button>
+            </header>
+
+            <div className="app-shell__mobile-panel-body">
+              {isUserRole && (
+                <Link className="app-shell__create" to="/tasks/create-task" onClick={closeNavigation}>
+                  <ShellIcon name="create" />
+                  <span>{ui("common.createTask")}</span>
+                </Link>
+              )}
+
+              <nav className="app-shell__mobile-section" aria-label={ui("nav.primary")}>
+                <span className="app-shell__nav-label">{ui("nav.general")}</span>
+                {isUserRole && (
+                  <>
+                    <ShellNavLink to="/dashboard" icon="work" label={ui("nav.myWork")} end active={myWorkActive} onClick={closeNavigation} />
+                    <ShellNavLink to="/workspaces" icon="workspace" label={ui("nav.workspaces")} active={workspacesActive} onClick={closeNavigation} />
+                  </>
+                )}
+                <ShellNavLink
+                  to="/notifications"
+                  icon="inbox"
+                  label={ui("nav.inbox")}
+                  count={displayedUnreadCount}
+                  end
+                  active={inboxActive}
+                  onClick={closeNavigation}
+                />
+                {user?.role === "Admin" && (
+                  <ShellNavLink to="/admin-dashboard" icon="admin" label={ui("account.admin")} end onClick={closeNavigation} />
+                )}
+              </nav>
+
+              {isUserRole && activeWorkspaces.length > 0 && (
+                <nav className="app-shell__mobile-section" aria-label={ui("nav.yourWorkspaces")}>
+                  <span className="app-shell__nav-label">{ui("nav.yourWorkspaces")}</span>
+                  {activeWorkspaces.slice(0, 6).map((ws) => (
+                    <NavLink
+                      key={ws.id}
+                      to={`/workspaces/${ws.id}`}
+                      onClick={closeNavigation}
+                      className={({ isActive }) =>
+                        `app-shell__workspace-link${isActive ? " app-shell__workspace-link--active" : ""}`
+                      }
+                    >
+                      <span className="app-shell__workspace-badge" aria-hidden="true">
+                        {ws.name.trim().charAt(0).toUpperCase() || "W"}
+                      </span>
+                      <span className="app-shell__workspace-name">{ws.name}</span>
+                    </NavLink>
+                  ))}
+                </nav>
+              )}
+
+              <nav className="app-shell__mobile-section" aria-label={ui("nav.administration")}>
+                <span className="app-shell__nav-label">{ui("account.settings")}</span>
+                {accountLinks}
+                <ThemeToggle className="app-shell__theme-toggle" />
+              </nav>
+            </div>
+          </aside>
+        </>
+      )}
+
+      {/* Main Spatial Viewport */}
+      <main id="main-content" className="app-shell__content" tabIndex={-1}>
+        {children}
+      </main>
+
+      {/* Mobile Floating Bottom Spatial Dock */}
       {isUserRole && (
         <nav className="app-shell__mobile-nav" aria-label={ui("nav.mobile")}>
           <ShellNavLink to="/dashboard" icon="work" label={ui("nav.myWork")} end active={myWorkActive} />
@@ -528,6 +505,14 @@ export default function AppShell({ children }: { children: ReactNode }) {
           />
         </nav>
       )}
+
+      <CommandPalette
+        open={paletteOpen}
+        onClose={() => setPaletteOpen(false)}
+        isUserRole={isUserRole}
+        isAdminRole={user?.role === "Admin"}
+        workspaces={activeWorkspaces}
+      />
     </div>
   );
 }

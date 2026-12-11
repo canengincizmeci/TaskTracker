@@ -84,8 +84,9 @@ test("design foundation tokens and shared component primitives are defined for l
     "--text-sm:",
     "--leading-normal:",
     "--z-drawer:",
-    "--shell-sidebar-width:",
-    "--shell-sidebar-collapsed-width:",
+    "--glass-bg:",
+    "--glass-blur:",
+    "--glow-primary:",
   ]) {
     assert.ok(foundations.includes(token), `Missing token in foundations.css: ${token}`);
   }
@@ -147,19 +148,25 @@ test("AppShell renders collapsible sidebar, live workspace quick-nav, and accoun
       await new Promise((resolve) => setTimeout(resolve, 20));
     });
 
-    // Workspace quick-nav rendered from API
-    const wsLink = container.querySelector('a[href="/workspaces/7"]');
-    assert.ok(wsLink, "Sidebar should render workspace quick-nav link");
+    // Workspace switcher popover rendered from API
+    const wsChevron = container.querySelector(".app-shell__ws-chevron");
+    assert.ok(wsChevron, "Workspace switcher chevron should be present");
+    await act(async () => {
+      wsChevron.click();
+    });
+    const wsLink = container.querySelector('.app-shell__ws-popover a[href="/workspaces/7"]');
+    assert.ok(wsLink, "Workspace switcher should render workspace quick-nav link");
     assert.ok(wsLink.textContent.includes("Product Design"));
 
-    // Sidebar collapse toggle persists state
-    const collapseBtn = container.querySelector(".app-shell__collapse-btn");
-    assert.ok(collapseBtn, "Collapse button should be present");
+    // Command Palette opens and lists workspace
+    const paletteBtn = container.querySelector(".app-shell__palette-trigger");
+    assert.ok(paletteBtn, "Command palette trigger should be present");
     await act(async () => {
-      collapseBtn.click();
+      paletteBtn.click();
     });
-    assert.ok(container.querySelector(".app-shell--collapsed"), "Shell should enter collapsed state");
-    assert.equal(dom.window.localStorage.getItem("tasktracker-sidebar-collapsed"), "true");
+    const paletteDialog = container.querySelector(".nx-palette");
+    assert.ok(paletteDialog, "Command palette dialog should open");
+    assert.ok(paletteDialog.textContent.includes("Product Design"));
 
     // Account popover includes Privacy link
     const accountBtn = container.querySelector(".app-shell__account-button");

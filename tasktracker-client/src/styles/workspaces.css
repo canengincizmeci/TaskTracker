@@ -3,7 +3,7 @@
   min-height: 100%;
   padding: 20px var(--page-gutter) 52px;
   color: var(--color-text);
-  background: var(--color-page);
+  background: transparent;
 }
 
 .workspace-shell {

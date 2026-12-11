@@ -12,35 +12,54 @@
   --tw-warn: var(--color-warning);
   --tw-danger: var(--color-danger);
   min-height: calc(100svh - var(--shell-topbar-height));
-  padding: clamp(20px, 3vw, 32px) var(--page-gutter) 72px;
-  background: var(--color-page);
+  padding: clamp(18px, 3vw, 28px) var(--page-gutter) 72px;
+  background: transparent;
   color: var(--color-text);
 }
 
 .tw-canvas {
-  width: min(100%, 900px);
+  width: min(100%, 960px);
+  min-width: 0;
   margin: 0 auto;
   display: grid;
   gap: 18px;
 }
 
-/* Signature Living Task Notebook Folio */
-.nb-folio {
-  --nb-binding: var(--color-border-strong);
+/* Holographic Liquid-Glass Notebook */
+.nb-folio,
+.nx-notebook {
+  --nb-binding: var(--color-primary-text);
   position: relative;
-  padding: clamp(18px, 3vw, 28px);
-  border: 1px solid var(--color-border-strong);
+  min-width: 0;
+  padding: clamp(14px, 3vw, 28px);
+  border: 1px solid var(--glass-border);
   border-left: 4px solid var(--nb-binding);
-  border-radius: var(--radius-lg);
-  background: var(--color-paper);
-  box-shadow: var(--shadow-paper);
+  border-radius: var(--radius-xl);
+  background: var(--glass-bg);
+  backdrop-filter: var(--glass-blur);
+  box-shadow: var(--shadow-lg);
 }
 
 .nb-folio[data-status="pending"] { --nb-binding: var(--color-text-subtle); }
-.nb-folio[data-status="inprogress"] { --nb-binding: var(--color-primary); }
+.nb-folio[data-status="inprogress"] { --nb-binding: var(--color-primary-text); }
 .nb-folio[data-status="inreview"] { --nb-binding: var(--color-review); }
 .nb-folio[data-status="completed"] { --nb-binding: var(--color-success); }
 .nb-folio[data-status="cancelled"] { --nb-binding: var(--color-danger); }
+
+.nx-notebook__hero {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.nx-notebook__hero-copy {
+  min-width: 0;
+  flex: 1;
+  display: grid;
+  gap: 10px;
+}
 
 .nb-folio__id {
   font-family: var(--font-mono);
@@ -108,6 +127,7 @@
 }
 
 .tw-header {
+  min-width: 0;
   display: grid;
   gap: 12px;
   padding-bottom: 16px;
@@ -273,11 +293,11 @@
 .tw-header h1 {
   margin: 0;
   color: var(--color-text);
-  font-family: var(--font-serif);
+  font-family: var(--font-display);
   font-size: clamp(1.65rem, 3vw, 2.25rem);
-  font-weight: 500;
+  font-weight: 700;
   line-height: 1.12;
-  letter-spacing: -0.025em;
+  letter-spacing: -0.03em;
   overflow-wrap: anywhere;
 }
 
@@ -301,6 +321,8 @@
 }
 
 .tw-tabbar {
+  max-width: 100%;
+  min-width: 0;
   flex-wrap: nowrap;
   gap: 4px;
   padding: 0 4px;
@@ -338,9 +360,10 @@
 }
 
 .tw-tabbar button[aria-selected="true"] {
-  border-color: var(--color-border-strong);
-  background: var(--color-surface-elevated);
-  color: var(--color-text);
+  border-color: var(--color-primary-border);
+  background: var(--color-primary-soft);
+  color: var(--color-primary-text);
+  box-shadow: var(--glow-primary);
   margin-bottom: -1px;
   padding-bottom: 1px;
 }
@@ -406,9 +429,9 @@
   display: grid;
   gap: 10px;
   padding: 18px 20px;
-  border: 1px solid var(--color-paper-ruled);
-  border-radius: var(--radius-md);
-  background: var(--color-surface-elevated);
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface-muted);
   box-shadow: var(--shadow-xs);
 }
 
