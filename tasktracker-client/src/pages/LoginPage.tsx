@@ -36,7 +36,7 @@ function LoginPage() {
       setError("");
       const response = await login({ email: submittedEmail, password });
       const token = response.data.accessToken.token;
-      loginToContext(token, response.data.refreshToken, response.data.accessToken.expiration);
+      loginToContext(token, response.data.accessToken.expiration);
       toast.success(uiText("feedback.loginOk"));
 
       if (redirect) {

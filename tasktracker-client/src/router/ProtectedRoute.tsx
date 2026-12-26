@@ -1,6 +1,7 @@
 import { useUiText } from "../i18n/uiText";
 import { Link, Navigate, useLocation } from "react-router-dom";
-import { getAccessToken, clearAuthTokens } from "../utils/authStorage";
+import LoadingSpinner from "../components/LoadingSpinner";
+import { useAuthState } from "../context/authContextValue";
 import { getRolesFromToken, isTokenExpired } from "../utils/jwtHelper";
 
 type ProtectedRouteProps = {
@@ -11,22 +12,15 @@ type ProtectedRouteProps = {
 function ProtectedRoute({ children, requiredRole }: ProtectedRouteProps) {
   const ui = useUiText();
   const location = useLocation();
-  const token = getAccessToken();
+  const { token, isRestoring } = useAuthState();
 
   const redirectPath = `${location.pathname}${location.search}`;
 
-  if (!token) {
-    return (
-      <Navigate
-        to={`/login?redirect=${encodeURIComponent(redirectPath)}`}
-        replace
-      />
-    );
+  if (isRestoring) {
+    return <LoadingSpinner />;
   }
 
-  if (isTokenExpired(token)) {
-    clearAuthTokens();
-
+  if (!token || isTokenExpired(token)) {
     return (
       <Navigate
         to={`/login?redirect=${encodeURIComponent(redirectPath)}`}

@@ -1,5 +1,6 @@
 import { Navigate } from "react-router-dom";
-import { getAccessToken } from "../utils/authStorage";
+import LoadingSpinner from "../components/LoadingSpinner";
+import { useAuthState } from "../context/authContextValue";
 import { getRoleFromToken, isTokenExpired } from "../utils/jwtHelper";
 
 type GuestRouteProps = {
@@ -7,7 +8,11 @@ type GuestRouteProps = {
 };
 
 function GuestRoute({ children }: GuestRouteProps) {
-  const token = getAccessToken();
+  const { token, isRestoring } = useAuthState();
+
+  if (isRestoring) {
+    return <LoadingSpinner />;
+  }
 
   if (!token || isTokenExpired(token)) {
     return <>{children}</>;
