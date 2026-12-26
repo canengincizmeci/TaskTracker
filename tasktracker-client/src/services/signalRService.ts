@@ -1,11 +1,11 @@
 import { HubConnectionBuilder, LogLevel } from "@microsoft/signalr";
-import { getAccessToken } from "../utils/authStorage";
+import { getValidAccessToken } from "../utils/authSession";
 
 const apiBaseUrl = import.meta.env.VITE_API_BASE_URL.replace(/\/api\/?$/, "");
 
 const notificationHubConnection = new HubConnectionBuilder()
   .withUrl(`${apiBaseUrl}/hubs/notifications`, {
-    accessTokenFactory: () => getAccessToken() ?? "",
+    accessTokenFactory: async () => (await getValidAccessToken()) ?? "",
   })
   .configureLogging(LogLevel.None)
   .withAutomaticReconnect()

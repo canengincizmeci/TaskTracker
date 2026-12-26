@@ -98,19 +98,23 @@ type RegisterResponse = {
 };
 
 async function refreshToken(
-  data: RefreshTokenRequest
+  data: RefreshTokenRequest = { refreshToken: "" }
 ): Promise<RefreshTokenResponse> {
-  const response = await axiosClient.post("/Auth/refresh-token", data);
+  const response = await axiosClient.post("/Auth/refresh-token", data, { withCredentials: true });
   return response.data;
 }
 
 async function login(data: LoginRequest): Promise<LoginResponse> {
-  const response = await axiosClient.post("/Auth/login", data);
+  const response = await axiosClient.post("/Auth/login", data, { withCredentials: true });
   return response.data;
 }
 
-export async function revokeSession(refreshToken: string): Promise<void> {
-  await axios.post(`${import.meta.env.VITE_API_BASE_URL}/Auth/logout`, { refreshToken }, { timeout: 10_000 });
+export async function revokeSession(refreshToken?: string | null): Promise<void> {
+  await axios.post(
+    `${import.meta.env.VITE_API_BASE_URL}/Auth/logout`,
+    refreshToken ? { refreshToken } : {},
+    { withCredentials: true, timeout: 10_000 }
+  );
 }
 
 export async function getProfile(signal: AbortSignal): Promise<{ username: string; preferredLanguage?: Language | null }> {
