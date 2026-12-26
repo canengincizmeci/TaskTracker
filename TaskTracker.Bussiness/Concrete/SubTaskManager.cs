@@ -18,13 +18,8 @@ public class SubTaskManager(IUnitOfWork unitOfWork, ISubTaskDal subTasks, ITaskS
     IWorkspaceDal workspaces, ITaskCollaborationService collaboration, INotificationService notifications,
     ILogger<SubTaskManager> logger, IProductAnalyticsService? productAnalytics = null) : ISubTaskService
 {
-    private const string ConcurrentChange = "The subtask changed. Refresh and retry.";
-    private const string LockedParent = "The parent task is locked for subtask changes.";
-    private const string InvalidState = "The subtask is in a state that does not allow this action.";
-    private const string InvalidId = "Resource identifiers must be positive.";
-    private const string ParticipationPolicyChanged = "The participation ML consent policy changed. Refresh and review it before giving consent.";
-    private const string ActiveAssignmentRequired = "Participation consent can only be granted for an active assignment period.";
-    private const string ParticipationConsentVersionRequired = "A participation consent decision and a valid subtask version are required.";
+    
+    
 
     public async Task<IDataResult<SubTaskDto>> CreateAsync(int taskId, CreateSubTaskDto dto, int userId)
     {
@@ -44,7 +39,7 @@ public class SubTaskManager(IUnitOfWork unitOfWork, ISubTaskDal subTasks, ITaskS
             if (parent.OwnerId != userId)
                 return (new ErrorDataResult<SubTaskDto>(Messages.AuthorizationDenied), false);
             if (IsParentLocked(parent))
-                return (new ConflictDataResult<SubTaskDto>(LockedParent), false);
+                return (new ConflictDataResult<SubTaskDto>(Messages.LockedParent), false);
             if (!await EligibleParticipantsAsync(parent, participants))
                 return (new ConflictDataResult<SubTaskDto>("The selected user is ineligible for subtask responsibility."), false);
             var subTask = new SubTask
@@ -104,7 +99,7 @@ public class SubTaskManager(IUnitOfWork unitOfWork, ISubTaskDal subTasks, ITaskS
         int userId, int? assignmentId = null)
     {
         if (taskId <= 0 || subTaskId <= 0 || (assignmentId.HasValue && assignmentId.Value <= 0))
-            return new ErrorDataResult<SubTaskParticipationConsentDto>(InvalidId);
+            return new ErrorDataResult<SubTaskParticipationConsentDto>(Messages.InvalidId);
 
         await using var transaction = await unitOfWork.BeginTransactionAsync();
         await LockScopeAsync(taskId);
@@ -135,14 +130,14 @@ public class SubTaskManager(IUnitOfWork unitOfWork, ISubTaskDal subTasks, ITaskS
     public Task<IDataResult<SubTaskParticipationConsentDto>> UpdateParticipationConsentAsync(int taskId, int subTaskId,
         UpdateSubTaskParticipationConsentDto dto, int userId)
     {
-        if (subTaskId <= 0) return Invalid<SubTaskParticipationConsentDto>(InvalidId);
+        if (subTaskId <= 0) return Invalid<SubTaskParticipationConsentDto>(Messages.InvalidId);
         var validation = SubTaskValidators.ParticipationConsent.Validate(dto);
         if (!validation.IsValid) return Invalid<SubTaskParticipationConsentDto>(validation);
 
         var granted = dto.Granted!.Value;
         if (granted && dto.PolicyVersion != SubTaskParticipationConsentEvent.CurrentPolicyVersion)
             return Task.FromResult<IDataResult<SubTaskParticipationConsentDto>>(
-                new ConflictDataResult<SubTaskParticipationConsentDto>(ParticipationPolicyChanged));
+                new ConflictDataResult<SubTaskParticipationConsentDto>(Messages.ParticipationPolicyChanged));
 
         return WriteAsync<SubTaskParticipationConsentDto>(taskId, userId, async parent =>
         {
@@ -165,18 +160,18 @@ public class SubTaskManager(IUnitOfWork unitOfWork, ISubTaskDal subTasks, ITaskS
             if (granted)
             {
                 if (!isActivePeriod || !eligible || (await HasClosedWorkingEpochAsync(taskId, userId)))
-                    return (new ConflictDataResult<SubTaskParticipationConsentDto>(ActiveAssignmentRequired), false);
+                    return (new ConflictDataResult<SubTaskParticipationConsentDto>(Messages.ActiveAssignmentRequired), false);
                 if (dto.Version is null)
-                    return (new ErrorDataResult<SubTaskParticipationConsentDto>(ParticipationConsentVersionRequired), false);
+                    return (new ErrorDataResult<SubTaskParticipationConsentDto>(Messages.ParticipationConsentVersionRequired), false);
                 if (subTask.Version != dto.Version)
-                    return (new ConflictDataResult<SubTaskParticipationConsentDto>(ConcurrentChange), false);
+                    return (new ConflictDataResult<SubTaskParticipationConsentDto>(Messages.ConcurrentChangeForTask), false);
             }
             else if (isActivePeriod && eligible)
             {
                 if (dto.Version is null)
-                    return (new ErrorDataResult<SubTaskParticipationConsentDto>(ParticipationConsentVersionRequired), false);
+                    return (new ErrorDataResult<SubTaskParticipationConsentDto>(Messages.ParticipationConsentVersionRequired), false);
                 if (subTask.Version != dto.Version)
-                    return (new ConflictDataResult<SubTaskParticipationConsentDto>(ConcurrentChange), false);
+                    return (new ConflictDataResult<SubTaskParticipationConsentDto>(Messages.ConcurrentChangeForTask), false);
             }
             else
             {
@@ -283,7 +278,7 @@ public class SubTaskManager(IUnitOfWork unitOfWork, ISubTaskDal subTasks, ITaskS
         {
             var explicitMatch = subTask.Assignments.SingleOrDefault(x => x.Id == assignmentId.Value);
             if (explicitMatch is null)
-                return (null, false, ActiveAssignmentRequired);
+                return (null, false, Messages.ActiveAssignmentRequired);
             if (explicitMatch.UserId != userId)
                 return (null, true, null);
             return (explicitMatch, false, null);
@@ -293,7 +288,7 @@ public class SubTaskManager(IUnitOfWork unitOfWork, ISubTaskDal subTasks, ITaskS
         if (active is not null)
             return (active, false, null);
         if (granted)
-            return (null, false, ActiveAssignmentRequired);
+            return (null, false, Messages.ActiveAssignmentRequired);
 
         var closedPeriods = subTask.Assignments
             .Where(x => x.UserId == userId && x.RemovedAtUtc is not null)
@@ -383,7 +378,7 @@ public class SubTaskManager(IUnitOfWork unitOfWork, ISubTaskDal subTasks, ITaskS
         return ChangeAsync(taskId, subTaskId, new SubTaskCommandDto { Version = dto.Version }, userId,
             async (_, subTask) =>
             {
-                if (!IsEditable(subTask)) return new ConflictResult(InvalidState);
+                if (!IsEditable(subTask)) return new ConflictResult(Messages.InvalidState);
                 if (dto.DueDate != subTask.DueDate && DueDateIsPast(dto))
                     return new ErrorResult("Due date must be today or later when changed.");
                 var title = dto.Title.Trim();
@@ -430,7 +425,7 @@ public class SubTaskManager(IUnitOfWork unitOfWork, ISubTaskDal subTasks, ITaskS
         int[] before = [];
         return ChangeAsync(taskId, subTaskId, dto, userId, async (parent, child) =>
         {
-            if (child.Status is TaskStatus.Completed or TaskStatus.Cancelled) return new ConflictResult(InvalidState);
+            if (child.Status is TaskStatus.Completed or TaskStatus.Cancelled) return new ConflictResult(Messages.InvalidState);
             if (!await EligibleParticipantsAsync(parent, dto.UserIds))
                 return new ConflictResult("Choose eligible participants. The owner can only be assigned alone.");
             var active = child.Assignments.Where(x => x.RemovedAtUtc == null).ToArray();
@@ -466,7 +461,7 @@ public class SubTaskManager(IUnitOfWork unitOfWork, ISubTaskDal subTasks, ITaskS
         int? previous = null;
         return ChangeAsync(taskId, subTaskId, dto, userId, async (parent, subTask) =>
         {
-            if (!IsEditable(subTask)) return new ConflictResult(InvalidState);
+            if (!IsEditable(subTask)) return new ConflictResult(Messages.InvalidState);
             if (subTask.AssignmentHasMultipleActiveUsers())
                 return new ConflictResult("Use the participant assignment endpoint for this subtask.");
             if (assigneeId.HasValue && !await IsEligibleAsync(parent, assigneeId.Value))
@@ -508,7 +503,7 @@ public class SubTaskManager(IUnitOfWork unitOfWork, ISubTaskDal subTasks, ITaskS
             if (assignment is not null)
             {
                 if (assignment.Status != TaskStatus.Pending || subTask.Status is TaskStatus.Completed or TaskStatus.Cancelled)
-                    return new ConflictResult(InvalidState);
+                    return new ConflictResult(Messages.InvalidState);
                 var previous = subTask.Status;
                 subTask.ChangeParticipantStatus(assignment, TaskStatus.InProgress);
                 await SubTaskActivityWriter.WriteAsync(unitOfWork, subTask, userId, TaskActivityType.WorkStarted,
@@ -516,7 +511,7 @@ public class SubTaskManager(IUnitOfWork unitOfWork, ISubTaskDal subTasks, ITaskS
                 return new SuccessResult();
             }
             if (subTask.AssignmentHasMultipleActiveUsers()) return new ErrorResult(Messages.AuthorizationDenied);
-            if (subTask.Status != TaskStatus.Pending) return new ConflictResult(InvalidState);
+            if (subTask.Status != TaskStatus.Pending) return new ConflictResult(Messages.InvalidState);
             return await TransitionAsync(subTask, userId, TaskStatus.InProgress, TaskActivityType.WorkStarted);
         }, ownerOnly: false);
 
@@ -531,20 +526,20 @@ public class SubTaskManager(IUnitOfWork unitOfWork, ISubTaskDal subTasks, ITaskS
                 owner.Status = TaskStatus.Completed;
             return IsEditable(subTask)
                 ? TransitionAsync(subTask, userId, TaskStatus.Completed, TaskActivityType.TaskCompleted)
-                : Task.FromResult<IResult>(new ConflictResult(InvalidState));
+                : Task.FromResult<IResult>(new ConflictResult(Messages.InvalidState));
         });
 
     public Task<IDataResult<SubTaskDto>> CancelAsync(int taskId, int subTaskId, SubTaskCommandDto dto, int userId) =>
         ChangeAsync(taskId, subTaskId, dto, userId, (_, subTask) =>
             subTask.Status is TaskStatus.Pending or TaskStatus.InProgress or TaskStatus.InReview
                 ? TransitionAsync(subTask, userId, TaskStatus.Cancelled, TaskActivityType.TaskCancelled)
-                : Task.FromResult<IResult>(new ConflictResult(InvalidState)));
+                : Task.FromResult<IResult>(new ConflictResult(Messages.InvalidState)));
 
     public Task<IDataResult<SubTaskDto>> ReopenAsync(int taskId, int subTaskId, SubTaskCommandDto dto, int userId) =>
         ChangeAsync(taskId, subTaskId, dto, userId, async (parent, subTask) =>
         {
             if (subTask.Status is not (TaskStatus.Completed or TaskStatus.Cancelled))
-                return new ConflictResult(InvalidState);
+                return new ConflictResult(Messages.InvalidState);
             if (subTask.Assignments.Count > 0)
             {
                 var eligible = new List<int>();
@@ -577,9 +572,9 @@ public class SubTaskManager(IUnitOfWork unitOfWork, ISubTaskDal subTasks, ITaskS
         {
             var assignment = subTask.ActiveAssignment(userId);
             if ((subTask.Assignments.Count > 0 ? assignment is null : subTask.AssigneeUserId != userId) ||
-                parent.OwnerId == userId || !await IsEligibleAsync(parent, userId))
+                !await IsEligibleAsync(parent, userId))
                 return new ErrorResult(Messages.AuthorizationDenied);
-            if (!subTask.CanSubmitWork(userId)) return new ConflictResult(InvalidState);
+            if (!subTask.CanSubmitWork(userId)) return new ConflictResult(Messages.InvalidState);
             ownerId = parent.OwnerId;
 
             var latest = await subTasks.GetLatestSubmissionAsync(taskId, subTaskId);
@@ -595,8 +590,11 @@ public class SubTaskManager(IUnitOfWork unitOfWork, ISubTaskDal subTasks, ITaskS
                 TaskActivityType.SubmissionCreated, submission);
         }, ownerOnly: false, onCommitted: async item =>
         {
-            await TryNotifyAsync(item, ownerId, NotificationType.TaskUpdated,
-                "Subtask awaiting review", "A subtask submission is ready for your review.", "subtask_review_pending_v1");
+            if (ownerId != userId)
+            {
+                await TryNotifyAsync(item, ownerId, NotificationType.TaskUpdated,
+                    "Subtask awaiting review", "A subtask submission is ready for your review.", "subtask_review_pending_v1");
+            }
             if (productAnalytics is not null)
             {
                 await productAnalytics.EmitAuthoritativeAsync(
@@ -615,14 +613,14 @@ public class SubTaskManager(IUnitOfWork unitOfWork, ISubTaskDal subTasks, ITaskS
     public Task<IDataResult<SubTaskDto>> ReviewAsync(int taskId, int subTaskId, int submissionId,
         ReviewSubTaskSubmissionDto dto, int userId)
     {
-        if (submissionId <= 0) return Invalid<SubTaskDto>(InvalidId);
+        if (submissionId <= 0) return Invalid<SubTaskDto>(Messages.InvalidId);
         var validation = SubTaskValidators.Review.Validate(dto);
         if (!validation.IsValid) return Invalid<SubTaskDto>(validation);
         var recipient = 0;
         return ChangeAsync(taskId, subTaskId, dto, userId, async (parent, subTask) =>
         {
             if (subTask.Status != TaskStatus.InReview)
-                return new ConflictResult(InvalidState);
+                return new ConflictResult(Messages.InvalidState);
             var selected = await unitOfWork.GetRepository<SubTaskSubmission>().GetAsync(x =>
                 x.Id == submissionId && x.SubTaskId == subTaskId && x.TaskRequestId == taskId);
             var assignment = subTask.Assignments.SingleOrDefault(x => x.Id == selected?.AssignmentId &&
@@ -630,7 +628,7 @@ public class SubTaskManager(IUnitOfWork unitOfWork, ISubTaskDal subTasks, ITaskS
             var latest = subTask.Assignments.Count == 0
                 ? await GetActionableSubmissionAsync(parent, subTaskId, subTask.AssigneeUserId, submissionId)
                 : assignment is not null && await IsEligibleAsync(parent, assignment.UserId) &&
-                  assignment.UserId != userId && !await unitOfWork.GetRepository<SubTaskSubmissionReview>()
+                  !await unitOfWork.GetRepository<SubTaskSubmissionReview>()
                       .AnyAsync(x => x.SubTaskSubmissionId == submissionId)
                     ? await subTasks.GetAssignmentSubmissionAsync(assignment.Id) : null;
             if (latest?.Id != submissionId)
@@ -648,12 +646,15 @@ public class SubTaskManager(IUnitOfWork unitOfWork, ISubTaskDal subTasks, ITaskS
                 approved ? TaskActivityType.SubmissionApproved : TaskActivityType.ChangesRequested, latest, review);
         }, onCommitted: async item =>
         {
-            await TryNotifyAsync(item, recipient,
-                NotificationType.TaskUpdated,
-                dto.Decision == TaskReviewDecision.Approved ? "Subtask approved" : "Subtask changes requested",
-                dto.Decision == TaskReviewDecision.Approved ? "Your subtask submission was approved." :
-                    "The owner requested changes to your subtask submission.",
-                dto.Decision == TaskReviewDecision.Approved ? "subtask_approved_v1" : "subtask_revision_requested_v1");
+            if (recipient != userId)
+            {
+                await TryNotifyAsync(item, recipient,
+                    NotificationType.TaskUpdated,
+                    dto.Decision == TaskReviewDecision.Approved ? "Subtask approved" : "Subtask changes requested",
+                    dto.Decision == TaskReviewDecision.Approved ? "Your subtask submission was approved." :
+                        "The owner requested changes to your subtask submission.",
+                    dto.Decision == TaskReviewDecision.Approved ? "subtask_approved_v1" : "subtask_revision_requested_v1");
+            }
             if (productAnalytics is not null)
             {
                 await productAnalytics.EmitAuthoritativeAsync(
@@ -674,7 +675,7 @@ public class SubTaskManager(IUnitOfWork unitOfWork, ISubTaskDal subTasks, ITaskS
     {
         var latest = await subTasks.GetLatestSubmissionAsync(parent.Id, subTaskId);
         if (latest is null || latest.Id != submissionId || latest.SubmittedByUserId != assigneeId ||
-            latest.SubmittedByUserId == parent.OwnerId || !await IsEligibleAsync(parent, latest.SubmittedByUserId) ||
+            !await IsEligibleAsync(parent, latest.SubmittedByUserId) ||
             await unitOfWork.GetRepository<SubTaskSubmissionReview>().AnyAsync(x => x.SubTaskSubmissionId == submissionId))
             return null;
         return latest;
@@ -682,7 +683,7 @@ public class SubTaskManager(IUnitOfWork unitOfWork, ISubTaskDal subTasks, ITaskS
 
     private async Task<IDataResult<T>> ReadAsync<T>(int taskId, int? subTaskId, int userId, Func<Task<T>> query)
     {
-        if (taskId <= 0 || subTaskId is <= 0) return new ErrorDataResult<T>(InvalidId);
+        if (taskId <= 0 || subTaskId is <= 0) return new ErrorDataResult<T>(Messages.InvalidId);
         await using var transaction = await unitOfWork.BeginTransactionAsync();
         await LockScopeAsync(taskId);
         if (!await collaboration.CanAccessAsync(taskId, userId))
@@ -710,7 +711,7 @@ public class SubTaskManager(IUnitOfWork unitOfWork, ISubTaskDal subTasks, ITaskS
     private Task<IDataResult<T>> ChangeAsync<T>(int taskId, int subTaskId, SubTaskCommandDto dto, int userId,
         bool ownerOnly, Func<TaskRequest, SubTask, Task<IResult>> apply, Func<Task<T>> read)
     {
-        if (subTaskId <= 0) return Invalid<T>(InvalidId);
+        if (subTaskId <= 0) return Invalid<T>(Messages.InvalidId);
         var validation = SubTaskValidators.Command.Validate(dto);
         if (!validation.IsValid) return Invalid<T>(validation);
         return WriteAsync<T>(taskId, userId, async parent =>
@@ -720,8 +721,8 @@ public class SubTaskManager(IUnitOfWork unitOfWork, ISubTaskDal subTasks, ITaskS
             if (ownerOnly && parent.OwnerId != userId)
                 return (new ErrorDataResult<T>(Messages.AuthorizationDenied), false);
             if (IsParentLocked(parent))
-                return (new ConflictDataResult<T>(LockedParent), false);
-            if (subTask.Version != dto.Version) return (new ConflictDataResult<T>(ConcurrentChange), false);
+                return (new ConflictDataResult<T>(Messages.LockedParent), false);
+            if (subTask.Version != dto.Version) return (new ConflictDataResult<T>(Messages.ConcurrentChange), false);
             var result = await apply(parent, subTask);
             if (!result.Success)
                 return (result is IConflictResult ? new ConflictDataResult<T>(result.Message) :
@@ -734,7 +735,7 @@ public class SubTaskManager(IUnitOfWork unitOfWork, ISubTaskDal subTasks, ITaskS
     private async Task<IDataResult<T>> WriteAsync<T>(int taskId, int userId,
         Func<TaskRequest, Task<(IDataResult<T> Result, bool Changed)>> apply)
     {
-        if (taskId <= 0) return new ErrorDataResult<T>(InvalidId);
+        if (taskId <= 0) return new ErrorDataResult<T>(Messages.InvalidId);
         IDataResult<T> result;
         bool changed;
         try
@@ -751,14 +752,14 @@ public class SubTaskManager(IUnitOfWork unitOfWork, ISubTaskDal subTasks, ITaskS
         catch (DbUpdateConcurrencyException)
         {
             unitOfWork.DiscardTrackedChanges();
-            return new ConflictDataResult<T>(ConcurrentChange);
+            return new ConflictDataResult<T>(Messages.ConcurrentChange);
         }
         catch (DbUpdateException ex) when (ex.InnerException is PostgresException
                    { SqlState: PostgresErrorCodes.UniqueViolation,
                        TableName: "SubTaskSubmissions" or "SubTaskSubmissionReviews" or "SubTaskPlanningRevisions" or "SubTaskAssignments" })
         {
             unitOfWork.DiscardTrackedChanges();
-            return new ConflictDataResult<T>(ConcurrentChange);
+            return new ConflictDataResult<T>(Messages.ConcurrentChange);
         }
         catch
         {
@@ -771,8 +772,7 @@ public class SubTaskManager(IUnitOfWork unitOfWork, ISubTaskDal subTasks, ITaskS
 
     private async Task LockScopeAsync(int taskId)
     {
-        // Take the workspace lock first. Parent writes and personal revocation conflict
-        // with the shared parent lock, while sibling subtasks can still change in parallel.
+        
         await subTasks.LockParentWorkspaceAsync(taskId);
         await subTasks.LockParentAsync(taskId, exclusive: false);
     }

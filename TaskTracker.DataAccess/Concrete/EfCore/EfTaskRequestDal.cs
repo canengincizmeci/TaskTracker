@@ -195,7 +195,7 @@ namespace TaskTracker.DataAccess.Concrete.EfCore
                     x.Status != TaskStatus.Completed && x.Status != TaskStatus.Cancelled),
                 AwaitingMyReviewCount = awaitingMyReviewCount + await DashboardSubTasks(userId, reviewRows: true).CountAsync(x =>
                     x.IsOwned && !x.ParentLocked && x.Status == TaskStatus.InReview && x.AssigneeCanWork &&
-                    x.AssigneeUserId != x.OwnerId && x.LatestSubmissionAuthorId == x.AssigneeUserId &&
+                    x.LatestSubmissionAuthorId == x.AssigneeUserId &&
                     x.LatestReviewDecision == null),
                 OverdueCount = overdueCount + await DashboardSubTasks(userId).CountAsync(x => x.DueDate < todayUtc &&
                     x.Status != TaskStatus.Completed && x.Status != TaskStatus.Cancelled),
@@ -310,7 +310,7 @@ namespace TaskTracker.DataAccess.Concrete.EfCore
                     .ThenByDescending(x => x.CreatedAt).ThenByDescending(x => x.TaskId),
                 WorkTaskSort.Recent => rows.OrderByDescending(x => x.CreatedAt).ThenByDescending(x => x.TaskId),
                 WorkTaskSort.ReviewAge => rows.OrderBy(x => !(!x.ParentLocked && x.IsOwned && x.Status == TaskStatus.InReview &&
-                        x.AssigneeUserId.HasValue && x.AssigneeUserId != x.OwnerId && x.AssigneeCanWork &&
+                        x.AssigneeUserId.HasValue && (x.SubTaskId.HasValue || x.AssigneeUserId != x.OwnerId) && x.AssigneeCanWork &&
                         x.LatestSubmissionAuthorId == x.AssigneeUserId && x.LatestReviewDecision == null))
                     .ThenBy(x => x.LatestSubmissionCreatedAt).ThenBy(x => x.TaskId),
                 _ => rows.OrderBy(x => !x.DueDate.HasValue).ThenBy(x => x.DueDate).ThenBy(x => x.TaskId)
@@ -339,14 +339,14 @@ namespace TaskTracker.DataAccess.Concrete.EfCore
                     IsShared = x.IsShared,
                     NextAction = x.ParentLocked ? WorkTaskNextAction.View
                         : x.IsOwned && x.Status == TaskStatus.InReview && x.AssigneeUserId.HasValue &&
-                        x.AssigneeUserId != x.OwnerId && x.AssigneeCanWork &&
+                        (x.SubTaskId.HasValue || x.AssigneeUserId != x.OwnerId) && x.AssigneeCanWork &&
                         x.LatestSubmissionAuthorId == x.AssigneeUserId && x.LatestReviewDecision == null
                             ? WorkTaskNextAction.Review
-                        : x.IsAssigned && !x.IsOwned && x.WorkflowStatus == TaskStatus.InProgress &&
+                        : x.IsAssigned && (x.SubTaskId.HasValue || !x.IsOwned) && x.WorkflowStatus == TaskStatus.InProgress &&
                           x.CurrentUserCanWork && x.LatestSubmissionAuthorId == userId &&
                           x.LatestReviewDecision == TaskReviewDecision.ChangesRequested
                             ? WorkTaskNextAction.Revise
-                        : x.IsAssigned && !x.IsOwned && x.WorkflowStatus == TaskStatus.InProgress &&
+                        : x.IsAssigned && (x.SubTaskId.HasValue || !x.IsOwned) && x.WorkflowStatus == TaskStatus.InProgress &&
                           x.CurrentUserCanWork
                             ? WorkTaskNextAction.Submit
                         : x.WorkflowStatus == TaskStatus.Pending &&
@@ -356,7 +356,7 @@ namespace TaskTracker.DataAccess.Concrete.EfCore
                             : WorkTaskNextAction.View,
                     LatestSubmissionId = x.LatestSubmissionId,
                     ReviewSubmittedAt = !x.ParentLocked && x.IsOwned && x.Status == TaskStatus.InReview &&
-                        x.AssigneeUserId.HasValue && x.AssigneeUserId != x.OwnerId && x.AssigneeCanWork &&
+                        x.AssigneeUserId.HasValue && (x.SubTaskId.HasValue || x.AssigneeUserId != x.OwnerId) && x.AssigneeCanWork &&
                         x.LatestSubmissionAuthorId == x.AssigneeUserId && x.LatestReviewDecision == null
                             ? x.LatestSubmissionCreatedAt : null,
                     CreatedAt = x.CreatedAt
@@ -391,7 +391,7 @@ namespace TaskTracker.DataAccess.Concrete.EfCore
             let assigneeId = participant != null ? (int?)participant.UserId : reviewRows && tracked ? null : x.AssigneeUserId
             let assigneeCanWork = assigneeId != null && (parent.WorkspaceId != null
                 ? parent.Workspace!.Members.Any(m => m.UserId == assigneeId && m.IsActive)
-                : parent.TaskShares.Any(s => s.SharedWithUserId == assigneeId &&
+                : assigneeId == parent.OwnerId || parent.TaskShares.Any(s => s.SharedWithUserId == assigneeId &&
                     s.Permission >= TaskPermission.Edit && s.Permission <= TaskPermission.Manage))
             let latest = _context.SubTaskSubmissions.Where(s => s.SubTaskId == x.Id && s.TaskRequestId == parent.Id &&
                 (participant != null ? s.AssignmentId == participant.Id : !reviewRows || !tracked))

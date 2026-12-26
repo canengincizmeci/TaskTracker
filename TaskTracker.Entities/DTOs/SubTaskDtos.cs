@@ -79,6 +79,7 @@ public sealed record SubTaskReviewDto(int Id, int ReviewerUserId, TaskReviewDeci
     DateTime CreatedAt)
 {
     public string? ReviewerUserName { get; init; }
+    public bool IsSelfReview { get; init; }
 }
 
 public sealed record SubTaskActivityDto(int Id, int ActorUserId, TaskActivityType ActivityType, DateTime CreatedAt,

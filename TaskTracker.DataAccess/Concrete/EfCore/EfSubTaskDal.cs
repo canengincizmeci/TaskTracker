@@ -74,8 +74,8 @@ public class EfSubTaskDal(TaskTrackerDbContext context) : ISubTaskDal
         let active = x.Assignments.Where(a => a.RemovedAtUtc == null)
         let assigned = active.Any(a => a.UserId == userId)
         let pending = active.Where(a => x.Status == TaskStatus.InReview && a.Status == TaskStatus.InReview &&
-            a.UserId != parent.OwnerId && (parent.WorkspaceId == null
-                ? parent.TaskShares.Any(s => s.SharedWithUserId == a.UserId &&
+            (parent.WorkspaceId == null
+                ? a.UserId == parent.OwnerId || parent.TaskShares.Any(s => s.SharedWithUserId == a.UserId &&
                     s.Permission >= TaskPermission.Edit && s.Permission <= TaskPermission.Manage)
                 : parent.Workspace!.Members.Any(m => m.UserId == a.UserId && m.IsActive)))
         let delegated = x.AssigneeUserId != null && x.AssigneeUserId != parent.OwnerId
@@ -86,8 +86,8 @@ public class EfSubTaskDal(TaskTrackerDbContext context) : ISubTaskDal
             (parent.WorkspaceId == null ? parent.OwnerId == userId || parent.TaskShares.Any(s =>
                 s.SharedWithUserId == userId && s.Permission >= TaskPermission.Edit && s.Permission <= TaskPermission.Manage)
                 : parent.Workspace!.Members.Any(m => m.UserId == userId && m.IsActive))
-        let reviewable = owner && x.Status == TaskStatus.InReview && delegated &&
-            (parent.WorkspaceId == null ? parent.TaskShares.Any(s => s.SharedWithUserId == x.AssigneeUserId &&
+        let reviewable = owner && x.Status == TaskStatus.InReview && x.AssigneeUserId != null &&
+            (parent.WorkspaceId == null ? x.AssigneeUserId == parent.OwnerId || parent.TaskShares.Any(s => s.SharedWithUserId == x.AssigneeUserId &&
                 s.Permission >= TaskPermission.Edit && s.Permission <= TaskPermission.Manage)
                 : parent.Workspace!.Members.Any(m => m.UserId == x.AssigneeUserId && m.IsActive)) &&
             latestId != null && context.SubTaskSubmissions.Any(s => s.Id == latestId && s.SubmittedByUserId == x.AssigneeUserId &&
@@ -113,8 +113,8 @@ public class EfSubTaskDal(TaskTrackerDbContext context) : ISubTaskDal
                     ? active.Any(a => a.UserId == userId && a.Status == TaskStatus.Pending)
                     : x.Status == TaskStatus.Pending),
                 owner && editable && (tracked ? !active.Any(a => a.UserId != parent.OwnerId && a.Status != TaskStatus.Completed) : !delegated),
-                eligible && (tracked ? parent.OwnerId != userId && active.Any(a => a.UserId == userId && a.Status == TaskStatus.InProgress)
-                    : delegated && x.Status == TaskStatus.InProgress), tracked ? owner && pending.Any() : reviewable,
+                eligible && (tracked ? active.Any(a => a.UserId == userId && a.Status == TaskStatus.InProgress)
+                    : x.AssigneeUserId == userId && x.Status == TaskStatus.InProgress), tracked ? owner && pending.Any() : reviewable,
                 owner && (editable || x.Status == TaskStatus.InReview),
                 owner && (x.Status == TaskStatus.Completed || x.Status == TaskStatus.Cancelled))
         };
@@ -167,7 +167,7 @@ public class EfSubTaskDal(TaskTrackerDbContext context) : ISubTaskDal
          select new SubTaskSubmissionDto(submission.Id, submission.RevisionNumber, submission.SubmittedByUserId,
              submission.Content, submission.CreatedAt, review == null ? null :
                  new SubTaskReviewDto(review.Id, review.ReviewerUserId, review.Decision, review.Feedback, review.CreatedAt)
-                 { ReviewerUserName = review.ReviewerUser.UserName })
+                 { ReviewerUserName = review.ReviewerUser.UserName, IsSelfReview = review.ReviewerUserId == submission.SubmittedByUserId })
          {
              SubmittedByUserName = submission.SubmittedByUser.UserName,
              DeliveryFileCount = submission.DeliveryFileCount, AssignmentId = submission.AssignmentId,
