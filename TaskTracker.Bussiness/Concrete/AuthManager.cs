@@ -148,7 +148,8 @@ namespace TaskTracker.Bussiness.Concrete
                 new LoginResponseDto
                 {
                     AccessToken = accessToken,
-                    RefreshToken = refreshToken.Credential
+                    RefreshToken = refreshToken.Credential,
+                    RefreshTokenExpiration = refreshToken.Record.Expires
                 },
                 Messages.SuccessfulLogin
             );
@@ -416,22 +417,31 @@ namespace TaskTracker.Bussiness.Concrete
             var refreshTokenRepo = _unitOfWork.GetRepository<RefreshToken>();
             var refreshToken = await refreshTokenRepo.GetAsync(rt =>
                 rt.TokenDigest == digest &&
-                rt.SessionId != Guid.Empty &&
-                !rt.IsRevoked &&
-                rt.Expires > DateTime.UtcNow);
+                rt.SessionId != Guid.Empty);
 
             if (refreshToken is null)
+                return invalid;
+
+            if (refreshToken.Expires <= DateTime.UtcNow)
             {
-                if (_productAnalytics is not null)
-                {
-                    var expiredToken = await refreshTokenRepo.GetAsync(rt =>
-                        rt.TokenDigest == digest &&
-                        rt.SessionId != Guid.Empty &&
-                        !rt.IsRevoked &&
-                        rt.Expires <= DateTime.UtcNow);
-                    if (expiredToken is not null)
-                        await _productAnalytics.EmitSessionEndedAsync(expiredToken.UserId, expiredToken.SessionId, "expired");
-                }
+                if (!refreshToken.IsRevoked && _productAnalytics is not null)
+                    await _productAnalytics.EmitSessionEndedAsync(refreshToken.UserId, refreshToken.SessionId, "expired");
+                return invalid;
+            }
+
+            if (refreshToken.IsRevoked)
+            {
+                // Replay/reuse of a previously rotated or revoked token revokes the entire session.
+                await using var revokeTx = await _unitOfWork.BeginUserSessionWriteAsync(refreshToken.UserId);
+                var activeTokens = await refreshTokenRepo.GetAllAsync(rt =>
+                    rt.UserId == refreshToken.UserId &&
+                    rt.SessionId == refreshToken.SessionId &&
+                    !rt.IsRevoked);
+                foreach (var activeToken in activeTokens)
+                    activeToken.IsRevoked = true;
+                if (activeTokens.Count > 0)
+                    await _unitOfWork.SaveChangesAsync();
+                if (revokeTx is not null) await revokeTx.CommitAsync();
                 return invalid;
             }
 
@@ -450,6 +460,8 @@ namespace TaskTracker.Bussiness.Concrete
             var claims = await GetUserClaimsAsync(user.Id);
             var accessToken = _tokenHelper.CreateToken(user, claims, refreshToken.SessionId);
             var newRefreshToken = _tokenHelper.CreateRefreshToken(user.Id, refreshToken.SessionId);
+            if (newRefreshToken.Record.Expires > refreshToken.Expires)
+                newRefreshToken.Record.Expires = refreshToken.Expires;
 
             await refreshTokenRepo.AddAsync(newRefreshToken.Record);
             try
@@ -467,7 +479,8 @@ namespace TaskTracker.Bussiness.Concrete
             {
                 AccessToken = accessToken.Token,
                 AccessTokenExpiration = accessToken.Expiration,
-                RefreshToken = newRefreshToken.Credential
+                RefreshToken = newRefreshToken.Credential,
+                RefreshTokenExpiration = newRefreshToken.Record.Expires
             });
         }
 
