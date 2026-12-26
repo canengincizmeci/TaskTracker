@@ -1,793 +1,320 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { Link } from "react-router-dom";
-import { Canvas, useFrame } from "@react-three/fiber";
+import { useEffect, useRef } from "react";
 import * as THREE from "three";
-import { formatDate } from "../../i18n/format";
-import { useLocale } from "../../i18n/localeContext";
-import { useUiText } from "../../i18n/uiText";
-import { taskPriorityLabel, useTaskStatusLabel } from "../../utils/taskDisplay";
-import type { WorkTaskPriority, WorkTaskStatus } from "../../types/workDashboard";
-import type { UniverseNode } from "../task-universe/types";
-import CameraRig from "./engine/CameraRig";
-import WorkflowRouteMesh from "./engine/WorkflowRouteMesh";
+import type { MapGroup, Point, WorkMap } from "./engine/workMap";
+import { mapAngle, orbitPoint, pigments, routeControls } from "./engine/workMap";
+import { stepColor } from "./engine/tracePlan";
 import {
-  hologramPrismFragment,
-  hologramPrismVertex,
-  spatialRingFragment,
-  spatialRingVertex,
-} from "./shaders";
+  coronaVertex, coronaFragment, ribbonVertex, ribbonFragment,
+  globeFragment, globeVertex, pathFragment, pathVertex,
+  ringFragment, ringVertex, starFragment, starVertex,
+} from "./engine/mapShaders";
 
-export type UniverseLayoutMode = "workflow" | "constellation" | "priority";
-export type UniverseQuality = "high" | "lite";
-
-const WORKFLOW_STAGES: WorkTaskStatus[] = ["Pending", "InProgress", "InReview", "Completed"];
-
-const STAGE_X: Record<WorkTaskStatus, number> = {
-  Pending: -5.4,
-  InProgress: -1.8,
-  InReview: 1.8,
-  Completed: 5.4,
-  Cancelled: 7.8,
+type Animation = (time: number, id: string, progress: number) => void;
+const color = (hex: string) => new THREE.Color(hex).convertLinearToSRGB();
+const TAU = Math.PI * 2;
+// Surface, axial tilt and rotation follow the group through layout changes.
+const surfaces: Record<MapGroup, number> = {
+  Pending: 0, InProgress: 1, InReview: 2, Completed: 3, Cancelled: 4,
+  Low: 1, Medium: 2, High: 0, Critical: 5,
 };
 
-const PRIORITY_Y: Record<WorkTaskPriority, number> = {
-  Critical: 2.3,
-  High: 1.05,
-  Medium: -0.2,
-  Low: -1.35,
-};
-
-const STATUS_COLORS: Record<WorkTaskStatus, string> = {
-  Pending: "#94a3b8",
-  InProgress: "#22d3ee",
-  InReview: "#a78bfa",
-  Completed: "#34d399",
-  Cancelled: "#fb7185",
-};
-
-type PositionedTask = {
-  node: UniverseNode;
-  position: [number, number, number];
-  color: string;
-  scale: number;
-};
-
-function computeTaskPositions(nodes: UniverseNode[], layout: UniverseLayoutMode): PositionedTask[] {
-  if (layout === "constellation") {
-    const parents = nodes.filter((n) => n.subTaskId == null);
-    const parentPos = new Map<number, [number, number, number]>();
-    const positioned: PositionedTask[] = [];
-
-    parents.forEach((node, idx) => {
-      const angle = (idx / Math.max(parents.length, 1)) * Math.PI * 2;
-      const r = 3.6 + (idx % 2) * 0.9;
-      const y = Math.sin(angle * 2) * 0.55 + 0.35;
-      const pos: [number, number, number] = [Math.cos(angle) * r, y, Math.sin(angle) * r];
-      parentPos.set(node.taskId, pos);
-      positioned.push({
-        node,
-        position: pos,
-        color: STATUS_COLORS[node.status],
-        scale: node.priority === "Critical" ? 1.24 : node.priority === "High" ? 1.12 : 1.0,
-      });
-    });
-
-    const childCounters = new Map<number, number>();
-    nodes
-      .filter((n) => n.subTaskId != null)
-      .forEach((node, idx) => {
-        const cIdx = childCounters.get(node.taskId) ?? 0;
-        childCounters.set(node.taskId, cIdx + 1);
-        const anchor = parentPos.get(node.taskId) ?? [0, 0, 0];
-        const angle = cIdx * 1.45 + idx * 0.4;
-        const r = 1.65;
-        const pos: [number, number, number] = [
-          anchor[0] + Math.cos(angle) * r,
-          anchor[1] - 0.65 - (cIdx % 2) * 0.35,
-          anchor[2] + Math.sin(angle) * r,
-        ];
-        positioned.push({
-          node,
-          position: pos,
-          color: STATUS_COLORS[node.status],
-          scale: 0.72,
-        });
-      });
-
-    return positioned;
-  }
-
-  if (layout === "priority") {
-    const byPriority = new Map<WorkTaskPriority, UniverseNode[]>();
-    for (const node of nodes) {
-      const list = byPriority.get(node.priority) ?? [];
-      list.push(node);
-      byPriority.set(node.priority, list);
-    }
-    const positioned: PositionedTask[] = [];
-    for (const [prio, list] of byPriority.entries()) {
-      const y = PRIORITY_Y[prio] ?? 0;
-      list.forEach((node, idx) => {
-        const angle = (idx / Math.max(list.length, 1)) * Math.PI * 2;
-        const r = node.subTaskId != null ? 4.4 : 2.8;
-        positioned.push({
-          node,
-          position: [Math.cos(angle) * r, y, Math.sin(angle) * r],
-          color: STATUS_COLORS[node.status],
-          scale: node.subTaskId != null ? 0.72 : 1.05,
-        });
-      });
-    }
-    return positioned;
-  }
-
-  // Default: "workflow" spatial pipeline
-  const byStage = new Map<WorkTaskStatus, UniverseNode[]>();
-  for (const node of nodes) {
-    const list = byStage.get(node.status) ?? [];
-    list.push(node);
-    byStage.set(node.status, list);
-  }
-
-  const positioned: PositionedTask[] = [];
-  for (const [stage, list] of byStage.entries()) {
-    const x = STAGE_X[stage] ?? 0;
-    list.forEach((node, idx) => {
-      const isChild = node.subTaskId != null;
-      const colJitter = ((idx % 2) - 0.5) * 0.9;
-      const z = (Math.floor(idx / 2) - (list.length - 1) / 4) * 1.75;
-      const y = isChild ? 1.55 : 0.75;
-      positioned.push({
-        node,
-        position: [x + colJitter, y, z],
-        color: STATUS_COLORS[node.status],
-        scale: isChild ? 0.72 : node.priority === "Critical" ? 1.24 : 1.04,
-      });
-    });
-  }
-  return positioned;
-}
-
-function StagePlatform({
-  x,
-  color,
-  active,
-  reduced,
-}: {
-  x: number;
-  color: string;
-  active: boolean;
-  reduced: boolean;
-}) {
-  const matRef = useRef<THREE.ShaderMaterial>(null);
-  const initialUniforms = useMemo(
-    () => ({
-      uTime: { value: 0 },
-      uColor: { value: new THREE.Color(color) },
-      uActive: { value: active ? 1 : 0 },
-    }),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    []
-  );
-
-  useEffect(() => {
-    if (matRef.current) {
-      (matRef.current.uniforms.uColor.value as THREE.Color).set(color);
-      matRef.current.uniforms.uActive.value = active ? 1 : 0;
-    }
-  }, [color, active]);
-
-  useFrame((_, delta) => {
-    if (reduced || !matRef.current) return;
-    matRef.current.uniforms.uTime.value += Math.min(delta, 0.05);
-  });
-
-  return (
-    <mesh position={[x, -0.45, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-      <planeGeometry args={[2.9, 2.9]} />
-      <shaderMaterial
-        ref={matRef}
-        vertexShader={spatialRingVertex}
-        fragmentShader={spatialRingFragment}
-        uniforms={initialUniforms}
-        transparent
-        depthWrite={false}
-      />
-    </mesh>
-  );
-}
-
-function isOverdueOrToday(dueDate: string | null, status: WorkTaskStatus): boolean {
-  if (!dueDate || status === "Completed" || status === "Cancelled") return false;
-  const [year, month, day] = dueDate.split("-").map(Number);
-  if (!year || !month || !day) return false;
-  const today = new Date();
-  const localToday = new Date(today.getFullYear(), today.getMonth(), today.getDate());
-  const due = new Date(year, month - 1, day);
-  return due <= localToday;
-}
-
-function MaterializationBurst({
-  position,
-  color,
-  reduced,
-}: {
-  position: [number, number, number];
-  color: string;
-  reduced: boolean;
-}) {
-  const meshRef = useRef<THREE.Mesh>(null);
-  const matRef = useRef<THREE.ShaderMaterial>(null);
-
-  const initialUniforms = useMemo(
-    () => ({
-      uTime: { value: 0 },
-      uColor: { value: new THREE.Color(color) },
-      uActive: { value: 1 },
-    }),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    []
-  );
-
-  useFrame((_, delta) => {
-    if (reduced) return;
-    const dt = Math.min(delta, 0.05);
-    if (matRef.current) matRef.current.uniforms.uTime.value += dt * 2.2;
-    if (meshRef.current) {
-      const s = 1 + Math.sin(matRef.current ? matRef.current.uniforms.uTime.value * 2.4 : 0) * 0.25;
-      meshRef.current.scale.set(s, s, 1);
-    }
-  });
-
-  return (
-    <mesh ref={meshRef} position={[position[0], position[1] - 0.5, position[2]]} rotation={[-Math.PI / 2, 0, 0]}>
-      <planeGeometry args={[2.6, 2.6]} />
-      <shaderMaterial
-        ref={matRef}
-        vertexShader={spatialRingVertex}
-        fragmentShader={spatialRingFragment}
-        uniforms={initialUniforms}
-        transparent
-        depthWrite={false}
-      />
-    </mesh>
-  );
-}
-
-function SpatialTaskNode({
-  item,
-  selected,
-  hovered,
-  hasChildren,
-  geometries,
-  reduced,
-  onSelect,
-  onHover,
-}: {
-  item: PositionedTask;
-  selected: boolean;
-  hovered: boolean;
-  hasChildren: boolean;
-  geometries: {
-    inProgress: THREE.BufferGeometry;
-    inReview: THREE.BufferGeometry;
-    completed: THREE.BufferGeometry;
-    pending: THREE.BufferGeometry;
-    sub: THREE.BufferGeometry;
+function drawMap(renderer: THREE.WebGLRenderer, map: WorkMap, angles: Map<MapGroup,number>, previous?: WorkMap) {
+  const {width, height} = map;
+  const scene = new THREE.Scene();
+  const camera = new THREE.OrthographicCamera(0, width, height, 0, .1, 3000);
+  camera.position.z = 1500;
+  const animate: Animation[] = [];
+  const time = { value: 0 };
+  const pointer = new THREE.Vector2();
+  const field = renderer.domElement.parentElement!;
+  const move = (event: PointerEvent) => {
+    if (event.pointerType !== "mouse") return;
+    const rect = field.getBoundingClientRect();
+    pointer.set((event.clientX-rect.left)/width-.5,(event.clientY-rect.top)/height-.5);
   };
-  reduced: boolean;
-  onSelect: (id: string) => void;
-  onHover: (id: string | null) => void;
-}) {
-  const groupRef = useRef<THREE.Group>(null);
-  const energyRingRef = useRef<THREE.Mesh>(null);
-  const matRef = useRef<THREE.ShaderMaterial>(null);
-  const spawnRef = useRef(reduced ? 1 : 0.15);
-  const isChild = item.node.subTaskId != null;
-  const active = selected || hovered;
-  const urgent = isOverdueOrToday(item.node.dueDate, item.node.status);
-  const highPrio = item.node.priority === "Critical" || item.node.priority === "High";
+  const reset = () => { pointer.set(0,0); };
+  field.addEventListener("pointermove",move);
+  field.addEventListener("pointerleave",reset);
+  const ratio = Math.min(window.devicePixelRatio || 1, 1.75);
+  renderer.setPixelRatio(ratio);
+  renderer.setSize(width, height, false);
+  const point = (p: Point, z: number) => new THREE.Vector3(p.x, height - p.y, z);
 
-  const nodeGeo = isChild
-    ? geometries.sub
-    : item.node.status === "Completed"
-      ? geometries.completed
-      : item.node.status === "InReview"
-        ? geometries.inReview
-        : item.node.status === "InProgress"
-          ? geometries.inProgress
-          : geometries.pending;
+  // A repeatable distribution keeps the star field stable during filtering.
+  let seed = 8901;
+  const random = () => {
+    seed = Math.imul(seed, 16807) >>> 0;
+    return seed / 4294967296;
+  };
+  const stars: number[] = [], sizes: number[] = [], phases: number[] = [];
+  for (let i=0; i < Math.min(3000, width * height / 184); i++) {
+    const x = random() * width;
+    const y = random() * height;
+    stars.push(x,y, -280 - random()*40);
+    sizes.push(.65 + 2.8 * random() ** 6);
+    phases.push(random()*TAU);
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position", new THREE.Float32BufferAttribute(stars,3));
+  geometry.setAttribute("size", new THREE.Float32BufferAttribute(sizes,1));
+  geometry.setAttribute("phase", new THREE.Float32BufferAttribute(phases,1));
+  const starField = new THREE.Points(geometry, new THREE.ShaderMaterial({
+    vertexShader:starVertex, fragmentShader:starFragment,
+    uniforms:{time, pixelRatio:{value:ratio}}, transparent:true, depthWrite:false,
+  }));
+  scene.add(starField);
+  animate.push(() => {
+    starField.position.x += (-pointer.x*19-starField.position.x)*.085;
+    starField.position.y += (pointer.y*13-starField.position.y)*.085;
+  });
 
-  const initialUniforms = useMemo(
-    () => ({
-      uTime: { value: 0 },
-      uColor: { value: new THREE.Color(item.color) },
-      uRimColor: { value: new THREE.Color(selected ? "#fbbf24" : urgent ? "#fb7185" : "#ffffff") },
-      uOpacity: { value: highPrio ? 0.56 : 0.45 },
-    }),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    []
-  );
+  function thread(points: THREE.Vector3[], hex: string, alpha: number, speed: number) {
+    const line = new THREE.BufferGeometry().setFromPoints(points);
+    line.setAttribute("along", new THREE.Float32BufferAttribute(points.map((_, i) => i/(points.length-1)),1));
+    const opacity = {value:alpha};
+    scene.add(new THREE.Line(line, new THREE.ShaderMaterial({
+      uniforms:{time, opacity, tint:{value:color(hex)}, speed:{value:speed}},
+      vertexShader:pathVertex, fragmentShader:pathFragment,
+      blending:THREE.AdditiveBlending, transparent:true, depthWrite:false,
+    })));
+    return opacity;
+  }
 
-  useEffect(() => {
-    if (matRef.current) {
-      (matRef.current.uniforms.uColor.value as THREE.Color).set(item.color);
-      (matRef.current.uniforms.uRimColor.value as THREE.Color).set(
-        selected ? "#fbbf24" : urgent ? "#fb7185" : item.color
+  function filament(curve: THREE.CubicBezierCurve3, hex: string, index: number, related?: string[], step?:number) {
+    const segments = 68;
+    const strip = new THREE.PlaneGeometry(1,1,segments,1);
+    const {position} = strip.attributes;
+    for (let i=0; i<=segments; i++) {
+      const p = curve.getPointAt(i/segments);
+      const tangent = curve.getTangentAt(i/segments);
+      const normal = new THREE.Vector3(-tangent.y,tangent.x,0).multiplyScalar(related ? 9 : 7);
+      position.setXYZ(i,p.x+normal.x,p.y+normal.y,p.z);
+      position.setXYZ(i+segments+1,p.x-normal.x,p.y-normal.y,p.z);
+    }
+    const opacity = {value:0};
+    scene.add(new THREE.Mesh(strip, new THREE.ShaderMaterial({
+      uniforms:{time,opacity,tint:{value:color(hex)},phase:{value:index*.28},
+        destination:{value:color(step==null ? hex : stepColor(step+1))},
+        stepIndex:{value:step??-1}, arcLength:{value:curve.getLength()}},
+      side:THREE.DoubleSide, vertexShader:ribbonVertex,fragmentShader:ribbonFragment,
+      transparent:true,depthWrite:false,blending:THREE.AdditiveBlending,
+    })));
+    animate.push((_, id, progress) => {
+      const lit = related?.includes(id);
+      opacity.value = progress*(step!=null ? 1.65 : lit ? 1.4 : related ? (map.family || map.zoom) ? .52 : .12 : .66);
+    });
+  }
+
+  map.routes.forEach((route,index) => {
+    const {from,to,color:hex,related} = route;
+    const z = related && !map.cardWidth ? 98 : -165;
+    const start = point(from,z), end = point(to,z);
+    const strands = related ? 0 : 2;
+    for (let i=-strands; i<=strands; i++) {
+      const [a,b] = routeControls(route,map,i);
+      const curve = new THREE.CubicBezierCurve3(start,point(a,z),point(b,z),end);
+      if (i === 0) filament(curve,hex,index,related,route.step);
+      else thread(curve.getPoints(76),hex,.29,.17+i*.021);
+    }
+  });
+
+  const sphere = new THREE.SphereGeometry(1,80,52);
+  map.worlds.forEach((world, i) => {
+    const {radius,group} = world;
+    const hex = pigments[group];
+    const tint = {value:color(hex)};
+    const kind = surfaces[group];
+    const strength = {value:0};
+    const body = new THREE.Mesh(sphere, new THREE.ShaderMaterial({
+      vertexShader:globeVertex, fragmentShader:globeFragment,
+      uniforms:{tint, strength, time, kind:{value:kind}},
+    }));
+    body.position.copy(point(world,0));
+    body.scale.setScalar(radius);
+    body.rotation.order = "ZXY";
+    body.rotation.z = kind===2 ? .31 : -.32;
+    scene.add(body);
+    const corona = new THREE.Mesh(new THREE.PlaneGeometry(4.5,4.5), new THREE.ShaderMaterial({
+      uniforms:{tint,strength}, vertexShader:coronaVertex,fragmentShader:coronaFragment,
+      transparent:true,depthWrite:false,blending:THREE.AdditiveBlending,
+    }));
+    corona.position.copy(point(world,-1));
+    corona.scale.setScalar(radius);
+    scene.add(corona);
+
+    let rings: THREE.Mesh | undefined;
+    if (kind === 2) {
+      rings = new THREE.Mesh(
+        new THREE.RingGeometry(1.2,2.08,144,64),
+        new THREE.ShaderMaterial({
+          vertexShader:ringVertex,fragmentShader:ringFragment, uniforms:{tint},
+          side:THREE.DoubleSide, transparent:true, depthWrite:false,
+        }),
       );
-      matRef.current.uniforms.uOpacity.value = highPrio ? 0.56 : 0.45;
+      rings.position.copy(body.position);
+      rings.scale.setScalar(radius);
+      rings.rotation.order = "ZXY";
+      rings.rotation.set(1.315,0,.31);
+      scene.add(rings);
     }
-  }, [item.color, selected, urgent, highPrio]);
 
-  useFrame((_, delta) => {
-    const dt = Math.min(delta, 0.05);
-    if (matRef.current && !reduced) {
-      matRef.current.uniforms.uTime.value += dt;
+    const members = map.satellites.filter(s => s.color === hex);
+    const axes = world.orbits;
+    for (let j=0; j<3; j++) {
+      const rx = axes[j]?.rx ?? axes[0].rx*(1+j*.18);
+      const ry = axes[j]?.ry ?? axes[0].ry*(1+j*.18);
+      const points = Array.from({length:161},(_,k) => {
+        const p = orbitPoint(world,{rx,ry},mapAngle(k,160));
+        if (!axes[j]) p.y += (p.x-world.x)*(i%2 ? -.1 : .1)*j;
+        return point(p,-75);
+      });
+      thread(points,hex,[.47,.19,.095][j],.05+j*.007);
     }
-    if (groupRef.current) {
-      if (spawnRef.current < 1) {
-        spawnRef.current = Math.min(1, spawnRef.current + dt * 3.5);
+    // Ease the same world between the overview and the expanded orbit.
+    const origin = previous?.width === width && !!previous.zoom !== !!map.zoom
+      ? previous.worlds.find(w => w.group === group) : undefined;
+    let angle = angles.get(group) ?? 0;
+    const offset = kind*1.37;
+    animate.push((t,id,progress) => {
+      if (origin) {
+        const size = THREE.MathUtils.lerp(origin.radius,radius,progress);
+        body.position.x = THREE.MathUtils.lerp(origin.x,world.x,progress);
+        body.position.y = height - THREE.MathUtils.lerp(origin.y,world.y,progress);
+        body.scale.setScalar(size);
+        corona.scale.setScalar(size);
+        corona.position.set(body.position.x,body.position.y,-1);
+        rings?.scale.setScalar(size);
+        rings?.position.copy(body.position);
       }
-      const prioBoost = item.node.priority === "Critical" ? 1.15 : item.node.priority === "High" ? 1.07 : 1.0;
-      const targetScale = item.scale * prioBoost * (active ? 1.2 : 1.0) * spawnRef.current;
-      groupRef.current.scale.setScalar(targetScale);
-      if (!reduced) {
-        groupRef.current.rotation.y += dt * (active ? 0.9 : item.node.status === "InProgress" ? 0.55 : 0.28);
+      const active = map.zoom?.tasks.findIndex(node => node.id === id) ?? -1;
+      if (active >= 0) {
+        const desired = active*TAU/map.zoom!.tasks.length;
+        angle += Math.atan2(Math.sin(desired-angle),Math.cos(desired-angle))*.22;
+        angles.set(group,angle);
       }
-    }
-    if (energyRingRef.current && !reduced) {
-      energyRingRef.current.rotation.z -= dt * 1.1;
-    }
+      body.rotation.y = t*(.042+kind*.004)+offset+angle+.12*pointer.x;
+      body.rotation.x = -.09*pointer.y;
+      strength.value = map.family || map.zoom || members.some(s => s.node.id === id) ? 1 : .1;
+    });
   });
 
-  return (
-    <group ref={groupRef} position={item.position}>
-      <mesh
-        geometry={nodeGeo}
-        onClick={(e) => {
-          e.stopPropagation();
-          onSelect(item.node.id);
-        }}
-        onPointerOver={(e) => {
-          e.stopPropagation();
-          onHover(item.node.id);
-          document.body.style.cursor = "pointer";
-        }}
-        onPointerOut={() => {
-          onHover(null);
-          document.body.style.cursor = "auto";
-        }}
-      >
-        <shaderMaterial
-          ref={matRef}
-          vertexShader={hologramPrismVertex}
-          fragmentShader={hologramPrismFragment}
-          uniforms={initialUniforms}
-          transparent
-        />
-      </mesh>
-
-      {item.node.status === "InProgress" && !isChild && (
-        <mesh ref={energyRingRef} rotation={[Math.PI / 2.6, 0.3, 0]}>
-          <torusGeometry args={[0.68, 0.022, 8, 36]} />
-          <meshBasicMaterial color="#22d3ee" transparent opacity={0.85} />
-        </mesh>
-      )}
-
-      {item.node.status === "InReview" && !isChild && (
-        <mesh rotation={[-Math.PI / 2.4, -0.3, 0]}>
-          <torusGeometry args={[0.74, 0.022, 8, 36]} />
-          <meshBasicMaterial color="#a78bfa" transparent opacity={0.88} />
-        </mesh>
-      )}
-
-      {(selected || item.node.status === "Completed" || urgent) && (
-        <mesh rotation={[Math.PI / 2, 0, 0]}>
-          <torusGeometry args={[urgent ? 0.82 : 0.72, urgent ? 0.03 : 0.024, 8, 32]} />
-          <meshBasicMaterial
-            color={selected ? "#fbbf24" : urgent ? "#fb7185" : "#34d399"}
-            transparent
-            opacity={0.88}
-          />
-        </mesh>
-      )}
-
-      {hasChildren && !isChild && (
-        <mesh position={[0, -0.62, 0]} rotation={[Math.PI / 2, 0, 0]}>
-          <torusGeometry args={[0.56, 0.016, 6, 24]} />
-          <meshBasicMaterial color="#38bdf8" transparent opacity={0.6} />
-        </mesh>
-      )}
-    </group>
-  );
-}
-
-function AmbientParticles({ count, reduced }: { count: number; reduced: boolean }) {
-  const ref = useRef<THREE.Points>(null);
-  const positions = useMemo(() => {
-    const arr = new Float32Array(count * 3);
-    for (let i = 0; i < count; i++) {
-      const a = i * 2.39996;
-      const r = 2.0 + (i % 9) * 0.85;
-      arr[i * 3] = Math.cos(a) * r;
-      arr[i * 3 + 1] = ((i % 7) - 3) * 0.75;
-      arr[i * 3 + 2] = Math.sin(a) * r;
-    }
-    return arr;
-  }, [count]);
-
-  useFrame((_, delta) => {
-    if (reduced || !ref.current) return;
-    ref.current.rotation.y += Math.min(delta, 0.05) * 0.04;
+  // The DOM buttons handle keyboard, pointer and touch. These meshes occupy
+  // the same projected positions and move the focus reticle with the preview.
+  const beacon = new THREE.RingGeometry(9,10.5,64,1,.22,TAU-.44);
+  const bead = new THREE.SphereGeometry(1,16,12);
+  map.satellites.forEach(({node,color:hex,x,y}) => {
+    const material = new THREE.MeshBasicMaterial({color:hex});
+    const side = map.zoom && x < width/2 ? 1 : -1;
+    const p = point({x:map.cardWidth ? x+side*(map.cardWidth/2-15) : x,y},106);
+    const previousNode = previous?.satellites.find(s => s.node.id === node.id);
+    const origin = previousNode && !map.cardWidth && !previous?.cardWidth && previous?.width === width
+      ? point(previousNode,106) : p;
+    const moon = new THREE.Mesh(bead, material);
+    moon.position.copy(p);
+    const reticle = new THREE.Mesh(beacon, material);
+    reticle.position.copy(p);
+    scene.add(moon,reticle);
+    animate.push((t,id,progress) => {
+      moon.position.lerpVectors(origin,p,progress);
+      reticle.position.copy(moon.position);
+      const active = id === node.id;
+      moon.scale.setScalar(active ? 5.3 : node.subTaskId === null ? 3.55 : 2.7);
+      reticle.visible = active;
+      reticle.rotation.z = t;
+      reticle.scale.setScalar(.97+.1*Math.sin(t*3));
+    });
   });
 
-  return (
-    <points ref={ref}>
-      <bufferGeometry>
-        <bufferAttribute attach="attributes-position" args={[positions, 3]} />
-      </bufferGeometry>
-      <pointsMaterial size={0.055} color="#38bdf8" transparent opacity={0.45} sizeAttenuation />
-    </points>
-  );
+  return {
+    render(t: number, id: string, progress: number) {
+      time.value = t;
+      for (const update of animate) update(t,id,progress);
+      renderer.render(scene,camera);
+    },
+    dispose() {
+      field.removeEventListener("pointermove",move);
+      field.removeEventListener("pointerleave",reset);
+      const resources = new Set<THREE.BufferGeometry | THREE.Material>([sphere,beacon,bead]);
+      scene.traverse(object => {
+        if (object instanceof THREE.Mesh || object instanceof THREE.Line || object instanceof THREE.Points) {
+          resources.add(object.geometry);
+          resources.add(object.material);
+        }
+      });
+      resources.forEach(resource => resource.dispose());
+    },
+  };
 }
 
-function UniverseScene({
-  nodes,
-  layout,
-  selectedId,
-  materializedId,
-  collapsedParents,
-  onSelect,
-  resetKey,
-  quality,
-  reduced,
-}: {
-  nodes: UniverseNode[];
-  layout: UniverseLayoutMode;
-  selectedId: string | null;
-  materializedId: string | null;
-  collapsedParents: Set<number>;
-  onSelect: (id: string) => void;
-  resetKey: number;
-  quality: UniverseQuality;
-  reduced: boolean;
+export default function NexusTaskUniverseCanvas({map, selectedId, paused, onFail}: {
+  map: WorkMap; selectedId: string; paused: boolean; onFail: () => void;
 }) {
-  const [hoveredId, setHoveredId] = useState<string | null>(null);
-  const visibleNodes = useMemo(
-    () => nodes.filter((n) => n.subTaskId == null || !collapsedParents.has(n.taskId)),
-    [nodes, collapsedParents]
-  );
-  const parentChildCounts = useMemo(() => {
-    const counts = new Map<number, number>();
-    for (const n of nodes) {
-      if (n.subTaskId != null) {
-        counts.set(n.taskId, (counts.get(n.taskId) ?? 0) + 1);
-      }
-    }
-    return counts;
-  }, [nodes]);
-
-  const positioned = useMemo(() => computeTaskPositions(visibleNodes, layout), [visibleNodes, layout]);
-  const geometries = useMemo(
-    () => ({
-      inProgress: new THREE.IcosahedronGeometry(0.46, 0),
-      inReview: new THREE.OctahedronGeometry(0.48, 0),
-      completed: new THREE.DodecahedronGeometry(0.46, 0),
-      pending: new THREE.BoxGeometry(0.62, 0.62, 0.62),
-      sub: new THREE.TetrahedronGeometry(0.36, 0),
-    }),
-    []
-  );
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const renderer = useRef<THREE.WebGLRenderer | null>(null);
+  const lastMap = useRef<WorkMap | undefined>(undefined);
+  const angles = useRef(new Map<MapGroup,number>());
+  const playing = useRef(!paused);
+  const clock = useRef(0);
+  const selected = useRef(selectedId);
+  const wake = useRef<() => void>(() => {});
 
   useEffect(() => {
+    selected.current = selectedId;
+    playing.current = !paused;
+    wake.current();
+  }, [selectedId,paused]);
+
+  useEffect(() => {
+    const element = canvas.current!;
+    try {
+      renderer.current = new THREE.WebGLRenderer({canvas:element, alpha:true, antialias:true, powerPreference:"low-power"});
+    } catch { onFail(); return; }
+    element.addEventListener("webglcontextlost", onFail);
     return () => {
-      geometries.inProgress.dispose();
-      geometries.inReview.dispose();
-      geometries.completed.dispose();
-      geometries.pending.dispose();
-      geometries.sub.dispose();
-      document.body.style.cursor = "auto";
+      element.removeEventListener("webglcontextlost", onFail);
+      renderer.current?.dispose();
+      renderer.current = null;
     };
-  }, [geometries]);
+  }, [onFail]);
 
-  const selectedItem = positioned.find((p) => p.node.id === selectedId) ?? null;
-  const materializedItem = materializedId ? positioned.find((p) => p.node.id === materializedId) ?? null : null;
-
-  // Parent-to-subtask curved Bezier relationship routes
-  const subtaskEdges = useMemo(() => {
-    const parentMap = new Map<number, PositionedTask>();
-    for (const p of positioned) {
-      if (p.node.subTaskId == null) parentMap.set(p.node.taskId, p);
-    }
-    return positioned
-      .filter((p) => p.node.subTaskId != null)
-      .map((child, idx) => {
-        const parent = parentMap.get(child.node.taskId);
-        if (!parent) return null;
-        const mid: [number, number, number] = [
-          (parent.position[0] + child.position[0]) / 2,
-          Math.max(parent.position[1], child.position[1]) + 0.95,
-          (parent.position[2] + child.position[2]) / 2 + 0.45,
-        ];
-        const isHighlighted =
-          selectedId === child.node.id ||
-          selectedId === parent.node.id ||
-          hoveredId === child.node.id ||
-          hoveredId === parent.node.id;
-        return {
-          key: child.node.id,
-          points: [parent.position, mid, child.position] as [number, number, number][],
-          color: child.color,
-          highlighted: isHighlighted,
-          offset: (idx * 0.27) % 1,
-        };
-      })
-      .filter((e): e is NonNullable<typeof e> => e !== null);
-  }, [positioned, selectedId, hoveredId]);
-
-  const cameraTarget = useMemo<{
-    pos: [number, number, number];
-    look: [number, number, number];
-    trigger: string;
-  }>(() => {
-    if (selectedItem && resetKey === 0) {
-      const [x, y, z] = selectedItem.position;
-      return {
-        pos: [x + 2.4, y + 2.2, z + 4.8],
-        look: [x, y, z],
-        trigger: `focus:${selectedItem.node.id}:${layout}`,
-      };
-    }
-    if (layout === "workflow") {
-      return { pos: [0, 5.2, 11.4], look: [0, 0.3, 0], trigger: `overview:${layout}:${resetKey}` };
-    }
-    return { pos: [0, 5.4, 10.2], look: [0, 0.2, 0], trigger: `overview:${layout}:${resetKey}` };
-  }, [selectedItem, layout, resetKey]);
-
-  return (
-    <>
-      <ambientLight intensity={0.85} />
-      <directionalLight position={[6, 10, 8]} intensity={1.15} />
-      <pointLight position={[-6, 4, -5]} intensity={0.65} color="#a78bfa" />
-
-      <AmbientParticles count={quality === "high" ? 72 : 28} reduced={reduced} />
-
-      {layout === "workflow" && (
-        <group>
-          {WORKFLOW_STAGES.map((stage) => (
-            <StagePlatform
-              key={stage}
-              x={STAGE_X[stage]}
-              color={STATUS_COLORS[stage]}
-              active={selectedItem?.node.status === stage}
-              reduced={reduced}
-            />
-          ))}
-          {WORKFLOW_STAGES.slice(0, -1).map((stage, idx) => {
-            const nextStage = WORKFLOW_STAGES[idx + 1];
-            const x1 = STAGE_X[stage];
-            const x2 = STAGE_X[nextStage];
-            return (
-              <WorkflowRouteMesh
-                key={`${stage}-${nextStage}`}
-                points={[
-                  [x1, -0.35, 0],
-                  [(x1 + x2) / 2, 0.15, 0.5],
-                  [x2, -0.35, 0],
-                ]}
-                color={STATUS_COLORS[nextStage]}
-                highlighted={selectedItem?.node.status === stage || selectedItem?.node.status === nextStage}
-                speed={0.55}
-                radius={0.036}
-                reduced={reduced}
-                pulseOffset={idx * 0.33}
-              />
-            );
-          })}
-        </group>
-      )}
-
-      {subtaskEdges.map((edge) => (
-        <WorkflowRouteMesh
-          key={edge.key}
-          points={edge.points}
-          color={edge.color}
-          highlighted={edge.highlighted}
-          speed={0.75}
-          radius={0.024}
-          reduced={reduced}
-          pulseOffset={edge.offset}
-        />
-      ))}
-
-      {materializedItem && (
-        <MaterializationBurst
-          position={materializedItem.position}
-          color={materializedItem.color}
-          reduced={reduced}
-        />
-      )}
-
-      {positioned.map((item) => (
-        <SpatialTaskNode
-          key={item.node.id}
-          item={item}
-          selected={item.node.id === selectedId}
-          hovered={item.node.id === hoveredId}
-          hasChildren={(parentChildCounts.get(item.node.taskId) ?? 0) > 0}
-          geometries={geometries}
-          reduced={reduced}
-          onSelect={onSelect}
-          onHover={setHoveredId}
-        />
-      ))}
-
-      <CameraRig
-        targetPosition={cameraTarget.pos}
-        lookAt={cameraTarget.look}
-        focusTrigger={cameraTarget.trigger}
-        reduced={reduced}
-      />
-    </>
-  );
-}
-
-export default function NexusTaskUniverseCanvas({
-  nodes,
-  layout,
-  selectedId,
-  materializedId,
-  activeStatus,
-  onStatusFilter,
-  onSelect,
-  resetKey,
-  quality,
-  reduced,
-}: {
-  nodes: UniverseNode[];
-  layout: UniverseLayoutMode;
-  selectedId: string | null;
-  materializedId?: string | null;
-  activeStatus?: WorkTaskStatus | "";
-  onStatusFilter?: (status: WorkTaskStatus | "") => void;
-  onSelect: (id: string) => void;
-  resetKey: number;
-  quality: UniverseQuality;
-  reduced: boolean;
-}) {
-  const ui = useUiText();
-  const { language } = useLocale();
-  const statusLabel = useTaskStatusLabel();
-  const [collapsedParents, setCollapsedParents] = useState<Set<number>>(() => new Set());
-  const selected = nodes.find((n) => n.id === selectedId) ?? nodes[0] ?? null;
-
-  const selectedChildCount = selected
-    ? nodes.filter((n) => n.taskId === selected.taskId && n.subTaskId != null).length
-    : 0;
-  const isParentCollapsed = selected ? collapsedParents.has(selected.taskId) : false;
-
-  const toggleParentBranches = (taskId: number) => {
-    setCollapsedParents((prev) => {
-      const next = new Set(prev);
-      if (next.has(taskId)) next.delete(taskId);
-      else next.add(taskId);
-      return next;
+  useEffect(() => {
+    if (!renderer.current) return;
+    const drawing = drawMap(renderer.current,map,angles.current,lastMap.current);
+    const intro = lastMap.current && playing.current ? clock.current : -1;
+    lastMap.current = map;
+    let visible = true, frame = 0, last = 0;
+    const render = (now: number) => {
+      frame = 0;
+      if (!visible || document.hidden) return;
+      if (!last || now-last >= 32 || !playing.current) {
+        if (playing.current && last) clock.current += Math.min(.08,(now-last)/1000);
+        last = now;
+        const blend = playing.current ? Math.min(1,(clock.current-intro)/.46) : 1;
+        try {
+          drawing.render(clock.current,selected.current,1-(1-blend)**3);
+        } catch {
+          onFail();
+          return;
+        }
+      }
+      if (playing.current) frame = requestAnimationFrame(render);
+    };
+    const refresh = () => { if (!frame) frame = requestAnimationFrame(render); };
+    wake.current = refresh;
+    const observer = new IntersectionObserver(([entry]) => {
+      visible = entry.isIntersecting;
+      if (visible) refresh();
     });
-  };
-
-  return (
-    <div className="nx-universe-stage">
-      <div className="nx-universe-canvas-wrap">
-        <Canvas
-          frameloop={reduced ? "demand" : "always"}
-          dpr={quality === "high" ? [1, 1.75] : [1, 1]}
-          camera={{ position: [0, 5.2, 11.4], fov: 44 }}
-          gl={{ alpha: true, antialias: quality === "high" }}
-        >
-          <UniverseScene
-            nodes={nodes}
-            layout={layout}
-            selectedId={selected?.id ?? null}
-            materializedId={materializedId ?? null}
-            collapsedParents={collapsedParents}
-            onSelect={onSelect}
-            resetKey={resetKey}
-            quality={quality}
-            reduced={reduced}
-          />
-        </Canvas>
-        <div className="nx-core-legend">
-          {onStatusFilter ? (
-            <div className="nx-stage-filter-row" role="group" aria-label={ui("common.status")}>
-              <button
-                type="button"
-                className={`nx-stage-pill${activeStatus === "" ? " nx-stage-pill--current" : ""}`}
-                aria-pressed={activeStatus === ""}
-                onClick={() => onStatusFilter("")}
-              >
-                {ui("work.allStatuses")}
-              </button>
-              {WORKFLOW_STAGES.map((st) => (
-                <button
-                  key={st}
-                  type="button"
-                  className={`nx-stage-pill${activeStatus === st ? " nx-stage-pill--current" : ""}`}
-                  aria-pressed={activeStatus === st}
-                  onClick={() => onStatusFilter(st)}
-                >
-                  <span className="nx-core-legend-dot" style={{ background: STATUS_COLORS[st] }} aria-hidden="true" />
-                  {statusLabel(st)}
-                </button>
-              ))}
-            </div>
-          ) : (
-            WORKFLOW_STAGES.map((st) => (
-              <span key={st} className="nx-core-legend-item">
-                <span className="nx-core-legend-dot" style={{ background: STATUS_COLORS[st] }} />
-                {statusLabel(st)}
-              </span>
-            ))
-          )}
-        </div>
-      </div>
-
-      <aside className="nx-lens" aria-label={ui("universe.keyboardList")}>
-        {selected ? (
-          <div className="nx-lens__card">
-            <span className="nx-lens__folio">
-              {ui("notebook.folio")} #{selected.taskId}
-              {selected.subTaskId != null ? `.${selected.subTaskId}` : ""}
-            </span>
-            <h3>{selected.title}</h3>
-            {selected.description && <p>{selected.description}</p>}
-            <div className="nx-lens__meta">
-              <span>{statusLabel(selected.status)}</span>
-              <span>{taskPriorityLabel(selected.priority, ui)}</span>
-              <span>{selected.assigneeName}</span>
-              {selected.dueDate && (
-                <span>{formatDate(selected.dueDate, { dateStyle: "medium" }, language)}</span>
-              )}
-            </div>
-            <div className="nx-lens__actions">
-              <Link className="primary-button" to={selected.detailPath}>
-                {ui("universe.openTask")} →
-              </Link>
-              {selected.subTaskId == null && selectedChildCount > 0 && (
-                <button
-                  type="button"
-                  className="secondary-button"
-                  aria-expanded={!isParentCollapsed}
-                  onClick={() => toggleParentBranches(selected.taskId)}
-                >
-                  {isParentCollapsed
-                    ? ui("nexus.expandBranches")
-                    : ui("nexus.collapseBranches")} ({selectedChildCount})
-                </button>
-              )}
-            </div>
-          </div>
-        ) : (
-          <p className="nx-lens__empty">{ui("universe.empty")}</p>
-        )}
-
-        {nodes.length > 0 && (
-          <ul className="nx-lens__pills">
-            {nodes.map((node) => (
-              <li key={node.id}>
-                <button
-                  type="button"
-                  className={`nx-lens__pill${selected?.id === node.id ? " nx-lens__pill--active" : ""}`}
-                  onClick={() => onSelect(node.id)}
-                  aria-pressed={selected?.id === node.id}
-                  title={node.title}
-                >
-                  #{node.taskId}{node.subTaskId != null ? `.${node.subTaskId}` : ""} · {node.title}
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
-      </aside>
-    </div>
-  );
+    observer.observe(canvas.current!);
+    document.addEventListener("visibilitychange",refresh);
+    refresh();
+    return () => {
+      wake.current = () => {};
+      cancelAnimationFrame(frame);
+      observer.disconnect();
+      document.removeEventListener("visibilitychange",refresh);
+      drawing.dispose();
+    };
+  }, [map,onFail]);
+  return <canvas ref={canvas} aria-hidden="true"/>;
 }

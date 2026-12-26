@@ -3,7 +3,7 @@ import { normalizeText, validText } from "../validation/text";
 import { formatDate } from "../i18n/format";
 import { useLocale, useTranslation } from "../i18n/localeContext";
 import { uiText, useUiText } from "../i18n/uiText";
-import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type FormEvent, type RefObject } from "react";
 import { isAxiosError } from "axios";
 import { deliverTaskMessage, getDiscussionAttachmentSettings } from "../api/taskCollaborationService";
 import { errorMessage } from "../api/errorMessage";
@@ -11,6 +11,9 @@ import { useTaskConversation } from "../hooks/useTaskConversation";
 import { useTaskAttachments } from "../hooks/useTaskAttachments";
 import type { DiscussionAttachmentSettings } from "../types/taskCollaboration";
 import { AttachmentChips, CollaborationIcon, DiscussionFilePicker, type SelectedDiscussionFile } from "./TaskFileControls";
+import { Bookmark, BookmarkCheck, Radio } from "lucide-react";
+import SignalMap from "./SignalMap";
+import { useSignalText } from "./useSignalText";
 
 function newDeliveryId() {
   if (typeof crypto.randomUUID === "function") return crypto.randomUUID();
@@ -21,7 +24,10 @@ function newDeliveryId() {
   return `${id.slice(0, 8)}-${id.slice(8, 12)}-${id.slice(12, 16)}-${id.slice(16, 20)}-${id.slice(20)}`;
 }
 
-export default function TaskDiscussion({ active = true }: { active?: boolean }) {
+export default function TaskDiscussion({ active = true, jumpRequest: jumpRequestRef }: {
+  active?: boolean;
+  jumpRequest?: RefObject<number | null>;
+}) {
   const ui = useUiText();
   const { language } = useLocale();
   const feedback = useTranslation("workflowFeedback");
@@ -40,8 +46,45 @@ export default function TaskDiscussion({ active = true }: { active?: boolean }) 
   const sending = useRef<AbortController | null>(null);
   const composer = useRef<HTMLTextAreaElement>(null);
   const feed = useRef<HTMLOListElement>(null);
+  const signal = useSignalText();
+  const [mapOpen,openMap] = useState(false);
+  const [collected,collect] = useState<Set<number>>(()=>new Set());
+  const [anchor,highlight] = useState<number>();
+  const visibleCount = messages.filter(message=>collected.has(message.id)).length;
   const following = useRef(true);
   const newest = messages.at(-1)?.id;
+  function jump(id:number) {
+    following.current=false;
+    highlight(id);
+    openMap(false);
+    requestAnimationFrame(()=>{
+      const row=feed.current?.querySelector<HTMLElement>(`#discussion-message-${id}`);
+      row?.focus({preventScroll:true});
+      row?.scrollIntoView?.({block:"center",inline:"nearest"});
+    });
+  }
+  function insert(text:string) {
+    if(!active || sending.current || retryId || !validText(text,"discussion",true))return;
+    setContent(text);setNotice("");setError("");collect(new Set());openMap(false);
+    requestAnimationFrame(()=>{
+      composer.current?.focus();
+      composer.current?.setSelectionRange(text.length,text.length);
+    });
+  }
+
+  const openRequestedMessage=useEffectEvent((id:number)=>{
+    if(messages.some(message=>message.id===id))jump(id);
+    else document.getElementById("tab-discussion")?.focus();
+  });
+  useLayoutEffect(()=>{
+    if(!active||jumpRequestRef?.current==null)return;
+    const frame=requestAnimationFrame(()=>{
+      const id=jumpRequestRef.current;
+      jumpRequestRef.current=null;
+      if(id!=null)openRequestedMessage(id);
+    });
+    return ()=>cancelAnimationFrame(frame);
+  },[active,jumpRequestRef]);
 
   useLayoutEffect(() => {
     const list = feed.current;
@@ -120,12 +163,18 @@ export default function TaskDiscussion({ active = true }: { active?: boolean }) 
 
   return <section className="tc-discussion" aria-label={ui("collaboration.discussionName")}>
     <div className="tc-view-head"><div><h2>{ui("collaboration.discussion")}</h2><p>{ui("collaboration.discussionHint")}</p></div>
+      {messages.length>0 && <button className="signal-open" type="button" onClick={()=>openMap(true)}>
+        <Radio size={16}/>{signal.title}{!!visibleCount&&<b>{visibleCount}</b>}
+      </button>}
       <button className="tc-link" type="button" disabled={busy || !!retryId}
         onClick={() => composer.current?.focus()}>{ui("collaboration.write")}</button>
       <button className="tc-icon-button" type="button" aria-label={ui("collaboration.refresh")} title={ui("collaboration.refresh")} disabled={loading}
         onClick={() => { void reload(); void refresh().catch(() => undefined); setSettingsRevision(value => value + 1); }}>
         <CollaborationIcon name="refresh" /></button>
     </div>
+    {active && mapOpen && messages.length>0 && <SignalMap messages={messages} files={files} initial={anchor}
+      picked={collected} update={collect} draft={content} locked={busy||!!retryId} close={()=>openMap(false)}
+      jump={jump} insert={insert}/>}
     {liveError && <p className="tc-status" role="status">{liveError}</p>}
     {messageError && <p className="tc-error" role="alert">{messageError}</p>}
     {fileError && <p className="tc-error" role="alert">{fileError} <button type="button" className="tc-link"
@@ -139,9 +188,18 @@ export default function TaskDiscussion({ active = true }: { active?: boolean }) 
         const list = event.currentTarget;
         following.current = list.scrollHeight - list.scrollTop - list.clientHeight < 40;
       }}>
-      {messages.map((item) => <li key={item.id} className="tc-message" id={`discussion-message-${item.id}`}>
+      {messages.map((item) => <li key={item.id} className="tc-message" id={`discussion-message-${item.id}`}
+        tabIndex={-1} data-highlight={anchor===item.id}>
         <span aria-hidden="true" className="tc-avatar">{[...item.senderUserName.trim()][0]?.toUpperCase() || "·"}</span>
-        <article><header><strong>{item.senderUserName}</strong>
+        <article><header><span className="signal-name"><strong>{item.senderUserName}</strong>
+          <button type="button" className="signal-save" aria-pressed={collected.has(item.id)}
+            title={(collected.has(item.id)?signal.remove:signal.choose)+" · "+signal.title}
+            aria-label={(collected.has(item.id)?signal.remove:signal.choose)+" · "+item.senderUserName}
+            onClick={()=>{
+              const next=new Set(messages.filter(m=>collected.has(m.id)).map(m=>m.id));
+              if(next.has(item.id))next.delete(item.id);else next.add(item.id);
+              collect(next);
+            }}>{collected.has(item.id)?<BookmarkCheck size={14}/>:<Bookmark size={14}/>}</button></span>
           <time dateTime={item.createdAt}>{formatDate(item.createdAt, { dateStyle: "medium", timeStyle: "short" }, language)}</time>
         </header>{item.content && <p>{item.content}</p>}
           <AttachmentChips files={messageFiles.get(item.id) ?? []} previewImages={active} />

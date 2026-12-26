@@ -1,3 +1,6 @@
+import { ArrowUpRight, CalendarDays, Circle, CircleCheck, CircleDashed, CircleSlash, CircleDot, CornerDownRight, Flag, Orbit, Scan, ListPlus } from "lucide-react";
+import { stepColor } from "../features/nexus-3d/engine/tracePlan";
+import { useTaskFocus } from "./focusSession";
 import { translate, useLocale } from "../i18n/localeContext";
 import { useUiText, uiText, type UiKey } from "../i18n/uiText";
 import { formatDate } from "../i18n/format";
@@ -9,7 +12,7 @@ import type {
   WorkTaskStatus,
 } from "../types/workDashboard";
 import { useTaskStatusLabel } from "../utils/taskDisplay";
-import { subTaskLink } from "../utils/subTaskWorkflow";
+import { focusTitle, workItemId, workItemPath } from "../features/task-universe/types";
 
 const actionLabels: Record<WorkTaskNextAction, UiKey> = {
   Start: "dashboard.startTask",
@@ -44,16 +47,23 @@ function duePresentation(value: string | null, status: WorkTaskStatus, language:
   return { label: translate(language, "dashboard", "dueDate", { date }), state: "future" };
 }
 
-export default function DashboardWorkItem({ task }: { task: WorkTaskListItem }) {
+const symbols = { Pending:CircleDashed, InProgress:CircleDot, InReview:Circle, Completed:CircleCheck, Cancelled:CircleSlash };
+export default function DashboardWorkItem({task,selected,related,locate}: {
+  task: WorkTaskListItem; selected?: boolean; related?: boolean; locate?: (id: string) => void;
+}) {
+  const focus = useTaskFocus();
+  const Symbol = symbols[task.status] ?? Circle;
+  const person = task.assigneeUserName || task.ownerUserName;
+  const initials = person?.trim().split(/\s+/).slice(0,2).map(s => Array.from(s)[0]).join("").toUpperCase();
   const ui = useUiText();
   const { language } = useLocale();
   const taskStatusLabel = useTaskStatusLabel();
   const due = duePresentation(task.dueDate, task.status, language);
   const subtask = task.subTaskId != null;
-  const detailPath =
-    task.subTaskId == null
-      ? `/tasks/task-detail/${task.taskId}`
-      : subTaskLink(task.taskId, task.subTaskId, task.nextAction === "Review" ? task.latestSubmissionId : null);
+  const detailPath = workItemPath(task);
+  const slot = focus?.plan?.findIndex(b=>b.path===detailPath) ?? -1;
+  const planLabel = ui(slot<0 ? "horizon.add" : "horizon.remove");
+  const id = workItemId(task);
   const action =
     subtask && task.nextAction === "Start"
       ? ui("dashboard.startSubtask")
@@ -66,51 +76,48 @@ export default function DashboardWorkItem({ task }: { task: WorkTaskListItem }) 
     task.isShared ? ui("work.scopeShared") : null,
   ].filter((relationship): relationship is string => relationship !== null);
 
+  const shortDate = task.dueDate ? formatDate(task.dueDate, {month:"short",day:"numeric"},language) : null;
   return (
-    <article
-      className={`dashboard-work-item dashboard-work-item--${due.state}${subtask ? " dashboard-work-item--subtask" : ""}`}
-    >
-      <span
-        className={`dashboard-work-item__signal dashboard-work-item__signal--${task.status.toLowerCase()}`}
-        aria-hidden="true"
-      />
-      <div className="dashboard-work-item__body">
-        <div className="dashboard-work-item__title-row">
-          <span className="dashboard-work-item__folio">
-            #{task.taskId}{subtask ? `.${task.subTaskId}` : ""}
-          </span>
-          <h3>
-            <Link to={detailPath}>{task.title}</Link>
-          </h3>
-          <span className={`dashboard-work-item__priority dashboard-work-item__priority--${task.priority.toLowerCase()}`}>
-            <span aria-hidden="true" />
-            {ui(`priority.${task.priority}`)}
-          </span>
-        </div>
-        {task.description && <p>{task.description}</p>}
-        <div className="dashboard-work-item__context">
-          <span className="dashboard-work-item__category">
-            {subtask ? translate(language, "dashboard", "subtaskOf", { title: task.parentTitle ?? "" }) : task.category}
-          </span>
-          <span>{relationships.join(" · ") || ui("dashboard.available")}</span>
-          <span>{task.assigneeUserName ?? task.ownerUserName}</span>
-        </div>
+    <article className="dashboard-work-item" data-status={task.status} data-selected={selected}
+      data-work-item={id} data-related={related} onClick={e => {
+        if (!(e.target as HTMLElement).closest("button,a") && !window.getSelection()?.toString()) locate?.(id);
+      }}>
+      <button type="button" className="work-locate" aria-label={ui("atlas.select")+" · "+task.title}
+        title={ui("atlas.select")} aria-pressed={selected} onClick={() => locate?.(id)}>
+        <Symbol size={18}/><Orbit size={18}/>
+      </button>
+      <div className="work-title">
+        <h3>
+          {subtask && <CornerDownRight size={14}/>}
+          <Link to={detailPath} title={task.title}>{task.title}</Link>
+        </h3>
+        <small title={task.description}>
+          <span>#{task.taskId}{subtask ? `.${task.subTaskId}` : ""}</span>
+          {subtask
+            ? translate(language, "dashboard", "subtaskOf", {title: task.parentTitle ?? ""})
+            : [task.category, ...relationships].filter(Boolean).join(" · ")}
+        </small>
       </div>
-      <div className="dashboard-work-item__state">
-        <span className={`dashboard-work-badge dashboard-work-badge--${task.status.toLowerCase()}`}>
-          {taskStatusLabel(task.status)}
-        </span>
-        <span className={`dashboard-work-item__due dashboard-work-item__due--${due.state}`}>
-          {due.label}
-        </span>
-      </div>
-      <Link
-        className="dashboard-work-item__action"
-        to={detailPath}
-        aria-label={`${action}: ${task.title}`}
-      >
-        <span>{action}</span>
-        <span aria-hidden="true">→</span>
+      <span className="work-state" title={taskStatusLabel(task.status)}>
+        <i/>{task.status === "InReview" ? ui("atlas.review") : taskStatusLabel(task.status)}
+      </span>
+      <span className="work-priority" data-priority={task.priority}><Flag size={14}/>{ui(`priority.${task.priority}`)}</span>
+      <span className="work-date" data-due={due.state} title={due.label} aria-label={due.label}>
+        <CalendarDays size={14}/>{due.state === "today" ? ui("work.dateToday") : shortDate || "—"}
+      </span>
+      <span className="work-person" title={[person, ...relationships].join(" · ")} aria-label={person}>{initials}</span>
+      {focus && <div className="work-timing">
+        <button type="button" className="work-focus" aria-pressed={focus.target?.path===detailPath}
+          aria-label={ui("atlas.focus")+" · "+task.title} title={ui("atlas.focus")}
+          onClick={() => focus.choose({path:detailPath,title:focusTitle(task)})}><Scan size={16}/></button>
+        <button type="button" className="work-queue" aria-pressed={slot>=0}
+          aria-label={planLabel+" · "+task.title} title={planLabel}
+          onClick={()=>focus.togglePlan({path:detailPath,title:focusTitle(task)})}>
+          {slot<0 ? <ListPlus size={16}/> : <b style={{background:stepColor(slot)}}>{slot+1}</b>}
+        </button>
+      </div>}
+      <Link className="work-action" to={detailPath} title={action} aria-label={action+": "+task.title}>
+        <span>{action}</span><ArrowUpRight size={16}/>
       </Link>
     </article>
   );

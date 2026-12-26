@@ -6,7 +6,8 @@ import { uiText, useUiText } from "../i18n/uiText";
 import { isAxiosError } from "axios";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
-import { Link, useParams } from "react-router-dom";
+import { Link, useLocation, useParams } from "react-router-dom";
+import { CheckCheck, Mail, RadioTower, Settings2, UserPlus, Users } from "lucide-react";
 import {
   cancelWorkspaceInvitation,
   changeWorkspaceMemberRole,
@@ -54,6 +55,7 @@ export default function WorkspaceDetailPage() {
   const { language } = useLocale();
   const workspaceText = useTranslation("workspaceFeedback");
   const { workspaceId } = useParams();
+  const { hash } = useLocation();
   const parsedWorkspaceId = Number(workspaceId);
   const validWorkspaceId = Number.isSafeInteger(parsedWorkspaceId) && parsedWorkspaceId > 0;
   const [workspace, setWorkspace] = useState<WorkspaceDetail | null>(null);
@@ -121,9 +123,9 @@ export default function WorkspaceDetailPage() {
       if (isCurrent()) {
         const status = responseStatus(reason);
         setFailure(status === 403
-          ? ui("workspaceFeedback.noAccess")
+          ? uiText("workspaceFeedback.noAccess")
           : status === 404
-            ? ui("workspaceFeedback.notFound")
+            ? uiText("workspaceFeedback.notFound")
             : errorMessage(reason, uiText("feedback.workspaceLoad")));
       }
       return false;
@@ -197,6 +199,11 @@ export default function WorkspaceDetailPage() {
   const canManageInvitations = workspace?.currentUserRole === "Owner" ||
     workspace?.currentUserRole === "Admin";
   const canManageWorkspace = canManageInvitations;
+  const relay = /^#workspace-relay(?:-(\d+))?$/.exec(hash);
+  const relayName = language==="tr" ? "İş akışı" : "Team relay";
+  const section = relay ? "relay" : hash === "#workspace-settings" && workspace?.currentUserRole === "Owner" ? "settings"
+    : hash === "#workspace-invitations" && canManageInvitations ? "invitations"
+    : hash === "#workspace-people" ? "people" : "tasks";
   const currentFailure = failureWorkspaceId === parsedWorkspaceId ? failure : "";
   const invitationsBelongToCurrentWorkspace = invitationsWorkspaceId === parsedWorkspaceId;
   const currentInvitations = invitationsBelongToCurrentWorkspace ? invitations : [];
@@ -481,34 +488,35 @@ export default function WorkspaceDetailPage() {
           <>
             <header id="workspace-overview" className="workspace-detail-header">
               <div className="workspace-detail-heading">
-                <p className="eyebrow">{ui("common.workspace")}</p>
                 <div className="workspace-detail-title"><h1>{workspace.name}</h1></div>
                 <div className="workspace-detail-meta" aria-label={ui("workspaces.details")}>
                   <span className={`workspace-role workspace-role--${workspace.currentUserRole.toLowerCase()}`}>
                     {ui(`workspaceFeedback.role${workspace.currentUserRole}`)}</span>
-                  <span>{workspace.memberCount} {workspace.memberCount === 1 ? "member" : "members"}</span>
+                  <span><Users size={14} /> {ui("common.people")} · {workspace.memberCount}</span>
                   <span>{ui("common.created")} {formatDate(workspace.createdAt, { dateStyle: "medium" }, language)}</span>
                 </div>
               </div>
-              <div className="workspace-detail-header__actions">
-                {canManageInvitations && <a className="primary-button" href="#workspace-invitations">{ui("workspaces.invite")}</a>}
-                <a className="secondary-button"
-                  href={workspace.currentUserRole === "Owner" ? "#workspace-settings" : "#workspace-people"}>
-                  {workspace.currentUserRole === "Owner" ? ui("workspaceFeedback.workspaceSettings") : ui("workspaceFeedback.viewPeople")}
-                </a>
-              </div>
+              {canManageInvitations && section !== "invitations" &&
+                <Link className="secondary-button" to="#workspace-invitations"><UserPlus size={16} />{ui("workspaces.invite")}</Link>}
             </header>
 
             <nav className="workspace-local-nav" aria-label={ui("workspaces.tabs")}>
-              <a href="#workspace-overview">{ui("workspaces.overview")}</a>
-              <a href="#workspace-tasks">{ui("common.tasks")}</a>
-              <a href="#workspace-people">{ui("common.people")}</a>
-              {workspace.currentUserRole === "Owner" && <a href="#workspace-settings">{ui("common.settings")}</a>}
+              <Link to="#workspace-tasks" aria-current={section === "tasks" ? "page" : undefined}>
+                <CheckCheck size={16} />{ui("common.tasks")}</Link>
+              <Link to="#workspace-people" aria-current={section === "people" ? "page" : undefined}>
+                <Users size={16} />{ui("common.people")}</Link>
+              <Link to="#workspace-relay" aria-current={section === "relay" ? "page" : undefined}>
+                <RadioTower size={16}/>{relayName}</Link>
+              {canManageInvitations && <Link to="#workspace-invitations" aria-current={section === "invitations" ? "page" : undefined}>
+                <Mail size={16} />{ui("common.genericInvites")}{currentPendingInvitations.length > 0 && <b>{currentPendingInvitations.length}</b>}</Link>}
+              {workspace.currentUserRole === "Owner" && <Link to="#workspace-settings" aria-current={section === "settings" ? "page" : undefined}>
+                <Settings2 size={16} />{ui("common.settings")}</Link>}
             </nav>
 
-            <WorkspaceTasksSection key={workspace.id} workspace={workspace} />
+            <WorkspaceTasksSection key={workspace.id} workspace={workspace} visible={section === "tasks"}
+              relay={section==="relay"} person={relay?.[1] ? Number(relay[1]) : undefined}/>
 
-            <section id="workspace-people" className="workspace-product-section workspace-people-section"
+            <section id="workspace-people" hidden={section !== "people"} className="workspace-product-section workspace-people-section"
               aria-labelledby="workspace-people-title">
               <div className="workspace-section-heading">
                 <div>
@@ -535,6 +543,8 @@ export default function WorkspaceDetailPage() {
                         <h3>{member.userName}</h3><p>{ui("common.joined")} {formatDate(member.joinedAt, { dateStyle: "medium" }, language)}</p>
                       </div>
                       <div className="workspace-member__controls">
+                        <Link className="crew-link" to={"#workspace-relay-"+member.userId}
+                          aria-label={relayName+" · "+member.userName}><RadioTower size={14}/>{relayName}</Link>
                         <span className={`workspace-role workspace-role--${member.role.toLowerCase()}`}>{ui(`workspaceFeedback.role${member.role}`)}</span>
                         {(canChangeRole || canRemove) && (
                           <div className="workspace-row-actions">
@@ -554,8 +564,10 @@ export default function WorkspaceDetailPage() {
                 })}
               </div>
 
+            </section>
               {canManageInvitations && (
                 <section id="workspace-invitations" className="workspace-people-invitations"
+                  hidden={section !== "invitations"}
                   aria-labelledby="workspace-management-invitations-title">
                   <div className="workspace-management-section__heading">
                     <div><h3 id="workspace-management-invitations-title">{ui("workspaces.inviteMembers")}</h3>
@@ -596,7 +608,7 @@ export default function WorkspaceDetailPage() {
                         <section className={`workspace-invitation-group${group.history ? " workspace-invitation-group--history" : ""}`}
                           aria-labelledby={`workspace-management-invitation-group-${group.label.toLowerCase()}`}
                           key={group.label}>
-                          <h4 id={`workspace-management-invitation-group-${group.label.toLowerCase()}`}>{group.label}</h4>
+                          <h4 id={`workspace-management-invitation-group-${group.label.toLowerCase()}`}>{ui(group.history ? "inbox.inviteHistory" : "inbox.pendingInvites")}</h4>
                           <div className="workspace-invitation-list">
                             {group.items.map((invitation) => {
                               const cancelBusy = busyOperations.has(`invitation:${invitation.id}`);
@@ -607,7 +619,7 @@ export default function WorkspaceDetailPage() {
                                   <div><div className="workspace-invitation-row__title">
                                     <h5>{invitation.invitedUserName}</h5>
                                     <span className={`workspace-invitation-status workspace-invitation-status--${displayStatus.toLowerCase()}`}>
-                                      {displayStatus}</span>
+                                      {ui(`invitation.${displayStatus}`)}</span>
                                   </div><p>{ui("workspaces.invited")} {formatDate(invitation.createdAt, { dateStyle: "medium" }, language)}</p>
                                     {invitation.expiresAt && <p>{ui("inbox.expires")} {formatDate(invitation.expiresAt, { dateStyle: "medium" }, language)}</p>}</div>
                                   {canCancel && <button className="secondary-button" disabled={cancelBusy}
@@ -624,10 +636,8 @@ export default function WorkspaceDetailPage() {
                   )}
                 </section>
               )}
-            </section>
-
             {workspace.currentUserRole === "Owner" && (
-              <section id="workspace-settings" className="workspace-product-section workspace-settings-section"
+              <section id="workspace-settings" hidden={section !== "settings"} className="workspace-product-section workspace-settings-section"
                 aria-labelledby="workspace-settings-title">
                 <div className="workspace-section-heading">
                   <div><p className="eyebrow">{ui("workspaces.ownerControls")}</p>

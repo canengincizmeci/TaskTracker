@@ -1,4 +1,5 @@
 import { createContext, useContext } from "react";
+import { getAccessToken } from "../utils/authStorage";
 
 export type AuthUser = {
   name: string | null;
@@ -10,10 +11,11 @@ export type AuthContextType = {
   token: string | null;
   user: AuthUser | null;
   isAuthenticated: boolean;
+  isRestoring: boolean;
   loginToContext: (
     accessToken: string,
-    refreshToken: string,
-    expiration: string
+    expirationOrRefresh: string,
+    maybeExpiration?: string
   ) => void;
   logout: () => void;
 };
@@ -28,4 +30,12 @@ export function useAuth() {
   }
 
   return context;
+}
+
+export function useAuthState() {
+  const context = useContext(AuthContext);
+  if (context) {
+    return { token: context.token, isRestoring: context.isRestoring };
+  }
+  return { token: getAccessToken(), isRestoring: false };
 }

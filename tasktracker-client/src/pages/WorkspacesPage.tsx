@@ -6,7 +6,9 @@ import { uiText, useUiText } from "../i18n/uiText";
 import { isAxiosError } from "axios";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { useNavigate } from "react-router-dom";
+import { ChevronDown, Mail, Orbit, Plus, X } from "lucide-react";
+import WorkspaceAtlas from "../components/WorkspaceAtlas";
 import {
   acceptWorkspaceInvitation,
   createWorkspace,
@@ -177,13 +179,13 @@ export default function WorkspacesPage() {
       <div className="workspace-shell">
         <header className="workspace-header">
           <div>
-            <p className="eyebrow">{ui("workspaces.shared")}</p>
             <h1>{ui("nav.workspaces")}</h1>
             <p>{ui("workspaces.listHint")}</p>
           </div>
           <button className="primary-button" type="button" aria-expanded={createOpen}
             aria-controls="create-workspace-panel" onClick={() => setCreateOpen((current) => !current)}>
-            {createOpen ? "Close" : "Create workspace"}
+            {createOpen ? <X size={16} /> : <Plus size={17} />}
+            {createOpen ? ui("common.dismiss") : ui("workspaces.new")}
           </button>
         </header>
 
@@ -212,14 +214,7 @@ export default function WorkspacesPage() {
           </form>
         </section>
 
-        <section className="workspace-collection" aria-labelledby="your-workspaces-title">
-          <div className="workspace-section-heading">
-            <div>
-              <p className="eyebrow">{ui("workspaces.spaces")}</p>
-              <h2 id="your-workspaces-title">{ui("workspaces.yours")}</h2>
-            </div>
-            {!loading && !loadFailure && <span>{workspaces.length} {ui("common.total")}</span>}
-          </div>
+        <section className="workspace-collection" aria-label={ui("workspaces.yours")}>
 
           {loading ? (
             <div className="workspace-state"><LoadingSpinner text={ui("workspace.loadingList")} /></div>
@@ -231,23 +226,12 @@ export default function WorkspacesPage() {
             </div>
           ) : workspaces.length === 0 ? (
             <div className="workspace-state">
-              <div className="workspace-state__icon" aria-hidden="true">W</div>
+              <Orbit size={42} color="var(--color-primary-text)" />
               <h3>{ui("workspaces.empty")}</h3>
               <p>{ui("workspaces.first")}</p>
             </div>
           ) : (
-            <div className="workspace-grid">
-              {workspaces.map((workspace) => (
-                <Link className="workspace-card" key={workspace.id} to={`/workspaces/${workspace.id}`}>
-                  <div className="workspace-card__top">
-                    <span className={`workspace-role workspace-role--${workspace.role.toLowerCase()}`}>{ui(`workspaceFeedback.role${workspace.role}`)}</span>
-                    <span className="workspace-card__open">{ui("common.open")} <span aria-hidden="true">→</span></span>
-                  </div>
-                  <h3>{workspace.name}</h3>
-                  <p>{ui("common.created")} {formatDate(workspace.createdAt, { dateStyle: "medium" }, language)}</p>
-                </Link>
-              ))}
-            </div>
+            <WorkspaceAtlas workspaces={workspaces} />
           )}
         </section>
 
@@ -255,8 +239,7 @@ export default function WorkspacesPage() {
           aria-labelledby="workspace-invitations-title">
           <div className="workspace-disclosure-heading">
             <div>
-              <p className="eyebrow">{ui("common.genericInvites")}</p>
-              <h2 id="workspace-invitations-title">{ui("workspaces.incoming")}</h2>
+              <h2 id="workspace-invitations-title"><Mail size={18} />{ui("workspaces.incoming")}</h2>
               <p>{invitationsLoading ? ui("workspaceFeedback.checkingInvites") : invitationFailure
                 ? ui("workspaceFeedback.cannotLoadInvites")
                 : pendingInvitationCount === 0 ? ui("workspaceFeedback.noInvites")
@@ -265,7 +248,7 @@ export default function WorkspacesPage() {
             <button className="secondary-button" type="button" aria-expanded={invitationsOpen}
               aria-controls="workspace-invitations-panel"
               onClick={() => setInvitationsOpen((current) => !current)}>
-              {invitationsOpen ? "Hide" : "View invitations"}
+              {invitationsOpen ? ui("common.dismiss") : ui("common.details")}<ChevronDown size={15} />
             </button>
           </div>
 
@@ -293,7 +276,7 @@ export default function WorkspacesPage() {
                 ].filter((group) => group.items.length > 0).map((group) => (
                   <section className={`workspace-invitation-group${group.history ? " workspace-invitation-group--history" : ""}`}
                     aria-labelledby={`workspace-invitation-group-${group.label.toLowerCase()}`} key={group.label}>
-                    <h3 id={`workspace-invitation-group-${group.label.toLowerCase()}`}>{group.label}</h3>
+                    <h3 id={`workspace-invitation-group-${group.label.toLowerCase()}`}>{ui(group.history ? "inbox.inviteHistory" : "inbox.pendingInvites")}</h3>
                     <div className="workspace-invitation-list">
                       {group.items.map((invitation) => {
                         const busy = busyInvitationIds.has(invitation.id);
@@ -305,7 +288,7 @@ export default function WorkspacesPage() {
                               <div className="workspace-invitation-row__title">
                                 <h4>{invitation.workspaceName}</h4>
                                 <span className={`workspace-invitation-status workspace-invitation-status--${displayStatus.toLowerCase()}`}>
-                                  {displayStatus}
+                                  {ui(`invitation.${displayStatus}`)}
                                 </span>
                               </div>
                               <p>{ui("inbox.invitedBy")} {invitation.invitedByUserName} · {formatDate(invitation.createdAt, { dateStyle: "medium" }, language)}</p>

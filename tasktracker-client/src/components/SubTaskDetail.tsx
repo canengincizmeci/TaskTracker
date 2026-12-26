@@ -1,4 +1,8 @@
 import CharacterCount from "./CharacterCount";
+import { ListCheck, ListPlus } from "lucide-react";
+import { useNavigate } from "react-router-dom";
+import { useTaskFocus } from "./focusSession";
+import { subTaskLink } from "../utils/subTaskWorkflow";
 import { normalizeText, validText } from "../validation/text";
 import { formatDate } from "../i18n/format";
 import { useLocale, useTranslation } from "../i18n/localeContext";
@@ -18,9 +22,11 @@ import { useTaskStatusLabel } from "../utils/taskDisplay";
 import { SubTaskConfirmation, SubTaskFieldsDialog, SubTaskParticipantsDialog,
   type SubTaskDialogState } from "./SubTaskDialogs";
 import SubTaskHistory, { SubTaskRevision } from "./SubTaskHistory";
+import RevisionOrbit from "./RevisionOrbit";
 import SubTaskParticipationConsentSection from "./SubTaskParticipationConsentSection";
 import { DiscussionFilePicker, type SelectedDiscussionFile } from "./TaskFileControls";
 import { Avatar } from "./TaskPeopleViews";
+import type { SubTaskTransitionKind } from "../features/nexus-3d/SubTaskConstellationCanvas";
 
 const dialogCapability = {
   edit: "canEdit", assign: "canAssign", delete: "canDelete", cancel: "canCancel", approve: "canReview",
@@ -64,7 +70,15 @@ function ParticipantProgress({ participants, submissions }: {
   const rows = participants.map(person => {
     const latest = submissions.find(submission => submission.id === person.latestSubmissionId);
     const approved = person.status === "Completed" && latest?.review?.decision === "Approved";
-    const status = approved ? ui("subtasks.approvedBadge") : person.needsRevision ? ui("subtasks.needsRevision") :
+    const selfApproved = approved && Boolean(
+      latest?.review &&
+      (latest.review.isSelfReview ??
+        (latest.review.reviewerUserId != null &&
+         latest.submittedByUserId != null &&
+         latest.review.reviewerUserId === latest.submittedByUserId))
+    );
+    const status = selfApproved ? ui("subtasks.selfApprovedState") : approved ? ui("subtasks.approvedBadge") :
+      person.needsRevision ? ui("subtasks.needsRevision") :
       person.status === "InReview" ? ui("subtasks.submittedReview") : taskStatusLabel(person.status);
     return { person, status, approved };
   });
@@ -82,12 +96,13 @@ function ParticipantProgress({ participants, submissions }: {
 }
 
 export default function SubTaskDetail({ task, id, reviewSubmissionId, panelId, refreshKey, rosterRevision, parentLocked, active, disabled: parentBusy,
-  draft, setDraft, selectedFiles, setSelectedFiles, feedbackFor, saveFeedback, reload, refreshParent, onClose, onDeleted }: {
+  draft, setDraft, selectedFiles, setSelectedFiles, feedbackFor, saveFeedback, reload, refreshParent, onWorkflowTransition, onClose, onDeleted }: {
   task: Task; id: number; reviewSubmissionId?: number; panelId: string; refreshKey: string; rosterRevision: number; parentLocked: boolean; disabled: boolean;
   active: boolean; draft: string; setDraft: (value: string) => void;
   selectedFiles: SelectedDiscussionFile[]; setSelectedFiles: (value: SelectedDiscussionFile[]) => void;
   feedbackFor: (submissionId: number) => string; saveFeedback: (submissionId: number, value: string) => void;
   reload: () => void; refreshParent: () => Promise<unknown>;
+  onWorkflowTransition?: (kind: SubTaskTransitionKind) => void;
   onClose: () => void; onDeleted: () => void;
 }) {
   const feedback = useTranslation("workflowFeedback");
@@ -101,7 +116,8 @@ export default function SubTaskDetail({ task, id, reviewSubmissionId, panelId, r
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [dialog, setDialog] = useState<{ mode: Dialog; item: SubTask; submissionId?: number; invalidated?: boolean }>();
-  const [selectedSubmissionId, setSelectedSubmissionId] = useState(reviewSubmissionId);
+  const navigate = useNavigate();
+  const {language} = useLocale();
   const doing = useRef(false);
   const sending = useRef<AbortController | null>(null);
   const focused = useRef(false);
@@ -118,10 +134,18 @@ export default function SubTaskDetail({ task, id, reviewSubmissionId, panelId, r
       (capabilities?.canReview || person === ownAssignment)).map(person => person.latestSubmissionId)
     : [item?.currentSubmissionId];
   const pending = details.data?.submissions.filter(submission => pendingIds.includes(submission.id) && !submission.review) ?? [];
-  const current = pending.find(submission => submission.id === selectedSubmissionId) ?? pending[0];
+  // A saved review link must not silently retarget a teammate's submission.
+  const current = reviewSubmissionId == null ? pending[0] : pending.find(s=>s.id===reviewSubmissionId);
+  const staleReview = reviewSubmissionId != null && !current;
+  const focus = useTaskFocus();
+  const review = capabilities?.canReview ? current : undefined;
+  const path = subTaskLink(task.id,id,review?.id);
+  const planned = focus?.plan?.some(block=>block.path===path);
+  const queueLabel = ui(planned ? "horizon.remove" : "horizon.add");
   const latest = ownAssignment ? details.data?.submissions.find(submission => submission.id === ownAssignment.latestSubmissionId)
     : details.data?.submissions[0];
-  const visibleRevision = current ?? (latest?.review ? latest : undefined);
+  const historical = staleReview ? details.data?.submissions.find(s=>s.id===reviewSubmissionId) : latest;
+  const visibleRevision = current ?? (historical?.review ? historical : undefined);
   const message = current ? feedbackFor(current.id) : "";
   const files = details.data?.files;
   const evidenceCurrent = files?.version === item?.version;
@@ -193,6 +217,7 @@ export default function SubTaskDetail({ task, id, reviewSubmissionId, panelId, r
       setSelectedFiles([]);
       setRetryId(undefined);
       setNotice(hadFiles ? uiText("feedback.childWithFiles") : uiText("feedback.childSubmitted"));
+      onWorkflowTransition?.("submit");
       reload();
       if (article.current?.contains(document.activeElement)) heading.current?.focus({ preventScroll: true });
     } catch (failure) {
@@ -243,10 +268,17 @@ export default function SubTaskDetail({ task, id, reviewSubmissionId, panelId, r
     if (dialog && !dialogState?.blocked) void perform(() => updateSubTask(dialog.item, fields), uiText("feedback.childUpdated"));
   }
 
-  return <article ref={article} id={panelId} className="st-detail" aria-labelledby={label}>
+  return <article ref={article} id={panelId} className="st-detail st-detail--inspector" aria-labelledby={label}>
     <div className="st-heading">
       <h3 ref={heading} id={label} tabIndex={-1}>{item?.title ?? ui("feedback.childDetails")}</h3>
-      <button type="button" className="tw-control" onClick={onClose}>{ui("subtasks.closeDetail")}</button>
+      <div className="st-heading__actions">
+        {focus && item && !details.error && !staleReview && <button type="button" className="tw-control" aria-label={queueLabel} title={queueLabel}
+          aria-pressed={planned} disabled={disabled} onClick={()=>focus.togglePlan({path,
+            title:review?.submittedByUserName ? item.title+" · "+review.submittedByUserName : item.title})}>
+          {planned ? <ListCheck size={16}/> : <ListPlus size={16}/>}
+        </button>}
+        <button type="button" className="tw-control" onClick={onClose}>{ui("subtasks.closeDetail")}</button>
+      </div>
     </div>
     {notice && <p className="tw-notice" role="status">{notice}</p>}
     {error && !dialog && <p className="tw-notice tw-notice--error" role="alert">{error}</p>}
@@ -260,20 +292,27 @@ export default function SubTaskDetail({ task, id, reviewSubmissionId, panelId, r
       <p className="st-description">{item.description}</p>
       {capabilities && <div className="st-actions">
         {capabilities.canStart && <button type="button" className="tw-control tw-control--primary" disabled={disabled}
-          onClick={() => void perform(() => subTaskAction(item, "start"), uiText("feedback.childStarted"))}>{ui("subtasks.start")}</button>}
+          onClick={() => void perform(() => subTaskAction(item, "start"), uiText("feedback.childStarted"), () => onWorkflowTransition?.("start"))}>{ui("subtasks.start")}</button>}
         {capabilities.canComplete && <button type="button" className="tw-control tw-control--primary" disabled={disabled}
-          onClick={() => void perform(() => subTaskAction(item, "complete"), uiText("feedback.childCompleted"))}>{ui("subtasks.complete")}</button>}
+          onClick={() => void perform(() => subTaskAction(item, "complete"), uiText("feedback.childCompleted"), () => onWorkflowTransition?.("complete"))}>{ui("subtasks.complete")}</button>}
         {capabilities.canReopen && <button type="button" className="tw-control tw-control--primary" disabled={disabled}
-          onClick={() => void perform(() => subTaskAction(item, "reopen"), uiText("feedback.childReopened"))}>{ui("subtasks.reopen")}</button>}
+          onClick={() => void perform(() => subTaskAction(item, "reopen"), uiText("feedback.childReopened"), () => onWorkflowTransition?.("reopen"))}>{ui("subtasks.reopen")}</button>}
         {capabilities.canEdit && <button type="button" className="tw-control" disabled={disabled}
           onClick={event => openDialog("edit", event)}>{ui("subtasks.edit")}</button>}
         {capabilities.canAssign && <button type="button" className="tw-control" disabled={disabled}
           onClick={event => openDialog("assign", event)}>{item.participants ? ui("subtasks.manage") :
             item.assigneeUserId == null ? ui("feedback.childAssign") : ui("feedback.childChangeAssignee")}</button>}
-        {capabilities.canCancel && <button type="button" className="tw-control" disabled={disabled}
-          onClick={event => openDialog("cancel", event)}>{ui("subtasks.cancel")}</button>}
-        {capabilities.canDelete && <button type="button" className="tw-control" disabled={disabled}
-          onClick={event => openDialog("delete", event)}>{ui("subtasks.delete")}</button>}
+        {(capabilities.canCancel || capabilities.canDelete) && (
+          <details className="st-more-menu">
+            <summary className="tw-control">{ui("subtasks.moreActions")}</summary>
+            <div className="st-more-menu__list">
+              {capabilities.canCancel && <button type="button" className="tw-control" disabled={disabled}
+                onClick={event => openDialog("cancel", event)}>{ui("subtasks.cancel")}</button>}
+              {capabilities.canDelete && <button type="button" className="tw-control tw-control--danger" disabled={disabled}
+                onClick={event => openDialog("delete", event)}>{ui("subtasks.delete")}</button>}
+            </div>
+          </details>
+        )}
       </div>}
       {capabilities?.canSubmit && <form className="wf-form st-delivery" onSubmit={submitDelivery}>
         <label>{ui("subtasks.summary")}<CharacterCount field="submission" value={draft}><textarea rows={4} disabled={disabled}
@@ -302,24 +341,36 @@ export default function SubTaskDetail({ task, id, reviewSubmissionId, panelId, r
         {draft && <p className="st-description">{draft}</p>}
         {selectedFiles.length > 0 && <p className="st-muted">{selectedFiles.map(entry => entry.file.name).join(", ")}</p>}
       </details>}
-      {capabilities?.canReview && !current && !details.loading && <p className="tw-notice" role="status">{ui("subtasks.revisionError")}        <button type="button" className="tw-inline-action" onClick={() => { reload(); details.reload(); }}>{ui("subtasks.reload")}</button></p>}
-      {capabilities?.canReview && current && pending.length > 1 && <label>{ui("subtasks.reviewChoice")}        <select value={current.id} disabled={disabled} onChange={event => setSelectedSubmissionId(Number(event.target.value))}>
+      {staleReview && !details.loading && <p className="tw-notice" role="status">
+        {language==="tr" ? "Bu teslim artık inceleme beklemiyor veya kullanılamıyor." :
+          "This submission is no longer awaiting review or is unavailable."}
+      </p>}
+      {capabilities?.canReview && !pending.length && !details.loading && <p className="tw-notice" role="status">{ui("subtasks.revisionError")}        <button type="button" className="tw-inline-action" onClick={() => { reload(); details.reload(); }}>{ui("subtasks.reload")}</button></p>}
+      {capabilities?.canReview && pending.length > 0 && (pending.length > 1 || staleReview) && <div className="wf-form">
+        <label>{ui("subtasks.reviewChoice")}
+        <select className="tw-control" style={{minWidth:0,width:"100%",textOverflow:"ellipsis"}} value={current?.id ?? ""} disabled={disabled}
+          onChange={event=>navigate(subTaskLink(task.id,id,Number(event.target.value)),{replace:true,preventScrollReset:true})}>
+          {!current && <option disabled value="">{ui("subtasks.reviewChoice")}</option>}
           {pending.map(submission => <option key={submission.id} value={submission.id}>
             {submission.submittedByUserName} · {revisionText("revision", { revision: submission.participantRevision ?? submission.revisionNumber })}
           </option>)}
         </select>
-      </label>}
+        </label>
+      </div>}
       {visibleRevision && <section className="st-delivery" aria-label={ui("subtasks.latest")}>
         <h4>{feedback(current ? capabilities?.canReview ? "reviewRevision" : "awaitingRevision" :
           visibleRevision.review?.decision === "Approved" ? "approvedRevision" : "requestedRevision",
           { revision: visibleRevision.participantRevision ?? visibleRevision.revisionNumber })}</h4>
         <SubTaskRevision item={visibleRevision} files={files?.files ?? []} download={download} />
+        <RevisionOrbit submissions={details.data.submissions} files={files?.files ?? []} download={download}
+          currentId={visibleRevision.id} child activeOnly filesReady={evidenceCurrent && !details.loading} />
         {capabilities?.canReview && !evidenceCurrent && !details.loading && <p className="tw-notice" role="status">{ui("subtasks.filesChanged")} <button type="button" className="tw-inline-action" onClick={() => { reload(); details.reload(); }}>{ui("subtasks.reloadRevision")}</button></p>}
         {capabilities?.canReview && current && <form className="wf-form" onSubmit={event => {
           event.preventDefault();
           if (validText(message, "reviewFeedback", true) && evidenceCurrent) void perform(() => reviewSubTask(item, current.id, "ChangesRequested", normalizeText(message)),
             ui("feedback.childRevisionRequested"), () => saveFeedback(current.id, ""));
         }}>
+          {current.submittedByUserId === currentUserId && <p className="st-muted">{ui("subtasks.selfReviewHint")}</p>}
           <label>{ui("subtasks.feedback")}<CharacterCount field="reviewFeedback" value={message}><textarea rows={3} disabled={disabled}
             value={message} onChange={event => saveFeedback(current.id, event.target.value)} /></CharacterCount></label>
           <div className="st-actions">
@@ -342,6 +393,7 @@ export default function SubTaskDetail({ task, id, reviewSubmissionId, panelId, r
         }}
       />
       <SubTaskHistory submissions={details.data.submissions} activities={details.data.activities}
+        currentId={visibleRevision?.id} filesReady={evidenceCurrent && !details.loading}
         files={files?.files ?? []} download={download} />
     </>}
     {dialog?.mode === "edit" && dialogState && <SubTaskFieldsDialog item={dialog.item} state={dialogState} onSave={saveFields} />}
@@ -366,7 +418,8 @@ export default function SubTaskDetail({ task, id, reviewSubmissionId, panelId, r
         if (article.current?.isConnected) onDeleted();
       })} />}
     {dialog?.mode === "approve" && dialogState && <SubTaskConfirmation state={dialogState}
-      title={ui("subtasks.approveConfirm")} explanation={(dialog.item.participants?.length ?? 0) > 1
+      title={current?.submittedByUserId === currentUserId ? ui("subtasks.selfApproveConfirm") : ui("subtasks.approveConfirm")}
+      explanation={(dialog.item.participants?.length ?? 0) > 1
         ? ui("feedback.approveParticipant")
         : ui("feedback.approveChild")}
       label={ui("subtasks.confirmApproval")} onConfirm={() => {
@@ -374,7 +427,10 @@ export default function SubTaskDetail({ task, id, reviewSubmissionId, panelId, r
         if (submissionId != null) void perform(
           () => reviewSubTask(dialog.item, submissionId, "Approved", normalizeText(feedbackFor(submissionId))),
           (dialog.item.participants?.length ?? 0) > 1 ? ui("feedback.childApproved") : ui("feedback.childApprovedAndCompleted"),
-          () => saveFeedback(submissionId, ""));
+          () => {
+            saveFeedback(submissionId, "");
+            onWorkflowTransition?.("approve");
+          });
       }} />}
   </article>;
 }

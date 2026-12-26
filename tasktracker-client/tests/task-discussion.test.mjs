@@ -118,7 +118,7 @@ function mockDiscussion({ settings = limits, onSend } = {}) {
   return requests;
 }
 
-async function openDiscussion(userId = 1) {
+async function openDiscussion(userId = 1, Discussion = TaskDiscussion) {
   const host = document.createElement("main");
   document.body.append(host);
   const root = createRoot(host);
@@ -132,7 +132,7 @@ async function openDiscussion(userId = 1) {
     return revoked ? h("p", null, "Access removed") :
       h(AuthContext.Provider, { value: auth }, h(TaskCollaborationPanel, {
         task, view: "discussion", onTaskChanged: () => undefined, onAccessRevoked: revoke,
-      }, h(TaskDiscussion)));
+      }, h(Discussion)));
   }
   await act(async () => root.render(h(Harness)));
   return host;
@@ -174,6 +174,42 @@ async function enterText(host, text) {
 function receipt(id, content, count) {
   return { id, content, deliveryFileCount: count, senderUserId: 1, senderUserName: "Owner", createdAt: "2026-11-21T08:00:00Z" };
 }
+
+test("history jumps use a visible message once and fall back to the tab if it aged out", async t => {
+  const { requestAnimationFrame, cancelAnimationFrame } = globalThis;
+  globalThis.requestAnimationFrame = fn => setTimeout(fn, 0);
+  globalThis.cancelAnimationFrame = clearTimeout;
+  t.after(() => {
+    if (requestAnimationFrame) globalThis.requestAnimationFrame = requestAnimationFrame;
+    else delete globalThis.requestAnimationFrame;
+    if (cancelAnimationFrame) globalThis.cancelAnimationFrame = cancelAnimationFrame;
+    else delete globalThis.cancelAnimationFrame;
+  });
+  const requests = mockDiscussion();
+  const jumpRequest = { current: null };
+  function Entry() {
+    const [active, setActive] = useState(false);
+    return h("section", null,
+      h("button", { id: "tab-discussion", onClick: () => setActive(!active) }, "Toggle"),
+      h(TaskDiscussion, { active, jumpRequest }));
+  }
+  const host = await openDiscussion(1, Entry);
+  const live = hubs.find(hub => hub.has("TaskMessageCreated"));
+  await act(async () => live.get("TaskMessageCreated")(receipt(7, "A visible message", 0)));
+  const tab = host.querySelector("#tab-discussion");
+  jumpRequest.current = 7;
+  await click(tab);
+  await until(() => assert.equal(document.activeElement.id, "discussion-message-7"));
+  assert.equal(jumpRequest.current, null);
+  await enterText(host, "Draft still in progress");
+  await click(tab);
+  jumpRequest.current = 4;
+  await click(tab);
+  await until(() => assert.equal(document.activeElement.id, "tab-discussion"));
+  assert.equal(jumpRequest.current, null);
+  assert.equal(host.querySelector("#workspace-message").value, "Draft still in progress");
+  assert.equal(sent(requests).length, 0);
+});
 
 function attachment(id, messageId, name, mime) {
   return { id, taskRequestId: 9, taskMessageId: messageId, kind: "Message", fileName: name,

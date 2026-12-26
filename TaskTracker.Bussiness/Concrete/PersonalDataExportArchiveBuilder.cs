@@ -105,7 +105,7 @@ public sealed class PersonalDataExportArchiveBuilder(TaskTrackerDbContext db)
             participationConsents,
             epochs);
 
-        // Tasks: include user-created tasks and tasks currently assigned directly to the user (without exposing unrelated collaborators' private fields)
+       
         var tasks = await db.TaskRequests
             .AsNoTracking()
             .Where(t => t.OwnerId == userId || t.AssigneeUserId == userId)
@@ -160,7 +160,6 @@ public sealed class PersonalDataExportArchiveBuilder(TaskTrackerDbContext db)
 
         var subTaskBundle = new DsarSubTaskBundleDto(subTasks, assignments);
 
-        // User-authored submissions only
         var taskSubmissions = await db.TaskSubmissions
             .AsNoTracking()
             .Where(s => s.SubmittedByUserId == userId)

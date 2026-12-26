@@ -1,0 +1,32 @@
+.orbit-atlas {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+}
+
+.orbit-body {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 43%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+  background: radial-gradient(circle at 25% 14%, #fff, var(--planet) 10%, #142033 60%, #070d19 80%);
+  box-shadow: 0 0 12px color-mix(in srgb, var(--planet) 28%, transparent),
+    0 0 44px color-mix(in srgb, var(--planet) 22%, transparent);
+}
+
+:has(> .orbit-atlas[data-rendered]) .orbit-body {
+  background: transparent;
+}
+
+.orbit-planner__sky, .workspace-card__sky {
+  background-color: #090f1c;
+  background-image: radial-gradient(ellipse at 50% 40%, color-mix(in srgb, var(--planet) 10%, transparent), transparent 62%),
+    radial-gradient(circle at 30% 63%, #fff5 .55px, transparent .95px),
+    radial-gradient(circle at 56% 30%, #fff4 .75px, transparent 1.1px),
+    radial-gradient(circle at 45% 48%, #fff2 .6px, transparent .9px);
+  background-size: auto, 57px 61px, 111px 175px, 23px 31px;
+}

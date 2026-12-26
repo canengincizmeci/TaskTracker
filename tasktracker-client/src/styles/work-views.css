@@ -1,0 +1,96 @@
+.desk-search .work-views-trigger {
+  position:relative; width:36px; height:36px; flex:none;
+  border:1px solid var(--color-border); border-radius:9px; background:var(--color-surface);
+}
+.desk-search .work-views-trigger:is([data-active=true],[aria-expanded=true]) {
+  color:var(--color-primary-text); background:var(--color-primary-soft); border-color:var(--color-primary-border);
+}
+@container desk (width < 405px) {
+  .desk-search .work-views-trigger {width:32px}
+  .desk-search:has(.work-views-trigger) {gap:4px}
+  .desk-search:has(.work-views-trigger) .desk-filters-toggle {padding-inline:7px}
+}
+body:has(dialog.work-views[open]) {overflow:hidden}
+dialog.work-views {
+  position:fixed; margin:0; inset:var(--views-top) auto var(--views-bottom) var(--views-left);
+  width:min(386px,100% - 24px); max-width:none; max-height:var(--views-height); padding:0;
+  background:var(--color-surface-elevated); color:var(--color-text);
+  border:1px solid var(--color-border-strong); border-radius:17px;
+  box-shadow:var(--shadow-lg),0 0 0 4px #10162809; overflow:auto; overscroll-behavior:contain;
+  scrollbar-width:thin; backdrop-filter:var(--glass-blur);
+}
+dialog.work-views::backdrop {background:color-mix(in srgb,var(--color-backdrop) 50%,transparent)}
+@media (prefers-reduced-motion:no-preference) {
+  dialog.work-views[open] {animation:views-in .16s ease-out}
+  @keyframes views-in {from {opacity:0; transform:translateY(5px)}}
+}
+.work-views > div {padding:12px 14px 14px}
+.work-views button {
+  display:inline-flex; align-items:center; justify-content:center; gap:7px; cursor:pointer;
+  color:var(--color-text-muted); border:0; background:transparent; border-radius:8px;
+  font:650 .7875rem/1.4 var(--font-sans); min-width:32px; min-height:32px; padding:5px;
+}
+.work-views button:disabled {opacity:.55; cursor:default}
+.work-views button:hover:not(:disabled) {background-color:var(--color-surface-strong); color:var(--color-text)}
+.work-views button:focus-visible {outline:2px solid var(--color-focus); outline-offset:-2px}
+.work-views svg {flex:none}
+.work-views :is(header,h2,h3,.views-subhead,.views-list > div,footer) {display:flex; align-items:center; gap:8px}
+.work-views :is(header,.views-subhead) {justify-content:space-between}
+.work-views :is(h2,h3) {margin:0; font-weight:750; letter-spacing:-.02em}
+.work-views h2 {font-size:.98rem}
+.work-views h2 svg {color:var(--color-primary-text)}
+.work-views h3 {font-size:.81rem}
+.work-views h3 small {color:var(--color-text-subtle); font:500 .7rem var(--font-mono)}
+.work-views .views-presets {display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:7px; margin:10px 0 12px}
+.work-views .views-presets button {
+  --accent:var(--color-primary-text);
+  justify-content:flex-start; text-align:start; font-size:.76rem; min-height:51px;
+  background:linear-gradient(112deg,color-mix(in srgb,var(--accent) 13%, transparent),transparent 85%);
+  color:var(--color-text); padding:8px 10px; position:relative; isolation:isolate; overflow:hidden;
+  border:1px solid color-mix(in srgb,var(--accent) 20%,var(--color-border)); border-radius:10px;
+}
+.views-presets button[data-view=overdue] {--accent:var(--color-danger)}
+.views-presets button[data-view=soon] {--accent:var(--color-info)}
+.views-presets button[data-view=review] {--accent:var(--color-review)}
+.views-presets button svg {color:var(--accent)}
+.views-presets button::after {
+  content:""; position:absolute; z-index:-1; right:-26px; bottom:-43px; width:64px; height:64px;
+  color:color-mix(in srgb,var(--accent) 13%,transparent); border:1px solid; border-radius:50%;
+  box-shadow:0 0 0 5px var(--color-surface-elevated),0 0 0 6px,0 0 0 10px var(--color-surface-elevated),0 0 0 11px;
+}
+.work-views .views-presets button[aria-pressed=true] {border-color:var(--accent)}
+.work-views .views-subhead {border-top:1px solid var(--color-border); padding:7px 0 3px}
+.views-subhead button {font-size:.74rem}
+.views-list > div {gap:2px; padding-right:4px; border-radius:10px; margin-bottom:3px}
+.views-list > div[data-active=true] {background:var(--color-primary-soft)}
+.views-list > div[data-active=true] strong,.views-list > div[data-active=true] svg:first-child {color:var(--color-primary-text)}
+.work-views button:has(strong) {min-width:0; text-align:left; justify-content:flex-start; flex:1; padding:8px; gap:10px}
+.work-views button span {min-width:0}
+.work-views button :is(strong,small) {display:block; text-overflow:ellipsis; white-space:nowrap; overflow:hidden}
+.work-views strong {font-size:.8rem; font-weight:720; color:var(--color-text)}
+.work-views :is(small,p) {font-size:.72rem; color:var(--color-text-muted); font-weight:570; line-height:1.6}
+.work-views button.views-add {
+  width:100%; background:var(--color-primary-soft); border:1px solid var(--color-primary-border); padding:10px;
+  border-radius:11px; color:var(--color-primary-text); margin-top:4px;
+}
+.work-views .views-add strong {color:var(--color-primary-text)}
+.work-views form {padding:10px 0 0; overflow-wrap:anywhere}
+.work-views label {display:block; font-size:.8rem; font-weight:650}
+.work-views input {
+  display:block; width:100%; color:var(--color-text); font-size:.9rem; border:1px solid var(--color-border-strong);
+  background:var(--color-input); border-radius:9px; padding:8px 11px; margin-top:5px;
+}
+.work-views p {margin:8px 0; color:var(--color-text-secondary)}
+.work-views p[role=alert] {color:var(--color-danger)}
+.work-views footer {justify-content:flex-end; margin-top:15px}
+.work-views footer button {padding:8px 13px}
+.work-views footer button.views-save:not(:hover) {background:var(--color-primary); color:var(--color-primary-contrast)}
+.work-views footer button.views-remove {background:var(--color-danger-soft); color:var(--color-danger)}
+@media (max-width:640px), (max-height:680px) {
+  dialog.work-views {inset:0; margin:auto; max-height:calc(100dvh - 24px)}
+  .work-views input {font-size:1rem}
+}
+@media (max-width:380px) {
+  .work-views .views-presets button {padding:7px; font-size:.7rem}
+  .work-views > div {padding:10px}
+}

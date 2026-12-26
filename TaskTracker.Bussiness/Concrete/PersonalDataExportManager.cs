@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using Npgsql;
 using TaskTracker.Bussiness.Abstract;
+using TaskTracker.Bussiness.Constanst;
 using TaskTracker.Core.DataAccess;
 using TaskTracker.Core.Entities.Concrete;
 using TaskTracker.Core.Utilities.Results;
@@ -14,14 +15,14 @@ public sealed class PersonalDataExportManager(
     IPersonalDataExportStore store,
     IOptions<PersonalDataExportOptions> options) : IPersonalDataExportService
 {
-    public const string ExportNotFoundMessage = "Personal data export request was not found.";
-    public const string ExportQuotaExceededMessage = "Daily personal data export request limit reached. Please try again later.";
-    public const string ExportNotReadyMessage = "Personal data export archive is not ready for download.";
-    public const string ExportExpiredMessage = "Personal data export archive has expired.";
-    public const string ExportCannotCancelMessage = "Only pending personal data export requests can be cancelled.";
-    public const string ExportCreatedMessage = "Personal data export request queued.";
-    public const string ExportAlreadyActiveMessage = "An active personal data export request is already queued.";
-    public const string ExportCancelledMessage = "Personal data export request cancelled.";
+    public const string ExportNotFoundMessage = Messages.ExportNotFoundMessage;
+    public const string ExportQuotaExceededMessage = Messages.ExportQuotaExceededMessage;
+    public const string ExportNotReadyMessage = Messages.ExportNotReadyMessage;
+    public const string ExportExpiredMessage = Messages.ExportExpiredMessage;
+    public const string ExportCannotCancelMessage = Messages.ExportCannotCancelMessage;
+    public const string ExportCreatedMessage = Messages.ExportCreatedMessage;
+    public const string ExportAlreadyActiveMessage = Messages.ExportAlreadyActiveMessage;
+    public const string ExportCancelledMessage = Messages.ExportCancelledMessage;
 
     private readonly PersonalDataExportOptions _options = options.Value;
 
@@ -41,7 +42,7 @@ public sealed class PersonalDataExportManager(
         {
             return new SuccessDataResult<PersonalDataExportRequestDto>(
                 Map(existingActive, DateTime.UtcNow),
-                ExportAlreadyActiveMessage);
+               Messages.ExportAlreadyActiveMessage);
         }
 
         var now = DateTime.UtcNow;
@@ -51,7 +52,7 @@ public sealed class PersonalDataExportManager(
             .CountAsync(x => x.UserId == userId && x.RequestedAtUtc >= windowStart, cancellationToken);
 
         if (recentCount >= _options.MaxRequestsPer24Hours)
-            return new ErrorDataResult<PersonalDataExportRequestDto>(ExportQuotaExceededMessage);
+            return new ErrorDataResult<PersonalDataExportRequestDto>(Messages.ExportQuotaExceededMessage);
 
         var request = new PersonalDataExportRequest
         {
@@ -96,13 +97,13 @@ public sealed class PersonalDataExportManager(
             {
                 return new SuccessDataResult<PersonalDataExportRequestDto>(
                     Map(concurrent, now),
-                    ExportAlreadyActiveMessage);
+                   Messages.ExportAlreadyActiveMessage);
             }
 
             throw;
         }
 
-        return new SuccessDataResult<PersonalDataExportRequestDto>(Map(request, now), ExportCreatedMessage);
+        return new SuccessDataResult<PersonalDataExportRequestDto>(Map(request, now), Messages.ExportCreatedMessage);
     }
 
     public async Task<IDataResult<PersonalDataExportHistoryPageDto>> GetRequestsAsync(
@@ -145,7 +146,7 @@ public sealed class PersonalDataExportManager(
             .SingleOrDefaultAsync(x => x.Id == requestId && x.UserId == userId, cancellationToken);
 
         if (request is null)
-            return new ErrorDataResult<PersonalDataExportRequestDto>(ExportNotFoundMessage);
+            return new ErrorDataResult<PersonalDataExportRequestDto>(Messages.ExportNotFoundMessage);
 
         return new SuccessDataResult<PersonalDataExportRequestDto>(Map(request, DateTime.UtcNow));
     }
@@ -159,10 +160,10 @@ public sealed class PersonalDataExportManager(
             .SingleOrDefaultAsync(x => x.Id == requestId && x.UserId == userId, cancellationToken);
 
         if (request is null)
-            return new ErrorDataResult<PersonalDataExportRequestDto>(ExportNotFoundMessage);
+            return new ErrorDataResult<PersonalDataExportRequestDto>(Messages.ExportNotFoundMessage);
 
         if (request.Status != PersonalDataExportRequest.StatusPending)
-            return new ErrorDataResult<PersonalDataExportRequestDto>(ExportCannotCancelMessage);
+            return new ErrorDataResult<PersonalDataExportRequestDto>(Messages.ExportCannotCancelMessage);
 
         var now = DateTime.UtcNow;
         request.Status = PersonalDataExportRequest.StatusCancelled;
@@ -178,7 +179,7 @@ public sealed class PersonalDataExportManager(
 
         await db.SaveChangesAsync(cancellationToken);
 
-        return new SuccessDataResult<PersonalDataExportRequestDto>(Map(request, now), ExportCancelledMessage);
+        return new SuccessDataResult<PersonalDataExportRequestDto>(Map(request, now), Messages.ExportCancelledMessage);
     }
 
     public async Task<IDataResult<PersonalDataExportDownloadDto>> AuthorizeDownloadAsync(
@@ -190,7 +191,7 @@ public sealed class PersonalDataExportManager(
             .SingleOrDefaultAsync(x => x.Id == requestId, cancellationToken);
 
         if (request is null)
-            return new ErrorDataResult<PersonalDataExportDownloadDto>(ExportNotFoundMessage);
+            return new ErrorDataResult<PersonalDataExportDownloadDto>(Messages.ExportNotFoundMessage);
 
         var now = DateTime.UtcNow;
 
@@ -205,7 +206,7 @@ public sealed class PersonalDataExportManager(
                 OccurredAtUtc = now
             }, cancellationToken);
             await db.SaveChangesAsync(cancellationToken);
-            return new ErrorDataResult<PersonalDataExportDownloadDto>(ExportNotFoundMessage);
+            return new ErrorDataResult<PersonalDataExportDownloadDto>(Messages.ExportNotFoundMessage);
         }
 
         if (request.Status == PersonalDataExportRequest.StatusExpired ||
@@ -227,7 +228,7 @@ public sealed class PersonalDataExportManager(
                 await db.SaveChangesAsync(cancellationToken);
             }
 
-            return new ErrorDataResult<PersonalDataExportDownloadDto>(ExportExpiredMessage);
+            return new ErrorDataResult<PersonalDataExportDownloadDto>(Messages.ExportExpiredMessage);
         }
 
         if (request.Status != PersonalDataExportRequest.StatusReady ||
@@ -243,7 +244,7 @@ public sealed class PersonalDataExportManager(
                 OccurredAtUtc = now
             }, cancellationToken);
             await db.SaveChangesAsync(cancellationToken);
-            return new ErrorDataResult<PersonalDataExportDownloadDto>(ExportNotReadyMessage);
+            return new ErrorDataResult<PersonalDataExportDownloadDto>(Messages.ExportNotReadyMessage);
         }
 
         var stream = store.OpenRead(request.StorageKey);

@@ -372,6 +372,90 @@ public class SubTaskWorkflowTests
         Assert.Equal(Messages.DataNotFound, (await service.CreateAsync(1, Details(), 1)).Message);
     }
 
+    [Fact]
+    public async Task Owner_can_submit_revise_self_review_complete_and_reopen_self_assigned_subtask()
+    {
+        using var database = new TestDatabase();
+        await using var context = database.CreateContext();
+        await SeedPersonalAsync(context);
+        var service = TaskCollaborationTestServices.SubTasks(context);
+
+        var child = Data(await service.CreateAsync(1, Details("Owner self work") with { AssigneeUserIds = [1] }, 1));
+        Assert.True(child.Capabilities!.CanStart);
+        Assert.True(child.Capabilities.CanComplete);
+        Assert.False(child.Capabilities.CanSubmit);
+
+        // Unassigned subtask cannot be submitted by owner without assignment.
+        var unassigned = Data(await service.CreateAsync(1, Details("Unassigned"), 1));
+        Assert.False(unassigned.Capabilities!.CanSubmit);
+        Assert.Equal(Messages.AuthorizationDenied,
+            (await service.SubmitAsync(1, unassigned.Id, new() { Version = unassigned.Version, Content = "Nope" }, 1)).Message);
+
+        // Owner starts self-assigned subtask -> can both submit and directly complete.
+        child = Data(await service.StartAsync(1, child.Id, Version(child.Version), 1));
+        Assert.True(child.Capabilities!.CanSubmit);
+        Assert.True(child.Capabilities.CanComplete);
+
+        // Owner submits revision 1 -> InReview, CanReview == true, CanComplete == false, no self-notification.
+        child = Data(await service.SubmitAsync(1, child.Id, new() { Version = child.Version, Content = "Draft 1" }, 1));
+        Assert.Equal(TaskStatus.InReview, child.Status);
+        Assert.True(child.Capabilities!.CanReview);
+        Assert.False(child.Capabilities.CanComplete);
+        Assert.False(child.Capabilities.CanSubmit);
+        Assert.NotNull(child.CurrentSubmissionId);
+        Assert.Empty(await context.Notifications.ToListAsync());
+
+        // Self-review: request changes with feedback -> InProgress, NeedsRevision == true.
+        var firstSubmissionId = child.CurrentSubmissionId!.Value;
+        child = Data(await service.ReviewAsync(1, child.Id, firstSubmissionId,
+            Review(child.Version, TaskReviewDecision.ChangesRequested, "Need more detail"), 1));
+        Assert.Equal(TaskStatus.InProgress, child.Status);
+        Assert.True(child.Capabilities!.CanSubmit);
+        Assert.True(child.Participants.Single().NeedsRevision);
+        Assert.Empty(await context.Notifications.ToListAsync());
+
+        // Owner submits revision 2 -> self-approves -> Completed.
+        child = Data(await service.SubmitAsync(1, child.Id, new() { Version = child.Version, Content = "Draft 2" }, 1));
+        var secondSubmissionId = child.CurrentSubmissionId!.Value;
+        child = Data(await service.ReviewAsync(1, child.Id, secondSubmissionId,
+            Review(child.Version, TaskReviewDecision.Approved, "Looks good"), 1));
+        Assert.Equal(TaskStatus.Completed, child.Status);
+        Assert.True(child.Capabilities!.CanReopen);
+        Assert.Empty(await context.Notifications.ToListAsync());
+
+        var history = Data(await service.GetSubmissionHistoryAsync(1, child.Id, 1));
+        Assert.Equal(2, history.Count);
+        Assert.All(history, item => Assert.True(item.Review!.IsSelfReview));
+        Assert.Equal(TaskReviewDecision.Approved, history[0].Review!.Decision);
+        Assert.Equal(TaskReviewDecision.ChangesRequested, history[1].Review!.Decision);
+
+        // Reopen -> Pending, can start and submit or complete directly again.
+        child = Data(await service.ReopenAsync(1, child.Id, Version(child.Version), 1));
+        Assert.Equal(TaskStatus.Pending, child.Status);
+        Assert.True(child.Capabilities!.CanStart);
+        Assert.True(child.Capabilities.CanComplete);
+    }
+
+    [Fact]
+    public async Task Owner_cannot_submit_on_delegated_subtask_and_peer_reviews_are_not_self_reviews()
+    {
+        using var database = new TestDatabase();
+        await using var context = database.CreateContext();
+        await SeedPersonalAsync(context);
+        var service = TaskCollaborationTestServices.SubTasks(context);
+
+        var delegated = await StartDelegatedAsync(service, 2, "Delegated work");
+        Assert.False(Data(await service.GetAsync(1, delegated.Id, 1)).Capabilities!.CanSubmit);
+        Assert.Equal(Messages.AuthorizationDenied,
+            (await service.SubmitAsync(1, delegated.Id, new() { Version = delegated.Version, Content = "Owner bypass" }, 1)).Message);
+        Assert.IsAssignableFrom<IConflictResult>(await service.CompleteAsync(1, delegated.Id, Version(delegated.Version), 1));
+
+        delegated = Data(await service.SubmitAsync(1, delegated.Id, new() { Version = delegated.Version, Content = "Assignee work" }, 2));
+        delegated = Data(await service.ReviewAsync(1, delegated.Id, delegated.CurrentSubmissionId!.Value, Review(delegated.Version), 1));
+        var history = Data(await service.GetSubmissionHistoryAsync(1, delegated.Id, 1));
+        Assert.False(Assert.Single(history).Review!.IsSelfReview);
+    }
+
     private sealed class CurrentUser(int id) : ICurrentUserService
     {
         public int UserId => id;

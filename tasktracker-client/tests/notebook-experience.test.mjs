@@ -8,7 +8,7 @@ import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { createServer } from "vite";
 
 const globals = new Map();
-let vite, dom, AuthContext, LocaleProvider, TaskUniverseBoundary, NexusTaskUniverse, NexusTaskForge, CreateTaskPage, root;
+let vite, dom, AuthContext, LocaleProvider, TaskUniverseBoundary, NexusTaskUniverse, NexusTaskForge, SubTaskConstellation, SubTaskHistory, CreateTaskPage, root;
 
 function setGlobal(name, value) {
   if (!globals.has(name)) {
@@ -52,6 +52,8 @@ before(async () => {
   ({ default: TaskUniverseBoundary } = await vite.ssrLoadModule("/src/features/task-universe/TaskUniverseBoundary.tsx"));
   ({ default: NexusTaskUniverse } = await vite.ssrLoadModule("/src/features/nexus-3d/NexusTaskUniverse.tsx"));
   ({ default: NexusTaskForge } = await vite.ssrLoadModule("/src/features/nexus-3d/NexusTaskForge.tsx"));
+  ({ default: SubTaskConstellation } = await vite.ssrLoadModule("/src/features/nexus-3d/SubTaskConstellation.tsx"));
+  ({ default: SubTaskHistory } = await vite.ssrLoadModule("/src/components/SubTaskHistory.tsx"));
   ({ default: CreateTaskPage } = await vite.ssrLoadModule("/src/pages/CreateTaskPage.tsx"));
 });
 
@@ -380,4 +382,141 @@ test("NexusTaskUniverse selects task matching materializedTitle", async () => {
   const activeButton = container.querySelector('.tu-node-card__select[aria-pressed="true"]');
   assert.ok(activeButton, "A task node should be selected");
   assert.match(activeButton.textContent, /Second Materialized Node/);
+});
+
+test("SubTaskHistory renders chronological timeline with latest revision expanded", async () => {
+  const container = dom.window.document.getElementById("root");
+  root = createRoot(container);
+
+  await act(async () => {
+    root.render(
+      h(
+        MemoryRouter,
+        null,
+        h(
+          AuthContext.Provider,
+          {
+            value: {
+              token: null,
+              user: null,
+              isAuthenticated: false,
+              loginToContext: () => {},
+              logout: () => {},
+            },
+          },
+          h(
+            LocaleProvider,
+            null,
+            h(SubTaskHistory, {
+              submissions: [
+                {
+                  id: 2,
+                  revisionNumber: 2,
+                  submittedByUserId: 2,
+                  submittedByUserName: "ux_collab",
+                  content: "Updated layout metrics",
+                  createdAt: "2026-12-11T12:00:00Z",
+                  review: {
+                    id: 12,
+                    decision: "Approved",
+                    feedback: "Looks solid",
+                    reviewerUserId: 1,
+                    reviewerUserName: "ux_owner",
+                    createdAt: "2026-12-11T12:30:00Z",
+                  },
+                },
+                {
+                  id: 1,
+                  revisionNumber: 1,
+                  submittedByUserId: 2,
+                  submittedByUserName: "ux_collab",
+                  content: "Initial draft",
+                  createdAt: "2026-12-11T10:00:00Z",
+                  review: {
+                    id: 11,
+                    decision: "ChangesRequested",
+                    feedback: "Check 320px",
+                    reviewerUserId: 1,
+                    reviewerUserName: "ux_owner",
+                    createdAt: "2026-12-11T10:30:00Z",
+                  },
+                },
+              ],
+              activities: [],
+              files: [],
+              download: async () => {},
+            })
+          )
+        )
+      )
+    );
+  });
+
+  const timelineItems = container.querySelectorAll(".st-timeline__item");
+  assert.equal(timelineItems.length, 2, "Should render both revisions in chronological timeline");
+  const entries = container.querySelectorAll(".st-timeline__entry");
+  assert.equal(entries[0].hasAttribute("open"), true, "Latest revision should be expanded by default");
+  assert.equal(entries[1].hasAttribute("open"), false, "Older revision should be collapsed by default");
+  assert.ok(entries[0].querySelector(".st-timeline__badge"), "Latest revision should have a badge");
+  assert.match(entries[0].textContent, /Latest|En son/);
+});
+
+test("SubTaskConstellation renders accessible fallback when WebGL is unavailable", async () => {
+  const container = dom.window.document.getElementById("root");
+  root = createRoot(container);
+
+  await act(async () => {
+    root.render(
+      h(
+        MemoryRouter,
+        null,
+        h(
+          AuthContext.Provider,
+          {
+            value: {
+              token: null,
+              user: null,
+              isAuthenticated: false,
+              loginToContext: () => {},
+              logout: () => {},
+            },
+          },
+          h(
+            LocaleProvider,
+            null,
+            h(SubTaskConstellation, {
+              items: [
+                {
+                  id: 1,
+                  taskRequestId: 1,
+                  createdByUserId: 1,
+                  assigneeUserId: 2,
+                  assigneeUserName: "ux_collab",
+                  version: 1,
+                  status: "InProgress",
+                  title: "Constellation Fallback Check",
+                  description: "Check fallback",
+                  priority: "Medium",
+                  dueDate: null,
+                  createdAt: "2026-12-11T10:00:00Z",
+                  currentSubmissionId: null,
+                  capabilities: null,
+                },
+              ],
+              selectedId: null,
+              panelId: "panel-1",
+              materializedId: null,
+              transitionEvent: null,
+              onSelect: () => {},
+              listRef: { current: null },
+              busy: false,
+              fallback: h("div", { className: "fallback-marker" }, "Compact list fallback"),
+            })
+          )
+        )
+      )
+    );
+  });
+
+  assert.ok(container.querySelector(".fallback-marker"), "Should render fallback when WebGL is unavailable");
 });

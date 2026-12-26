@@ -11,6 +11,7 @@ export default function CameraRig({
   reduced,
   minDistance = 4,
   maxDistance = 24,
+  embedded = false,
 }: {
   targetPosition: [number, number, number];
   lookAt: [number, number, number];
@@ -18,6 +19,7 @@ export default function CameraRig({
   reduced: boolean;
   minDistance?: number;
   maxDistance?: number;
+  embedded?: boolean;
 }) {
   const { camera } = useThree();
   const controlsRef = useRef<OrbitControlsImpl>(null);
@@ -60,6 +62,8 @@ export default function CameraRig({
     <OrbitControls
       ref={controlsRef}
       enableDamping
+      enablePan={!embedded}
+      enableZoom={!embedded}
       dampingFactor={0.08}
       minDistance={minDistance}
       maxDistance={maxDistance}

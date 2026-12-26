@@ -61,6 +61,41 @@ namespace TaskTracker.Bussiness.Constanst
         public static string VerificationEmailDeliveryFailed = "Your account was created, but the verification email could not be sent. Use resend verification to try again.";
         public static string VerificationResendGeneric = "If this account needs verification, check your inbox and spam folder for a code. If nothing arrives, wait a moment and try again.";
 
+        public static string PolicyNotFoundMessage = "Policy document was not found.";
+        public static string PolicyAcknowledgedMessage = "Policy acknowledgment recorded.";
+        public static string PolicyAlreadyAcknowledgedMessage = "This policy version has already been acknowledged.";
+
+        public const string ExportNotFoundMessage = "Personal data export request was not found.";
+        public const string ExportQuotaExceededMessage = "Daily personal data export request limit reached. Please try again later.";
+        public const string ExportNotReadyMessage = "Personal data export archive is not ready for download.";
+        public const string ExportExpiredMessage = "Personal data export archive has expired.";
+        public const string ExportCannotCancelMessage = "Only pending personal data export requests can be cancelled.";
+        public const string ExportCreatedMessage = "Personal data export request queued.";
+        public const string ExportAlreadyActiveMessage = "An active personal data export request is already queued.";
+        public const string ExportCancelledMessage = "Personal data export request cancelled.";
+        public static string ActiveUserDefinitionText =
+       "Distinct pseudonymized users with >= 1 product_analytics or task_workflows event (excludes system_performance, security_audit, and health checks).";
+        public static string RetentionPopulationLabel =
+     "First observed consented product-analytics activity (UTC date), distinct from platform registration.";
+
+        public static string ConsentUpdatedMessage = "Product analytics preference updated.";
+        public static string InvalidAnalyticsEventMessage = "One or more analytics events failed validation.";
+        public static string ConcurrentChange = "The subtask changed. Refresh and retry.";
+        public static string LockedParent = "The parent task is locked for subtask changes.";
+        public static string InvalidState = "The subtask is in a state that does not allow this action.";
+        public static string InvalidId = "Resource identifiers must be positive.";
+        public static string ParticipationPolicyChanged = "The participation ML consent policy changed. Refresh and review it before giving consent.";
+        public static string ActiveAssignmentRequired = "Participation consent can only be granted for an active assignment period.";
+        public static string ParticipationConsentVersionRequired = "A participation consent decision and a valid subtask version are required.";
+        public const string DatasetLimitExceeded = "The authorized dataset exceeds the request budget. Select a smaller workspace scope.";
+        public const string ExportTemporarilyUnavailable = "The dataset export could not acquire a consistent lock because consent or task records are currently being updated. Retry shortly.";
+
+        public static string ConcurrentChangeForTask = "The task changed. Refresh and retry.";
+        public static string OwnerPolicyChanged = "The ML consent policy changed. Refresh and review it before giving consent.";
+        public static string TaskUnavailable = "This task is inactive or completed/cancelled and cannot receive participants.";
+
+        public static string WorkspaceTaskSharingUnavailable =
+         "Workspace tasks use Workspace membership and cannot be shared directly.";
 
     }
 }

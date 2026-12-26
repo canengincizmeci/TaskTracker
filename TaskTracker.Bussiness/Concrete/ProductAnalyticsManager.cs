@@ -6,6 +6,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using Npgsql;
 using TaskTracker.Bussiness.Abstract;
+using TaskTracker.Bussiness.Constanst;
 using TaskTracker.Bussiness.ValidationRules.FluentValidation;
 using TaskTracker.Core.DataAccess;
 using TaskTracker.Core.Entities.Concrete;
@@ -19,8 +20,6 @@ public sealed partial class ProductAnalyticsManager(
     IConfiguration configuration,
     ILogger<ProductAnalyticsManager> logger) : IProductAnalyticsService
 {
-    public const string ConsentUpdatedMessage = "Product analytics preference updated.";
-    public const string InvalidAnalyticsEventMessage = "One or more analytics events failed validation.";
 
     private static readonly ProductAnalyticsIngestBatchDtoValidator BatchValidator = new();
     private static readonly UpdateProductAnalyticsConsentDtoValidator ConsentValidator = new();
@@ -112,7 +111,7 @@ public sealed partial class ProductAnalyticsManager(
                 UserProductAnalyticsConsentEvent.CurrentPolicyVersion,
                 ev.PolicyVersion,
                 now),
-            ConsentUpdatedMessage);
+           Messages.ConsentUpdatedMessage);
     }
 
     public async Task<IDataResult<ProductAnalyticsIngestResultDto>> IngestBatchAsync(

@@ -2,6 +2,7 @@ using System.Globalization;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using TaskTracker.Bussiness.Abstract;
+using TaskTracker.Bussiness.Constanst;
 using TaskTracker.Bussiness.ValidationRules.FluentValidation;
 using TaskTracker.Core.DataAccess;
 using TaskTracker.Core.Entities.Concrete;
@@ -13,9 +14,7 @@ namespace TaskTracker.Bussiness.Concrete;
 
 public sealed class PrivacyManager(TaskTrackerDbContext db) : IPrivacyService
 {
-    public const string PolicyNotFoundMessage = "Policy document was not found.";
-    public const string PolicyAcknowledgedMessage = "Policy acknowledgment recorded.";
-    public const string PolicyAlreadyAcknowledgedMessage = "This policy version has already been acknowledged.";
+    
 
     private static readonly AcknowledgePolicyDtoValidator AcknowledgeValidator = new();
 
@@ -539,7 +538,7 @@ public sealed class PrivacyManager(TaskTrackerDbContext db) : IPrivacyService
         var isTurkish = ApplicationLanguage.Normalize(language) == ApplicationLanguage.Turkish;
         var document = PrivacyPolicyCatalog.BuildDocument(policyType, acknowledgments, isTurkish);
         if (document is null)
-            return new ErrorDataResult<PrivacyPolicyDocumentDto>(PolicyNotFoundMessage);
+            return new ErrorDataResult<PrivacyPolicyDocumentDto>(Messages.PolicyNotFoundMessage);
 
         return new SuccessDataResult<PrivacyPolicyDocumentDto>(document);
     }
@@ -580,7 +579,7 @@ public sealed class PrivacyManager(TaskTrackerDbContext db) : IPrivacyService
                     existing.AcknowledgedAtUtc,
                     existing.Source,
                     true),
-                PolicyAlreadyAcknowledgedMessage);
+                Messages.PolicyAlreadyAcknowledgedMessage);
         }
 
         var record = new UserPolicyAcknowledgment
@@ -615,7 +614,7 @@ public sealed class PrivacyManager(TaskTrackerDbContext db) : IPrivacyService
                         concurrent.AcknowledgedAtUtc,
                         concurrent.Source,
                         true),
-                    PolicyAlreadyAcknowledgedMessage);
+                   Messages.PolicyAlreadyAcknowledgedMessage);
             }
 
             throw;
@@ -628,6 +627,6 @@ public sealed class PrivacyManager(TaskTrackerDbContext db) : IPrivacyService
                 record.AcknowledgedAtUtc,
                 record.Source,
                 false),
-            PolicyAcknowledgedMessage);
+            Messages.PolicyAcknowledgedMessage);
     }
 }

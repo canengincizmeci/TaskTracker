@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Mvc;
 using TaskTracker.API.Services;
 using TaskTracker.Bussiness.Abstract;
 using TaskTracker.Bussiness.Concrete;
+using TaskTracker.Bussiness.Constanst;
 using TaskTracker.Entities.DTOs;
 
 namespace TaskTracker.API.Controllers;
@@ -68,7 +69,7 @@ public class PrivacyController(
 
         if (!result.Success)
         {
-            return result.Message == PrivacyManager.PolicyNotFoundMessage
+            return result.Message == Messages.PolicyNotFoundMessage
                 ? NotFound(ApiMessageLocalization.Text(result.Message))
                 : BadRequest(ApiMessageLocalization.Text(result.Message));
         }

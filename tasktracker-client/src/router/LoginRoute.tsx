@@ -1,12 +1,17 @@
 import { Navigate, useLocation } from "react-router-dom";
+import LoadingSpinner from "../components/LoadingSpinner";
+import { useAuthState } from "../context/authContextValue";
 import LoginPage from "../pages/LoginPage";
-import { getAccessToken } from "../utils/authStorage";
 import { getRoleFromToken, isTokenExpired } from "../utils/jwtHelper";
 import { getSafeLoginRedirect } from "../utils/loginRedirect";
 
 function LoginRoute() {
   const location = useLocation();
-  const token = getAccessToken();
+  const { token, isRestoring } = useAuthState();
+
+  if (isRestoring) {
+    return <LoadingSpinner />;
+  }
 
   if (!token || isTokenExpired(token)) {
     return <LoginPage />;

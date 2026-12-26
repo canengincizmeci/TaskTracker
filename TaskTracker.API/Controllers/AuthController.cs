@@ -1,3 +1,5 @@
+using Microsoft.AspNetCore.Mvc.ModelBinding;
+using Microsoft.Extensions.Hosting;
 using TaskTracker.Core.Localization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Authorization;
@@ -20,10 +22,12 @@ namespace TaskTracker.API.Controllers
     public class AuthController : ControllerBase
     {
         private readonly IAuthService _authService;
+        private readonly IHostEnvironment? _environment;
 
-        public AuthController(IAuthService authService)
+        public AuthController(IAuthService authService, IHostEnvironment? environment = null)
         {
             _authService = authService;
+            _environment = environment;
         }
 
         [Authorize]
@@ -80,9 +84,14 @@ namespace TaskTracker.API.Controllers
         {
             var result = await _authService.LoginAsync(dto);
 
+            if (result.Success)
+            {
+                AuthRefreshCookie.Append(HttpContext, result.Data.RefreshToken, result.Data.RefreshTokenExpiration, _environment);
+                return Ok(result);
+            }
+
             return result switch
             {
-                { Success: true } => Ok(result),
                 _ when result.Message == Messages.EmailNotVerified => BadRequest(new
                 {
                     code = "email_not_verified",
@@ -120,19 +129,32 @@ namespace TaskTracker.API.Controllers
         }
         [HttpPost("refresh-token")]
         [AuthRateLimit(AuthOperation.Refresh)]
-        public async Task<IActionResult> RefreshToken([FromBody] RefreshTokenDto dto)
+        public async Task<IActionResult> RefreshToken(
+            [FromBody(EmptyBodyBehavior = EmptyBodyBehavior.Allow)] RefreshTokenDto? dto = null)
         {
-            var result = await _authService.RefreshTokenAsync(dto);
+            var cookieToken = AuthRefreshCookie.Read(HttpContext);
+            var presentedToken = !string.IsNullOrWhiteSpace(dto?.RefreshToken) ? dto!.RefreshToken : cookieToken;
+            var result = await _authService.RefreshTokenAsync(new RefreshTokenDto { RefreshToken = presentedToken ?? string.Empty });
             if (!result.Success)
+            {
+                if (cookieToken is not null)
+                    AuthRefreshCookie.Clear(HttpContext, _environment);
                 return BadRequest(result);
+            }
 
+            AuthRefreshCookie.Append(HttpContext, result.Data.RefreshToken, result.Data.RefreshTokenExpiration, _environment);
             return Ok(result);
         }
 
         [HttpPost("logout")]
-        public async Task<IActionResult> Logout([FromBody] RefreshTokenDto dto)
+        public async Task<IActionResult> Logout(
+            [FromBody(EmptyBodyBehavior = EmptyBodyBehavior.Allow)] RefreshTokenDto? dto = null)
         {
-            await _authService.LogoutAsync(dto);
+            var presentedToken = !string.IsNullOrWhiteSpace(dto?.RefreshToken)
+                ? dto!.RefreshToken
+                : AuthRefreshCookie.Read(HttpContext);
+            await _authService.LogoutAsync(new RefreshTokenDto { RefreshToken = presentedToken ?? string.Empty });
+            AuthRefreshCookie.Clear(HttpContext, _environment);
             return NoContent();
         }
 
@@ -153,6 +175,7 @@ namespace TaskTracker.API.Controllers
             if (!result.Success)
                 return BadRequest(result);
 
+            AuthRefreshCookie.Clear(HttpContext, _environment);
             return Ok(result);
         }
 
@@ -165,6 +188,7 @@ namespace TaskTracker.API.Controllers
             if (!result.Success)
                 return BadRequest(result);
 
+            AuthRefreshCookie.Clear(HttpContext, _environment);
             return Ok(result);
         }
 
@@ -177,6 +201,7 @@ namespace TaskTracker.API.Controllers
             if (!result.Success)
                 return BadRequest(result);
 
+            AuthRefreshCookie.Clear(HttpContext, _environment);
             return Ok(result);
         }
 

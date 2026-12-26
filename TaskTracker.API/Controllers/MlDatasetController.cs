@@ -80,9 +80,9 @@ public class MlDatasetController(
     {
         if (message == Messages.AuthorizationDenied)
             return StatusCode(StatusCodes.Status403Forbidden, message);
-        if (message == TaskMlDatasetManager.DatasetLimitExceeded)
+        if (message == Messages.DatasetLimitExceeded)
             return UnprocessableEntity(message);
-        if (message == TaskMlDatasetManager.ExportTemporarilyUnavailable)
+        if (message == Messages.ExportTemporarilyUnavailable)
         {
             Response?.Headers.Append("Retry-After", "2");
             return StatusCode(StatusCodes.Status503ServiceUnavailable, message);

@@ -4,9 +4,15 @@ import toast from "react-hot-toast";
 import {
   clearAuthTokens,
   getAccessToken,
-  getRefreshToken,
   startAuthSession,
+  subscribeAuthStorage,
 } from "../utils/authStorage";
+import {
+  initCrossTabAuthSync,
+  notifyCrossTabLogin,
+  notifyCrossTabLogout,
+  restoreAuthSession,
+} from "../utils/authSession";
 import { decodeJwt, getRoleFromToken, isTokenExpired } from "../utils/jwtHelper";
 import { notificationHubConnection } from "../services/signalRService";
 import { AuthContext, type AuthUser } from "./authContextValue";
@@ -14,7 +20,6 @@ import { revokeSession } from "../api/authService";
 import { uiText } from "../i18n/uiText";
 import {
   clearProductAnalyticsSession,
-  endProductAnalyticsSession,
   flushProductAnalyticsKeepalive,
 } from "../analytics/productAnalytics";
 
@@ -31,59 +36,77 @@ function getUserFromToken(token: string): AuthUser {
   };
 }
 
-function getValidStoredToken() {
+function getInitialValidToken(): string | null {
   const storedToken = getAccessToken();
-
-  if (!storedToken) {
+  if (!storedToken || isTokenExpired(storedToken)) {
     return null;
   }
-
-  if (isTokenExpired(storedToken)) {
-    clearAuthTokens();
-    return null;
-  }
-
   return storedToken;
 }
 
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const [token, setToken] = useState<string | null>(getValidStoredToken);
+  const [token, setToken] = useState<string | null>(getInitialValidToken);
+  const [isRestoring, setIsRestoring] = useState<boolean>(() => getInitialValidToken() === null);
   const connectionOperation = useRef(Promise.resolve());
 
   const user = token ? getUserFromToken(token) : null;
 
+  useEffect(() => {
+    const unsubscribeStorage = subscribeAuthStorage(() => {
+      const current = getAccessToken();
+      setToken(current && !isTokenExpired(current) ? current : null);
+    });
+    const unsubscribeCrossTab = initCrossTabAuthSync();
+
+    let active = true;
+    if (getInitialValidToken() === null) {
+      void restoreAuthSession()
+        .then((restored) => {
+          if (!active) return;
+          setToken(restored && !isTokenExpired(restored) ? restored : null);
+        })
+        .finally(() => {
+          if (active) setIsRestoring(false);
+        });
+    }
+
+    return () => {
+      active = false;
+      unsubscribeStorage();
+      unsubscribeCrossTab();
+    };
+  }, []);
+
   const loginToContext = (
     accessToken: string,
-    refreshToken: string,
-    expiration: string
+    expirationOrRefresh: string,
+    maybeExpiration?: string
   ) => {
+    const expiration = maybeExpiration ?? expirationOrRefresh;
     if (isTokenExpired(accessToken)) {
       clearAuthTokens();
       setToken(null);
       return;
     }
 
-    startAuthSession(accessToken, refreshToken, expiration);
+    startAuthSession(accessToken, expiration);
+    notifyCrossTabLogin(accessToken, expiration);
+    setIsRestoring(false);
     setToken(accessToken);
   };
 
   const logout = () => {
     const accessToken = getAccessToken();
-    const refreshToken = getRefreshToken();
     const unconfirmedSignOut = uiText("auth.signOutUnconfirmed");
     flushProductAnalyticsKeepalive(accessToken);
-    if (refreshToken) {
-      clearProductAnalyticsSession();
-    } else {
-      void endProductAnalyticsSession("explicit_logout");
-    }
+    clearProductAnalyticsSession();
     clearAuthTokens();
+    notifyCrossTabLogout();
+    setIsRestoring(false);
     setToken(null);
-    if (refreshToken) {
-      void revokeSession(refreshToken).catch(() => {
-        toast.error(unconfirmedSignOut);
-      });
-    }
+    void revokeSession().catch(() => {
+      toast.error(unconfirmedSignOut);
+    });
   };
 
   useEffect(() => {
@@ -118,6 +141,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         token,
         user,
         isAuthenticated: !!token,
+        isRestoring,
         loginToContext,
         logout,
       }}

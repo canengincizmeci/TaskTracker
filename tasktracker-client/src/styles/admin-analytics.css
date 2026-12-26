@@ -21,7 +21,7 @@
 .analytics-tab-btn--active {
   background: var(--accent, #2563eb);
   border-color: var(--accent, #2563eb);
-  color: #ffffff;
+  color: var(--color-primary-contrast);
 }
 
 .analytics-range-bar {
@@ -50,7 +50,7 @@
 
 .analytics-charts-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr));
   gap: 1rem;
   margin-top: 1rem;
 }

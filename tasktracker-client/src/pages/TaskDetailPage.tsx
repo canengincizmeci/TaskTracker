@@ -6,6 +6,7 @@ import { getTaskById } from "../api/taskService";
 import { errorMessage } from "../api/errorMessage";
 import LoadingSpinner from "../components/LoadingSpinner";
 import TaskWorkspace from "../components/TaskWorkspace";
+import { useTaskFocus } from "../components/focusSession";
 import { getWorkspaceView } from "../utils/taskWorkspaceViews";
 import TaskCollaborationPanel from "../components/TaskCollaborationPanel";
 import { useAuth } from "../context/AuthContext";
@@ -27,6 +28,7 @@ function loadFailure(error: unknown): Failure {
 
 function TaskRoute({ id }: { id: number }) {
   const ui = useUiText();
+  const clearUnavailable = useTaskFocus()?.clearUnavailable;
   const location = useLocation();
   const [task, setTask] = useState<Task | null>(null);
   const [failure, setFailure] = useState<Failure | null>(null);
@@ -51,12 +53,13 @@ function TaskRoute({ id }: { id: number }) {
       if (!problem.retry) {
         generation.current++;
         latest.current = null;
+        clearUnavailable?.(id);
         setTask(null);
       }
       setFailure(problem);
       throw reason;
     }
-  }, [id]);
+  }, [id, clearUnavailable]);
 
   useEffect(() => {
     if (typeof window !== "undefined" && typeof window.scrollTo === "function") {
@@ -74,9 +77,10 @@ function TaskRoute({ id }: { id: number }) {
   const revoked = useCallback(() => {
     generation.current++;
     latest.current = null;
+    clearUnavailable?.(id);
     setTask(null);
     setFailure({ title: "tasks.accessRemoved", message: "tasks.accessRemovedDetail" });
-  }, []);
+  }, [id, clearUnavailable]);
 
   if (!task) return <main className="task-detail-page tw-state">
     {failure ? <section role="alert"><h1>{ui(failure.title)}</h1><p>{ui(failure.message)}</p>

@@ -93,7 +93,6 @@ public sealed partial class TaskAttachmentController
             }
 
             if ((subTask.Assignments.Count == 0 ? subTask.AssigneeUserId != userId : subTask.ActiveAssignment(userId) is null) ||
-                parent.OwnerId == userId ||
                 !await IsEligibleSubTaskAssigneeAsync(parent, userId, ct))
                 return Forbid();
             if (IsSubTaskParentLocked(parent))
@@ -155,7 +154,6 @@ public sealed partial class TaskAttachmentController
 
             var assignment = subTask.ActiveAssignment(userId);
             if ((subTask.Assignments.Count == 0 ? subTask.AssigneeUserId != userId : assignment is null) ||
-                parent.OwnerId == userId ||
                 !await IsEligibleSubTaskAssigneeAsync(parent, userId, ct))
                 return Forbid();
             if (IsSubTaskParentLocked(parent))
@@ -247,7 +245,7 @@ public sealed partial class TaskAttachmentController
         }
 
         await collaboration.PublishTaskChangedAsync(taskId);
-        if (notifications is not null && ownerId > 0)
+        if (notifications is not null && ownerId > 0 && ownerId != userId)
         {
             try
             {

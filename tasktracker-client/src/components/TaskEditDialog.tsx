@@ -33,13 +33,14 @@ function taskFields(task: Task) {
     priority: task.priority, dueDate: task.dueDate?.slice(0, 10) ?? "" };
 }
 
-export default function TaskEditDialog({ task, onClose, onSaved, refreshTask, opener }: {
+export default function TaskEditDialog({ task, onClose, onSaved, refreshTask, opener, descriptionDraft }: {
+  descriptionDraft?: string;
   task: Task; onClose: () => void; onSaved: () => Promise<void>; refreshTask: () => Promise<number | undefined>;
   opener: RefObject<HTMLElement | null>;
 }) {
   const ui = useUiText();
   const [initial] = useState(() => taskFields(task));
-  const [draft, setDraft] = useState(initial);
+  const [draft, setDraft] = useState(() => descriptionDraft === undefined ? initial : { ...initial, description: descriptionDraft });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [needsRefresh, setNeedsRefresh] = useState(false);

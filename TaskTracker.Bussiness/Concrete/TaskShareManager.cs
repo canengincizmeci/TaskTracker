@@ -22,10 +22,7 @@ public class TaskShareManager(IUnitOfWork unitOfWork, ITaskShareDal taskShareDal
     IProductAnalyticsService? productAnalytics = null)
     : ITaskShareService
 {
-    private const string TaskUnavailable = "This task is inactive or completed/cancelled and cannot receive participants.";
-    private const string ConcurrentChange = "The task or invitation changed. Refresh and retry.";
-    private const string WorkspaceTaskSharingUnavailable =
-        "Workspace tasks use Workspace membership and cannot be shared directly.";
+    
 
     private static bool CanJoin(TaskRequest? task) => task is { Activity: true } &&
         task.Status is not TaskStatus.Completed and not TaskStatus.Cancelled;
@@ -53,7 +50,7 @@ public class TaskShareManager(IUnitOfWork unitOfWork, ITaskShareDal taskShareDal
         if (invitation.InvitedUserId != currentUserService.UserId) return new ErrorResult(Messages.AuthorizationDenied);
         var task = await unitOfWork.GetRepository<TaskRequest>().GetByIdAsync(invitation.TaskRequestId);
         if (task is null) return new ErrorResult(Messages.DataNotFound);
-        if (task.WorkspaceId.HasValue) return new ConflictResult(WorkspaceTaskSharingUnavailable);
+        if (task.WorkspaceId.HasValue) return new ConflictResult(Messages.WorkspaceTaskSharingUnavailable);
         // Read the decision AFTER the task version: a response committed between these reads
         // must either be observed here or invalidate our subsequent version check.
         await taskShareDal.ReloadInvitationAsync(invitation);
@@ -65,7 +62,7 @@ public class TaskShareManager(IUnitOfWork unitOfWork, ITaskShareDal taskShareDal
         if (IsExpired(invitation, now)) return new ErrorResult(Messages.InvitationExpired);
         if (accept)
         {
-            if (!CanJoin(task)) return new ErrorResult(TaskUnavailable);
+            if (!CanJoin(task)) return new ErrorResult(Messages.TaskUnavailable);
             if (!Enum.IsDefined(invitation.Permission)) return new ErrorResult(Messages.InvalidTaskPermission);
             if (collaborativeMlConsentPolicyVersion is not null &&
                 collaborativeMlConsentPolicyVersion != TaskCollaborativeMlConsentEvent.CurrentPolicyVersion)
@@ -132,7 +129,7 @@ public class TaskShareManager(IUnitOfWork unitOfWork, ITaskShareDal taskShareDal
         catch (DbUpdateConcurrencyException)
         {
             unitOfWork.DiscardTrackedChanges();
-            return new ConflictResult(ConcurrentChange);
+            return new ConflictResult(Messages.ConcurrentChange);
         }
         catch (DbUpdateException)
         {
@@ -169,7 +166,7 @@ public class TaskShareManager(IUnitOfWork unitOfWork, ITaskShareDal taskShareDal
         return invitation is null
             ? new ErrorDataResult<TaskInvitationDto>(Messages.InvitationNotFound)
             : invitation.TaskRequest.WorkspaceId.HasValue
-                ? new ConflictDataResult<TaskInvitationDto>(WorkspaceTaskSharingUnavailable)
+                ? new ConflictDataResult<TaskInvitationDto>(Messages.WorkspaceTaskSharingUnavailable)
                 : new SuccessDataResult<TaskInvitationDto>(MapInvitation(invitation, DateTime.UtcNow,
                     invitation.TaskRequest.Activity && (invitation.TaskRequest.OwnerId == userId ||
                         invitation.TaskRequest.TaskShares.Count != 0)));
@@ -196,7 +193,7 @@ public class TaskShareManager(IUnitOfWork unitOfWork, ITaskShareDal taskShareDal
             CollaborativeMlConsentPolicyVersion = available && permission is not null
                 ? TaskCollaborativeMlConsentEvent.CurrentPolicyVersion : null,
             UnavailableReason = !pending ? Messages.InvitationAlreadyResponded : expired ? Messages.InvitationExpired :
-                !CanJoin(invitation.TaskRequest) ? TaskUnavailable : permission is null ? Messages.InvalidTaskPermission : null
+                !CanJoin(invitation.TaskRequest) ? Messages.TaskUnavailable : permission is null ? Messages.InvalidTaskPermission : null
         };
     }
 
@@ -253,8 +250,8 @@ public class TaskShareManager(IUnitOfWork unitOfWork, ITaskShareDal taskShareDal
         var task = await unitOfWork.GetRepository<TaskRequest>().GetByIdAsync(dto.TaskRequestId);
         if (task is null) return new ErrorResult(Messages.DataNotFound);
         if (task.OwnerId != currentUserService.UserId) return new ErrorResult(Messages.AuthorizationDenied);
-        if (task.WorkspaceId.HasValue) return new ConflictResult(WorkspaceTaskSharingUnavailable);
-        if (!CanJoin(task)) return new ErrorResult(TaskUnavailable);
+        if (task.WorkspaceId.HasValue) return new ConflictResult(Messages.WorkspaceTaskSharingUnavailable);
+        if (!CanJoin(task)) return new ErrorResult(Messages.TaskUnavailable);
         var validation = InputValidators.TaskInvitation.Validate(dto);
         if (!validation.IsValid) return new InputValidationResult(validation, validation.Errors[0].PropertyName switch
         {
@@ -318,7 +315,7 @@ public class TaskShareManager(IUnitOfWork unitOfWork, ITaskShareDal taskShareDal
         var task = await unitOfWork.GetRepository<TaskRequest>().GetByIdAsync(taskId);
         if (task is null || !task.Activity) return new ErrorDataResult<List<OutgoingTaskInvitationDto>>(Messages.DataNotFound);
         if (task.OwnerId != currentUserService.UserId) return new ErrorDataResult<List<OutgoingTaskInvitationDto>>(Messages.AuthorizationDenied);
-        if (task.WorkspaceId.HasValue) return new ConflictDataResult<List<OutgoingTaskInvitationDto>>(WorkspaceTaskSharingUnavailable);
+        if (task.WorkspaceId.HasValue) return new ConflictDataResult<List<OutgoingTaskInvitationDto>>(Messages.WorkspaceTaskSharingUnavailable);
         var invitations = await unitOfWork.GetRepository<TaskShareInvitation>().GetAllAsync(x =>
             x.TaskRequestId == taskId,
             q => q.Include(x => x.InvitedUser));
@@ -342,8 +339,8 @@ public class TaskShareManager(IUnitOfWork unitOfWork, ITaskShareDal taskShareDal
         var task = await unitOfWork.GetRepository<TaskRequest>().GetByIdAsync(invitation.TaskRequestId);
         if (task is null || !task.Activity) return new ErrorResult(Messages.DataNotFound);
         if (task.OwnerId != currentUserService.UserId) return new ErrorResult(Messages.AuthorizationDenied);
-        if (task.WorkspaceId.HasValue) return new ConflictResult(WorkspaceTaskSharingUnavailable);
-        if (task.Version != version) return new ConflictResult(ConcurrentChange);
+        if (task.WorkspaceId.HasValue) return new ConflictResult(Messages.WorkspaceTaskSharingUnavailable);
+        if (task.Version != version) return new ConflictResult(Messages.ConcurrentChange);
         await taskShareDal.ReloadInvitationAsync(invitation);
         if (invitation.Status != TaskShareInvitationStatus.Pending)
             return new ErrorResult("Only a pending invitation can be cancelled.");
@@ -369,9 +366,9 @@ public class TaskShareManager(IUnitOfWork unitOfWork, ITaskShareDal taskShareDal
         var task = await unitOfWork.GetRepository<TaskRequest>().GetByIdAsync(taskId);
         if (task is null || !task.Activity) return new ErrorResult(Messages.DataNotFound);
         if (task.OwnerId != currentUserService.UserId) return new ErrorResult(Messages.AuthorizationDenied);
-        if (task.WorkspaceId.HasValue) return new ConflictResult(WorkspaceTaskSharingUnavailable);
+        if (task.WorkspaceId.HasValue) return new ConflictResult(Messages.WorkspaceTaskSharingUnavailable);
         if (userId == task.OwnerId) return new ErrorResult("The owner is not a removable participant.");
-        if (task.Version != dto.Version) return new ConflictResult(ConcurrentChange);
+        if (task.Version != dto.Version) return new ConflictResult(Messages.ConcurrentChange);
         var validation = InputValidators.ParticipantPermission.Validate(dto);
         if (!validation.IsValid) return new InputValidationResult(validation, "Choose View or Edit access.");
         var share = await taskShareDal.GetAsync(x => x.TaskRequestId == taskId && x.SharedWithUserId == userId);
@@ -437,9 +434,9 @@ public class TaskShareManager(IUnitOfWork unitOfWork, ITaskShareDal taskShareDal
         var task = await unitOfWork.GetRepository<TaskRequest>().GetByIdAsync(taskId);
         if (task is null || !task.Activity) return new ErrorResult(Messages.DataNotFound);
         if (task.OwnerId != currentUserService.UserId) return new ErrorResult(Messages.AuthorizationDenied);
-        if (task.WorkspaceId.HasValue) return new ConflictResult(WorkspaceTaskSharingUnavailable);
+        if (task.WorkspaceId.HasValue) return new ConflictResult(Messages.WorkspaceTaskSharingUnavailable);
         if (userId == task.OwnerId) return new ErrorResult("The task owner cannot be removed.");
-        if (task.Version != version) return new ConflictResult(ConcurrentChange);
+        if (task.Version != version) return new ConflictResult(Messages.ConcurrentChange);
         var assignments = await subTaskDal.GetOpenTaskAssignmentsAsync(taskId, userId);
         if (assignments.Any(x => x.HasPendingReviewFrom(userId)))
             return new ConflictResult("Access cannot be removed while an assigned subtask is under review.");

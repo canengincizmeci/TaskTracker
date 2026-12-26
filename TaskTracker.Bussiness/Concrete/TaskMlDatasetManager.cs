@@ -19,8 +19,8 @@ public class TaskMlDatasetManager(
     public const string SchemaVersion = TaskPlanningSnapshot.CurrentSchemaVersion;
     public const string MissingValue = "";
     public const string CsvFileName = "task-late-completion-dataset-v1.0.csv";
-    public const string DatasetLimitExceeded = "The authorized dataset exceeds the request budget. Select a smaller workspace scope.";
-    public const string ExportTemporarilyUnavailable = "The dataset export could not acquire a consistent lock because consent or task records are currently being updated. Retry shortly.";
+    public const string DatasetLimitExceeded = Messages.DatasetLimitExceeded;
+    public const string ExportTemporarilyUnavailable = Messages.ExportTemporarilyUnavailable;
 
     private static readonly IReadOnlyList<TaskMlDatasetColumnDefinitionDto> ColumnDefinitions =
     [
@@ -287,9 +287,9 @@ public class TaskMlDatasetManager(
         }, ct);
 
         if (snapshot.LockTimedOut)
-            return new ErrorDataResult<TaskMlDatasetExportDto>(ExportTemporarilyUnavailable);
+            return new ErrorDataResult<TaskMlDatasetExportDto>(Messages.ExportTemporarilyUnavailable);
         if (snapshot.BudgetExceeded)
-            return new ErrorDataResult<TaskMlDatasetExportDto>(DatasetLimitExceeded);
+            return new ErrorDataResult<TaskMlDatasetExportDto>(Messages.DatasetLimitExceeded);
 
         return new SuccessDataResult<TaskMlDatasetExportDto>(new TaskMlDatasetExportDto
         {
@@ -322,9 +322,9 @@ public class TaskMlDatasetManager(
 
         var snapshot = await datasetDal.GetAuthorizedSnapshotAsync(currentUserId, workspaceId, ct);
         if (snapshot.LockTimedOut)
-            return new ErrorDataResult<List<TaskHistoricalEligibilityDto>>(ExportTemporarilyUnavailable);
+            return new ErrorDataResult<List<TaskHistoricalEligibilityDto>>(Messages.ExportTemporarilyUnavailable);
         if (snapshot.BudgetExceeded)
-            return new ErrorDataResult<List<TaskHistoricalEligibilityDto>>(DatasetLimitExceeded);
+            return new ErrorDataResult<List<TaskHistoricalEligibilityDto>>(Messages.DatasetLimitExceeded);
         var analyses = snapshot.Records.Select(AnalyzeRecordEligibility).ToList();
         return new SuccessDataResult<List<TaskHistoricalEligibilityDto>>(analyses);
     }

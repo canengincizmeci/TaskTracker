@@ -1,8 +1,9 @@
 import { formatDate } from "../i18n/format";
 import { useLocale } from "../i18n/localeContext";
 import { uiText, useUiText } from "../i18n/uiText";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
+import { ArrowUpRight, CalendarDays, Plus, Tag, UserRound } from "lucide-react";
 import { createWorkspaceTask, getWorkspaceTasks } from "../api/workspaceService";
 import { errorMessage } from "../api/errorMessage";
 import LoadingSpinner from "./LoadingSpinner";
@@ -15,9 +16,13 @@ import {
 } from "../types/taskCreationForm";
 import type { WorkspaceDetail, WorkspaceTaskCreateRequest } from "../types/workspace";
 import { taskPriorityLabel, useTaskStatusLabel } from "../utils/taskDisplay";
+import "../styles/workspace-relay.css";
 
+const WorkspaceRelay = lazy(()=>import("./WorkspaceRelay"));
 
-export default function WorkspaceTasksSection({ workspace }: { workspace: WorkspaceDetail }) {
+export default function WorkspaceTasksSection({ workspace, visible, relay, person }: {
+  workspace: WorkspaceDetail; visible: boolean; relay?: boolean; person?: number;
+}) {
   const ui = useUiText();
   const { language } = useLocale();
   const taskStatusLabel = useTaskStatusLabel();
@@ -113,9 +118,7 @@ export default function WorkspaceTasksSection({ workspace }: { workspace: Worksp
       setFormOpen(false);
       const refreshed = await loadTasks(false);
       if (!isCurrent()) return;
-      setCreateNotice(refreshed
-        ? "Workspace task created successfully."
-        : "The task was created, but the task list could not be refreshed.");
+      setCreateNotice(refreshed ? ui("feedback.taskCreate") : `${ui("feedback.taskCreate")} ${ui("feedback.workspaceTaskLoad")}`);
     } catch (reason: unknown) {
       if (isCurrent()) setCreateFailure(errorMessage(reason, uiText("feedback.workspaceTaskCreate")));
     } finally {
@@ -126,26 +129,28 @@ export default function WorkspaceTasksSection({ workspace }: { workspace: Worksp
     }
   };
 
+  const createButton = canCreate && !formOpen && (
+    <button className="primary-button" onClick={() => {
+      setFormOpen(true);
+      setCreateFailure("");
+      setCreateNotice("");
+    }} type="button"><Plus size={16} />{ui("common.createTask")}</button>
+  );
+
   return (
-    <section id="workspace-tasks" className="workspace-product-section workspace-tasks"
-      aria-labelledby="workspace-tasks-title">
-      <div className="workspace-section-heading">
-        <div>
-          <p className="eyebrow">{ui("common.work")}</p>
-          <h2 id="workspace-tasks-title">{ui("common.tasks")}</h2>
-          <p>{ui("workspaces.tasksHint")}</p>
-        </div>
-        <div className="workspace-tasks__heading-actions">
-          {!loading && !failure && <span>{tasks.length} {ui("common.total")}</span>}
-          {canCreate && !formOpen && (
-            <button className="primary-button" onClick={() => {
-              setFormOpen(true);
-              setCreateFailure("");
-              setCreateNotice("");
-            }} type="button">{ui("common.createTask")}            </button>
-          )}
-        </div>
-      </div>
+    <>
+    {relay && <section id="workspace-relay" aria-label={language==="tr"?"İş akışı":"Team relay"}>
+      {loading ? <LoadingSpinner text={ui("workspace.loadingTasks")} /> : failure ?
+        <div className="workspace-compact-state workspace-state--error" role="alert">
+          <p>{failure}</p>
+          <button className="secondary-button" onClick={()=>void loadTasks()} type="button">{ui("common.tryAgain")}</button>
+        </div> : <Suspense fallback={<LoadingSpinner text={ui("workspace.loadingTasks")} />}>
+          <WorkspaceRelay key={person} tasks={tasks} members={workspace.members} person={person} />
+        </Suspense>}
+    </section>}
+    <section id="workspace-tasks" className="workspace-product-section workspace-tasks" hidden={!visible}
+      aria-label={ui("common.tasks")}>
+      {(loading || failure || !tasks.length) && createButton}
 
       {canCreate && formOpen && (
         <TaskCreationForm
@@ -168,9 +173,9 @@ export default function WorkspaceTasksSection({ workspace }: { workspace: Worksp
           onClearError={() => setCreateFailure("")}
           assignees={workspace.members.map((member) => ({
             id: member.userId,
-            label: `${member.userName} · ${member.role}`,
+            label: `${member.userName} · ${ui(`workspaceFeedback.role${member.role}`)}`,
           }))}
-          heading="Create a workspace task"
+          heading={ui("tasks.createTitle")}
           description={ui("workspaces.createOwnerHint")}
           embedded
         />
@@ -179,7 +184,7 @@ export default function WorkspaceTasksSection({ workspace }: { workspace: Worksp
       {createNotice && <p className="workspace-section-notice" role="status">{createNotice}</p>}
       {!formOpen && createFailure && <p className="workspace-section-alert" role="alert">{createFailure}</p>}
 
-      {loading ? (
+      {formOpen && canCreate ? null : loading ? (
         <div className="workspace-compact-state"><LoadingSpinner text={ui("workspace.loadingTasks")} /></div>
       ) : failure ? (
         <div className="workspace-compact-state workspace-state--error" role="alert">
@@ -189,18 +194,13 @@ export default function WorkspaceTasksSection({ workspace }: { workspace: Worksp
       ) : tasks.length === 0 ? (
         <div className="workspace-empty-row">
           <strong>{ui("workspaces.emptyTasks")}</strong>
-          <span>{canCreate ? "Create the first task for this workspace." : "An Owner or Admin can create tasks here."}</span>
+          <span>{canCreate ? ui("tasks.first") : ui("workspaces.tasksHint")}</span>
         </div>
       ) : (
-        <>
-          <NexusWorkspaceStage
-            workspaceId={workspace.id}
-            tasks={tasks}
-            workspaceName={workspace.name}
-            memberCount={workspace.members.length}
-          />
+        <NexusWorkspaceStage tasks={tasks} visible={visible} actions={createButton}>
+          {(results) => (
           <div className="workspace-task-list">
-          {tasks.map((task) => (
+          {results.map((task) => (
             <Link className="workspace-task-row" key={task.id} to={`/tasks/task-detail/${task.id}`}>
               <span className={`workspace-task-signal workspace-task-signal--${task.status.toLowerCase()}`}
                 aria-hidden="true" />
@@ -213,22 +213,24 @@ export default function WorkspaceTasksSection({ workspace }: { workspace: Worksp
                 </div>
                 <p>{task.description}</p>
                 <div className="workspace-task-row__meta">
-                  <span>{task.category}</span>
+                  <span><Tag size={13} />{task.category}</span>
                   <span>{ui("tasks.ownerLabel")} {task.ownerUserName}</span>
-                  <span>{ui("tasks.assigneeLabel")} {task.assigneeUserName ?? ui("tasks.optionUnassigned")}</span>
-                  {task.dueDate && <span>{ui("common.due")} {formatDate(task.dueDate, { dateStyle: "medium" }, language)}</span>}
+                  <span><UserRound size={13} />{ui("tasks.assigneeLabel")} {task.assigneeUserName ?? ui("tasks.optionUnassigned")}</span>
+                  {task.dueDate && <span><CalendarDays size={13} />{formatDate(task.dueDate, { dateStyle: "medium" }, language)}</span>}
                 </div>
               </div>
               <div className="workspace-task-row__state">
                 <span className={`workspace-task-status workspace-task-status--${task.status.toLowerCase()}`}>
                   {taskStatusLabel(task.status)}</span>
-                <span className="workspace-task-row__open" aria-hidden="true">→</span>
+                <ArrowUpRight size={16} />
               </div>
             </Link>
           ))}
           </div>
-        </>
+          )}
+        </NexusWorkspaceStage>
       )}
     </section>
+    </>
   );
 }

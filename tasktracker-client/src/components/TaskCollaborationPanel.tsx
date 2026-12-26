@@ -8,10 +8,11 @@ import { errorMessage } from "../api/errorMessage";
 import { useAuth } from "../context/authContextValue";
 import { AttachmentContext, createAttachmentCollection } from "../hooks/useTaskAttachments";
 import { ConversationContext, useTaskConversation } from "../hooks/useTaskConversation";
-import { getAccessToken } from "../utils/authStorage";
+import { getValidAccessToken } from "../utils/authSession";
 import { decodeJwt } from "../utils/jwtHelper";
 import type { Task } from "../types/task";
 import type { TaskActivity, TaskMessage } from "../types/taskCollaboration";
+import type { TaskSubmission } from "../types/taskSubmission";
 import TaskActivityTimeline from "./TaskActivityTimeline";
 
 function mergeHistory<T extends { id: number; createdAt: string }>(current: T[], incoming: T[]): T[] {
@@ -135,7 +136,7 @@ function WorkspaceConnection({ task, view, children, onAccessRevoked, onTaskChan
     let taskSync: ReturnType<typeof setTimeout> | undefined;
     const apiBase = import.meta.env.VITE_API_BASE_URL.replace(/\/api\/?$/, "");
     const connection = new HubConnectionBuilder()
-      .withUrl(`${apiBase}/hubs/task-workspace`, { accessTokenFactory: () => getAccessToken() ?? "" })
+      .withUrl(`${apiBase}/hubs/task-workspace`, { accessTokenFactory: async () => (await getValidAccessToken()) ?? "" })
       .configureLogging(LogLevel.None)
       .withAutomaticReconnect().build();
 
@@ -236,12 +237,15 @@ function WorkspaceConnection({ task, view, children, onAccessRevoked, onTaskChan
   </AttachmentContext.Provider>;
 }
 
-export function TaskWorkspaceActivity() {
+export function TaskWorkspaceActivity({ active, submissions, openMessage }: {
+  active: boolean; submissions: TaskSubmission[]; openMessage: (id: number) => void;
+}) {
   const ui = useUiText();
   const { activities, activityError, liveError, loading, reload } = useTaskConversation();
   return <>
     {liveError && <p role="status" className="tc-status">{liveError}</p>}
-    <TaskActivityTimeline activities={activities} error={activityError} loading={loading} />
+    <TaskActivityTimeline active={active} activities={activities} error={activityError} loading={loading}
+      submissions={submissions} openMessage={openMessage} />
     {activityError && <button className="tc-action" type="button" onClick={() => void reload()}>{ui("tasks.retryActivity")}</button>}
   </>;
 }

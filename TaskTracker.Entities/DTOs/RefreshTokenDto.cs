@@ -7,6 +7,6 @@ namespace TaskTracker.Entities.DTOs
 {
     public class RefreshTokenDto:IDto
     {
-        public string RefreshToken { get; set; } = null!;
+        public string? RefreshToken { get; set; }
     }
 }

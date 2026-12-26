@@ -1,10 +1,15 @@
 import { Navigate } from "react-router-dom";
+import LoadingSpinner from "../components/LoadingSpinner";
+import { useAuthState } from "../context/authContextValue";
 import HomePage from "../pages/HomePage";
-import { getAccessToken } from "../utils/authStorage";
 import { getRoleFromToken, isTokenExpired } from "../utils/jwtHelper";
 
 function RootRoute() {
-  const token = getAccessToken();
+  const { token, isRestoring } = useAuthState();
+
+  if (isRestoring) {
+    return <LoadingSpinner />;
+  }
 
   if (!token || isTokenExpired(token)) {
     return <HomePage />;

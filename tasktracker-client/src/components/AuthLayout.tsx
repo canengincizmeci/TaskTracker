@@ -1,9 +1,10 @@
 import { useUiText } from "../i18n/uiText";
-import LanguageSelect from "./LanguageSelect";
-import { useLocale } from "../i18n/localeContext";
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
-import ThemeToggle from "./ThemeToggle";
+import { LockKeyhole } from "lucide-react";
+import BrandMark from "./BrandMark";
+import GuestControls from "./GuestControls";
+import NexusLandingHero3D from "../features/nexus-3d/NexusLandingHero3D";
 
 type AuthLayoutProps = {
   eyebrow: string;
@@ -15,32 +16,22 @@ type AuthLayoutProps = {
 
 export default function AuthLayout({ eyebrow, title, description, children, footer }: AuthLayoutProps) {
   const ui = useUiText();
-  const { language, setGuestLanguage } = useLocale();
+  const logo = <><BrandMark/><strong>TaskTracker</strong></>;
   return <main className="public-auth-page">
     <section className="public-auth-shell">
       <aside className="public-auth-brand" aria-label={ui("auth.about")}>
-        <Link className="public-auth-logo" to="/" aria-label={ui("auth.home")}>
-          <span aria-hidden="true">T</span><strong>TaskTracker</strong>
-        </Link>
+        <Link className="public-auth-logo" to="/" aria-label={ui("auth.home")}>{logo}</Link>
+        <div className="public-auth-art" aria-hidden="true"><NexusLandingHero3D paused /></div>
         <div className="public-auth-brand__message">
-          <p className="public-auth-brand__kicker">{ui("auth.brandKicker")}</p>
-          <h2>{ui("auth.brandOwnership")}<br />{ui("auth.brandProgress")}</h2>
+          <h2>{ui("auth.brandOwnership")}<br /><span>{ui("auth.brandProgress")}</span></h2>
           <p>{ui("auth.brandSummary")}</p>
-        </div>
-        <div className="public-auth-signals" aria-label={ui("auth.capabilities")}>
-          <div><span aria-hidden="true" /><strong>{ui("auth.focus")}</strong><small>{ui("auth.focusDetail")}</small></div>
-          <div><span aria-hidden="true" /><strong>{ui("auth.ownership")}</strong><small>{ui("auth.ownershipDetail")}</small></div>
-          <div><span aria-hidden="true" /><strong>{ui("auth.context")}</strong><small>{ui("auth.contextDetail")}</small></div>
         </div>
       </aside>
 
       <div className="public-auth-workspace">
         <div className="public-auth-utility">
-          <Link className="public-auth-mobile-brand" to="/" aria-label={ui("auth.home")}>
-            <span>T</span><strong>TaskTracker</strong>
-          </Link>
-          <LanguageSelect language={language} onChange={setGuestLanguage} />
-          <ThemeToggle compact className="public-auth-theme-toggle" />
+          <Link className="public-auth-mobile-brand" to="/" aria-label={ui("auth.home")}>{logo}</Link>
+          <GuestControls/>
         </div>
         <section className="public-auth-panel" aria-labelledby="auth-page-title">
           <header className="public-auth-panel__header">
@@ -51,7 +42,7 @@ export default function AuthLayout({ eyebrow, title, description, children, foot
           {children}
           {footer && <footer className="public-auth-panel__footer">{footer}</footer>}
         </section>
-        <p className="public-auth-legal">{ui("auth.secure")}</p>
+        <p className="public-auth-legal"><LockKeyhole size={13} aria-hidden="true"/>{ui("auth.secure")}</p>
       </div>
     </section>
   </main>;
