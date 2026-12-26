@@ -79,6 +79,8 @@ builder.Host.ConfigureContainer<ContainerBuilder>(containerBuilder =>
         .InstancePerLifetimeScope();
 });
 
+
+
 builder.Services.AddCors(options =>
 {
     options.AddPolicy("AllowFrontend", policy =>
@@ -87,15 +89,24 @@ builder.Services.AddCors(options =>
             .WithOrigins(
                 "http://localhost:5173",
                 "http://localhost:4173",
+                "http://localhost:5188",
+                "http://127.0.0.1:5188",
                 "https://canncodehub.com"
             )
             .AllowAnyHeader()
             .AllowAnyMethod()
-            .WithExposedHeaders("Retry-After", "X-Next-Before-Id", "X-Export-Sha256", "X-Correlation-Id")
+            .WithExposedHeaders(
+                "Retry-After",
+                "X-Next-Before-Id",
+                "X-Export-Sha256",
+                "X-Correlation-Id"
+            )
             .AllowCredentials();
     });
 });
- 
+
+
+
 builder.Services.AddScoped<TaskRequestValidator>();
 builder.Services.AddSingleton<MlDatasetResourceFilter>();
 builder.Services.AddTaskFileServices(builder.Configuration, builder.Environment);

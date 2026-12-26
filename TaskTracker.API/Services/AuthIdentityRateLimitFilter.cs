@@ -23,10 +23,14 @@ public sealed class AuthIdentityRateLimitFilter(IIdentityNormalizer normalizer, 
                     UserForRegisterDto registration => normalizer.NormalizeEmail(registration.Email),
                     ForgotPasswordDto forgot => normalizer.NormalizeEmail(forgot.Email),
                     VerifyPasswordResetCodeDto verification => normalizer.NormalizeEmail(verification.Email),
-                    RefreshTokenDto refresh => refresh.RefreshToken,
+                    RefreshTokenDto refresh => !string.IsNullOrWhiteSpace(refresh.RefreshToken)
+                        ? refresh.RefreshToken
+                        : AuthRefreshCookie.Read(context.HttpContext),
                     ResetPasswordDto reset => reset.ResetToken,
                     _ => null
                 };
+                if (identity is null && operation == AuthOperation.Refresh)
+                    identity = AuthRefreshCookie.Read(context.HttpContext);
                 if (identity is not null && !Admit(context, operation, "credential", identity))
                     return;
                 if (argument is UserForRegisterDto registrationDto &&
