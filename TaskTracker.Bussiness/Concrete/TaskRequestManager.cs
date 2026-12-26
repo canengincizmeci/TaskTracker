@@ -18,7 +18,6 @@ namespace TaskTracker.Bussiness.Concrete;
 
 public class TaskRequestManager : ITaskRequestService
 {
-    private const string ConcurrentChange = "The task changed. Refresh and retry.";
     private readonly IUnitOfWork _unitOfWork;
     private readonly ITaskShareDal _taskShareDal;
     private readonly ITaskRequestDal _taskRequestDal;
@@ -47,14 +46,13 @@ public class TaskRequestManager : ITaskRequestService
         _productAnalytics = productAnalytics;
     }
 
-    private const string OwnerPolicyChanged = "The ML consent policy changed. Refresh and review it before giving consent.";
 
     [ValidationAspect(typeof(TaskRequestCreateDtoValidator))]
     public async Task<IResult> AddTaskRequestAsync(TaskRequestCreateDto dto, int currentUserId)
     {
         if (dto.MlConsentGranted && dto.MlConsentPolicyVersion is not null &&
             dto.MlConsentPolicyVersion != TaskMlConsentEvent.CurrentPolicyVersion)
-            return new ConflictResult(OwnerPolicyChanged);
+            return new ConflictResult(Messages.OwnerPolicyChanged);
 
         var now = DateTime.UtcNow;
         var task = new TaskRequest
@@ -102,7 +100,7 @@ public class TaskRequestManager : ITaskRequestService
 
         if (dto.MlConsentGranted && dto.MlConsentPolicyVersion is not null &&
             dto.MlConsentPolicyVersion != TaskMlConsentEvent.CurrentPolicyVersion)
-            return new ConflictDataResult<TaskRequestDto>(OwnerPolicyChanged);
+            return new ConflictDataResult<TaskRequestDto>(Messages.OwnerPolicyChanged);
 
         var now = DateTime.UtcNow;
         var task = new TaskRequest
@@ -229,7 +227,7 @@ public class TaskRequestManager : ITaskRequestService
         if (dto.Granted is not bool granted || dto.Version is < 0 || (granted && dto.Version is null))
             return new ErrorResult("A consent decision and a valid task version are required.");
         if (granted && dto.PolicyVersion != TaskMlConsentEvent.CurrentPolicyVersion)
-            return new ConflictResult(OwnerPolicyChanged);
+            return new ConflictResult(Messages.OwnerPolicyChanged);
 
         await using var transaction = await _unitOfWork.BeginTransactionAsync();
         await _subTaskDal.LockParentWorkspaceAsync(taskId);
@@ -249,14 +247,14 @@ public class TaskRequestManager : ITaskRequestService
             if (!hasCurrentAccess)
                 return new ErrorResult(Messages.AuthorizationDenied);
             if (task.Version != dto.Version)
-                return new ConflictResult(ConcurrentChange);
+                return new ConflictResult(Messages.ConcurrentChangeForTask);
         }
         else if (hasCurrentAccess)
         {
             if (dto.Version is null)
                 return new ErrorResult("A consent decision and a valid task version are required.");
             if (task.Version != dto.Version)
-                return new ConflictResult(ConcurrentChange);
+                return new ConflictResult(Messages.ConcurrentChangeForTask);
         }
         else
         {
@@ -284,7 +282,7 @@ public class TaskRequestManager : ITaskRequestService
         catch (DbUpdateConcurrencyException)
         {
             _unitOfWork.DiscardTrackedChanges();
-            return new ConflictResult(ConcurrentChange);
+            return new ConflictResult(Messages.ConcurrentChangeForTask);
         }
         return new SuccessResult(Messages.DataUpdated);
     }
@@ -354,7 +352,7 @@ public class TaskRequestManager : ITaskRequestService
             if (!hasCurrentAccess)
                 return new ErrorResult(Messages.AuthorizationDenied);
             if (task.Version != dto.Version)
-                return new ConflictResult(ConcurrentChange);
+                return new ConflictResult(Messages.ConcurrentChangeForTask);
             accessSince = membership?.JoinedAt ?? share?.SharedAt ?? task.CreatedAt;
             var requiresFreshEpochConsent = await _subTaskDal.HasWorkingAccessEpochSchemaAsync() &&
                 await WorkingAccessEpochWriter.LatestOpenAsync(_unitOfWork, taskId, currentUserId) is { } openEpoch &&
@@ -368,7 +366,7 @@ public class TaskRequestManager : ITaskRequestService
             if (dto.Version is null)
                 return new ErrorResult("A consent decision and a valid task version are required.");
             if (task.Version != dto.Version)
-                return new ConflictResult(ConcurrentChange);
+                return new ConflictResult(Messages.ConcurrentChangeForTask);
             if (latest?.Granted != true)
                 return new SuccessResult(Messages.DataUpdated);
             accessSince = latest.AccessStartedAtUtc;
@@ -392,7 +390,7 @@ public class TaskRequestManager : ITaskRequestService
         catch (DbUpdateConcurrencyException)
         {
             _unitOfWork.DiscardTrackedChanges();
-            return new ConflictResult(ConcurrentChange);
+            return new ConflictResult(Messages.ConcurrentChangeForTask);
         }
         catch
         {
@@ -407,7 +405,7 @@ public class TaskRequestManager : ITaskRequestService
     {
         var task = await _unitOfWork.GetRepository<TaskRequest>().GetByIdAsync(dto.Id);
         if (task is null || !task.Activity) return new ErrorResult(Messages.DataNotFound);
-        if (task.Version != dto.Version) return new ConflictResult(ConcurrentChange);
+        if (task.Version != dto.Version) return new ConflictResult(Messages.ConcurrentChangeForTask);
         if (task.Status is TaskStatus.Completed or TaskStatus.Cancelled or TaskStatus.InReview)
             return new ErrorResult("Task details cannot be changed in the current state.");
         if (!await _taskRequestDal.CanEditAsync(task.Id, currentUserId))
@@ -441,7 +439,7 @@ public class TaskRequestManager : ITaskRequestService
         if (task is null) return new ErrorResult(Messages.DataNotFound);
         if (!await _taskRequestDal.CanManageAsync(task.Id, currentUserId))
             return new ErrorResult(Messages.AuthorizationDenied);
-        if (task.Version != dto.Version) return new ConflictResult(ConcurrentChange);
+        if (task.Version != dto.Version) return new ConflictResult(Messages.ConcurrentChangeForTask);
         if (task.Status is TaskStatus.Completed or TaskStatus.Cancelled or TaskStatus.InReview)
             return new ErrorResult("Responsibility cannot be changed in the current state.");
         var validation = InputValidators.AssignTask.Validate(dto);
@@ -489,7 +487,7 @@ public class TaskRequestManager : ITaskRequestService
         if (task is null) return new ErrorResult(Messages.DataNotFound);
         if (!await _taskRequestDal.CanManageAsync(task.Id, currentUserId))
             return new ErrorResult(Messages.AuthorizationDenied);
-        if (task.Version != dto.Version) return new ConflictResult(ConcurrentChange);
+        if (task.Version != dto.Version) return new ConflictResult(Messages.ConcurrentChangeForTask);
         if (task.Status == TaskStatus.InReview) return new ErrorResult("A task under review cannot be unassigned.");
         if (!task.AssigneeUserId.HasValue) return new SuccessResult("Task is already unassigned.");
         var previous = task.AssigneeUserId.Value;
@@ -518,7 +516,7 @@ public class TaskRequestManager : ITaskRequestService
     {
         var task = await GetActiveTask(taskId);
         if (task is null) return new ErrorResult(Messages.DataNotFound);
-        if (task.Version != dto.Version) return new ConflictResult(ConcurrentChange);
+        if (task.Version != dto.Version) return new ConflictResult(Messages.ConcurrentChangeForTask);
         if (task.Status != TaskStatus.Pending) return new ConflictResult("Task must be Pending for this action.");
         var allowed = task.AssigneeUserId.HasValue ? task.AssigneeUserId == currentUserId : task.OwnerId == currentUserId;
         if (!allowed) return new ErrorResult(Messages.AuthorizationDenied);
@@ -539,7 +537,7 @@ public class TaskRequestManager : ITaskRequestService
     {
         var task = await GetActiveTask(taskId);
         if (task is null) return new ErrorResult(Messages.DataNotFound);
-        if (task.Version != dto.Version) return new ConflictResult(ConcurrentChange);
+        if (task.Version != dto.Version) return new ConflictResult(Messages.ConcurrentChangeForTask);
         if (!await _taskRequestDal.CanManageAsync(task.Id, currentUserId))
             return new ErrorResult(Messages.AuthorizationDenied);
         if (task.AssigneeUserId.HasValue && task.AssigneeUserId != task.OwnerId)
@@ -558,7 +556,7 @@ public class TaskRequestManager : ITaskRequestService
     {
         var task = await GetActiveTask(taskId);
         if (task is null) return new ErrorResult(Messages.DataNotFound);
-        if (task.Version != dto.Version) return new ConflictResult(ConcurrentChange);
+        if (task.Version != dto.Version) return new ConflictResult(Messages.ConcurrentChangeForTask);
         if (!await _taskRequestDal.CanManageAsync(task.Id, currentUserId))
             return new ErrorResult(Messages.AuthorizationDenied);
         if (task.Status is not (TaskStatus.Pending or TaskStatus.InProgress or TaskStatus.InReview))
@@ -573,7 +571,7 @@ public class TaskRequestManager : ITaskRequestService
         await _subTaskDal.LockParentAsync(taskId, exclusive: true);
         var task = await GetActiveTask(taskId);
         if (task is null) return new ErrorResult(Messages.DataNotFound);
-        if (task.Version != dto.Version) return new ConflictResult(ConcurrentChange);
+        if (task.Version != dto.Version) return new ConflictResult(Messages.ConcurrentChangeForTask);
         if (task.OwnerId != currentUserId || !await _taskRequestDal.CanManageAsync(task.Id, currentUserId))
             return new ErrorResult(Messages.AuthorizationDenied);
         if (task.Status is not (TaskStatus.Completed or TaskStatus.Cancelled))
@@ -608,14 +606,14 @@ public class TaskRequestManager : ITaskRequestService
     {
         var task = await GetActiveTask(taskId);
         if (task is null) return new ErrorDataResult<TaskSubmissionDto>(Messages.DataNotFound);
-        if (task.Version != dto.Version) return new ConflictDataResult<TaskSubmissionDto>(ConcurrentChange);
+        if (task.Version != dto.Version) return new ConflictDataResult<TaskSubmissionDto>(Messages.ConcurrentChangeForTask);
         if (task.Status != TaskStatus.InProgress)
             return new ConflictDataResult<TaskSubmissionDto>("Only in-progress delegated work can be submitted.");
         if (!task.AssigneeUserId.HasValue || task.AssigneeUserId == task.OwnerId ||
             task.AssigneeUserId != currentUserId)
             return new ErrorDataResult<TaskSubmissionDto>(Messages.AuthorizationDenied);
         if (task.WorkspaceId.HasValue)
-        {
+        { 
             var membership = await _workspaceDal.GetActiveMembershipAsync(task.WorkspaceId.Value, currentUserId);
             if (membership is null) return new ErrorDataResult<TaskSubmissionDto>(Messages.AuthorizationDenied);
             _workspaceDal.TouchMembership(membership);
@@ -640,10 +638,10 @@ public class TaskRequestManager : ITaskRequestService
             fromStatus: TaskStatus.InProgress, toStatus: TaskStatus.InReview, submission: submission,
             createdAt: submittedAt);
         try { await _unitOfWork.SaveChangesAsync(); }
-        catch (DbUpdateConcurrencyException) { return new ConflictDataResult<TaskSubmissionDto>(ConcurrentChange); }
+        catch (DbUpdateConcurrencyException) { return new ConflictDataResult<TaskSubmissionDto>(Messages.ConcurrentChange); }
         catch (DbUpdateException ex) when (IsUniqueConflict(ex))
         { return new ConflictDataResult<TaskSubmissionDto>("The task was submitted by another request. Refresh and retry."); }
-
+         
         await _collaboration.PublishActivityAsync(activity);
         await _collaboration.PublishTaskChangedAsync(task.Id);
         await TryNotify(task.OwnerId, NotificationType.TaskUpdated, "Task submitted for review",
@@ -669,7 +667,7 @@ public class TaskRequestManager : ITaskRequestService
         if (task is null) return new ErrorDataResult<TaskSubmissionReviewDto>(Messages.DataNotFound);
         if (!await _taskRequestDal.CanManageAsync(task.Id, currentUserId))
             return new ErrorDataResult<TaskSubmissionReviewDto>(Messages.AuthorizationDenied);
-        if (task.Version != dto.Version) return new ConflictDataResult<TaskSubmissionReviewDto>(ConcurrentChange);
+        if (task.Version != dto.Version) return new ConflictDataResult<TaskSubmissionReviewDto>(Messages.ConcurrentChangeForTask);
         if (task.Status != TaskStatus.InReview)
             return new ConflictDataResult<TaskSubmissionReviewDto>("This submission is no longer actionable.");
         var validation = InputValidators.TaskReview.Validate(dto);
@@ -677,7 +675,7 @@ public class TaskRequestManager : ITaskRequestService
             !Enum.IsDefined(dto.Decision) ? "Review decision must be Approved or ChangesRequested."
                 : "Changes requested requires nonblank feedback up to 5000 characters.");
         var feedback = dto.Feedback?.Trim();
-
+         
         var latest = await _taskRequestDal.GetLatestSubmissionAsync(task.Id);
         var validAssignee = task.AssigneeUserId.HasValue && task.AssigneeUserId != task.OwnerId &&
             (task.WorkspaceId.HasValue
@@ -714,9 +712,9 @@ public class TaskRequestManager : ITaskRequestService
         catch (DbUpdateConcurrencyException)
         {
             _unitOfWork.DiscardTrackedChanges();
-            return new ConflictDataResult<TaskSubmissionReviewDto>(ConcurrentChange);
+            return new ConflictDataResult<TaskSubmissionReviewDto>(Messages.ConcurrentChangeForTask);
         }
-        catch (DbUpdateException ex) when (IsUniqueConflict(ex))
+        catch (DbUpdateException ex) when (IsUniqueConflict(ex)) 
         {
             _unitOfWork.DiscardTrackedChanges();
             return new ConflictDataResult<TaskSubmissionReviewDto>("This submission was already reviewed.");
@@ -841,15 +839,15 @@ public class TaskRequestManager : ITaskRequestService
         catch (DbUpdateConcurrencyException)
         {
             if (transaction is not null) _unitOfWork.DiscardTrackedChanges();
-            return new ConflictResult(ConcurrentChange);
+            return new ConflictResult(Messages.ConcurrentChangeForTask);
         }
         catch (DbUpdateException ex) when (IsPlanningRevisionUniqueConflict(ex))
-        { return new ConflictResult(ConcurrentChange); }
+        { return new ConflictResult(Messages.ConcurrentChangeForTask); }
         if (publishActivity) await _collaboration.PublishActivityAsync(activity);
         await _collaboration.PublishTaskChangedAsync(task.Id);
         return new SuccessResult(message);
     }
-
+    
     private async Task NotifyAssignment(TaskRequest task, int? previous, int current)
     {
         if (previous.HasValue && previous != current && previous != task.OwnerId)

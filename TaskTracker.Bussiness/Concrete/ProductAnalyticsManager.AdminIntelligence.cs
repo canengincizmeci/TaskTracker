@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using Npgsql;
+using TaskTracker.Bussiness.Constanst;
 using TaskTracker.Core.Entities.Concrete;
 using TaskTracker.Core.Utilities.Results;
 using TaskTracker.Entities.DTOs;
@@ -10,11 +11,9 @@ namespace TaskTracker.Bussiness.Concrete;
 
 public sealed partial class ProductAnalyticsManager
 {
-    public const string ActiveUserDefinitionText =
-        "Distinct pseudonymized users with >= 1 product_analytics or task_workflows event (excludes system_performance, security_audit, and health checks).";
 
-    public const string RetentionPopulationLabel =
-        "First observed consented product-analytics activity (UTC date), distinct from platform registration.";
+
+
 
     private const int MaxQueryRangeDays = 366;
 
@@ -89,7 +88,7 @@ public sealed partial class ProductAnalyticsManager
         if (conn is null)
         {
             return new SuccessDataResult<AdminEngagementAnalyticsDto>(new AdminEngagementAnalyticsDto(
-                start, end, false, ActiveUserDefinitionText,
+                start, end, false, Messages.ActiveUserDefinitionText,
                 0, 0, 0, 0, 0, 0, null, 0, null, 0, 0, 0, 0, 0, 0, null, [], []));
         }
 
@@ -205,7 +204,7 @@ public sealed partial class ProductAnalyticsManager
         double? pagesPerSession = totalSessions == 0 ? null : Math.Round(pageViews / (double)totalSessions, 2);
 
         return new SuccessDataResult<AdminEngagementAnalyticsDto>(new AdminEngagementAnalyticsDto(
-            start, end, true, ActiveUserDefinitionText,
+            start, end, true, Messages.ActiveUserDefinitionText,
             platformRegistrations, consentedActiveUsers, dau, wau, mau, returningUsers, dauMau,
             totalSessions, sessionsPerUser, avgDuration, medianDuration,
             explicitEnded, observedOnly, inactivityEstimated,
@@ -575,7 +574,7 @@ public sealed partial class ProductAnalyticsManager
 
         await using var conn = await OpenReadOnlyAnalyticsConnectionAsync(cancellationToken);
         if (conn is null)
-            return new SuccessDataResult<AdminRetentionDto>(new AdminRetentionDto(start, end, false, RetentionPopulationLabel, 0, []));
+            return new SuccessDataResult<AdminRetentionDto>(new AdminRetentionDto(start, end, false, Messages.RetentionPopulationLabel, 0, []));
 
         var returning = await ScalarIntAsync(conn,
             """
@@ -654,7 +653,7 @@ public sealed partial class ProductAnalyticsManager
         }
 
         return new SuccessDataResult<AdminRetentionDto>(
-            new AdminRetentionDto(start, end, true, RetentionPopulationLabel, returning, cohorts));
+            new AdminRetentionDto(start, end, true, Messages.RetentionPopulationLabel, returning, cohorts));
     }
 
     public async Task<IDataResult<AdminSystemPerformanceDto>> GetAdminSystemPerformanceAsync(
