@@ -1,3 +1,9 @@
+import {
+  ArrowRight, CalendarDays, ChevronDown, CircleHelp, ClipboardCheck, ClockAlert,
+  Columns3, List, Mail, Orbit, Plus, RefreshCw, Search, SlidersHorizontal, UserRound, Users, X, Mountain,
+} from "lucide-react";
+import { workItemId } from "../features/task-universe/types";
+import { prefersReducedMotion } from "../features/nexus-3d/webglSupport";
 import { useLocale, useTranslation } from "../i18n/localeContext";
 import { formatDate } from "../i18n/format";
 import { uiText, useUiText, type UiKey } from "../i18n/uiText";
@@ -8,8 +14,10 @@ import { getWorkDashboardSummary, getWorkDashboardTasks } from "../api/workDashb
 import { errorMessage } from "../api/errorMessage";
 import { trackFeatureUsed, trackSearchResults } from "../analytics/productAnalytics";
 import DashboardWorkItem from "../components/DashboardWorkItem";
+import WorkViews from "../components/WorkViews";
 import LoadingSpinner from "../components/LoadingSpinner";
 import NexusTaskUniverse from "../features/nexus-3d/NexusTaskUniverse";
+import { useAllWork } from "../features/nexus-3d/engine/allWork";
 import { normalizeText, textCapacityIssue } from "../validation/text";
 import { validationContract } from "../validation/contract.generated";
 import type {
@@ -81,37 +89,6 @@ function isOverdue(task: WorkTaskListItem) {
   return new Date(year, month - 1, day) < localToday;
 }
 
-function DashboardTaskSection({ title, description, tasks, kind = "standard" }: {
-  title: string;
-  description: string;
-  tasks: WorkTaskListItem[];
-  kind?: "attention" | "standard";
-}) {
-  if (tasks.length === 0) return null;
-  return (
-    <section
-      className={`desk-section desk-section--${kind}`}
-      aria-labelledby={`dashboard-${title.toLowerCase().replaceAll(" ", "-")}`}
-    >
-      <header className="desk-section__header">
-        <div>
-          <h2 id={`dashboard-${title.toLowerCase().replaceAll(" ", "-")}`}>{title}</h2>
-          <p>{description}</p>
-        </div>
-        <span className="desk-section__count">{tasks.length}</span>
-      </header>
-      <div className="desk-task-list">
-        {tasks.map((task) => (
-          <DashboardWorkItem
-            key={`${task.taskId}:${task.subTaskId ?? "task"}:${task.latestSubmissionId ?? ""}`}
-            task={task}
-          />
-        ))}
-      </div>
-    </section>
-  );
-}
-
 export default function DashboardPage() {
   const ui = useUiText();
   const t = useTranslation("dashboard");
@@ -149,6 +126,17 @@ export default function DashboardPage() {
     Boolean(status || priority || due !== "all" || sort !== "due")
   );
   const [guideOpen, setGuideOpen] = useState(false);
+  const [capture, setCapture] = useState(false);
+  const [board, setBoard] = useState(false);
+  const [horizon, setHorizon] = useState(false);
+  const [selectedId, select] = useState("");
+  const [showMap, setShowMap] = useState(() => {
+    try { return localStorage.getItem("tasktracker.map") !== "hidden"; } catch { return true; }
+  });
+  function toggleMap(open: boolean) {
+    setShowMap(open);
+    try { localStorage.setItem("tasktracker.map", open ? "visible" : "hidden"); } catch { /* session only */ }
+  }
 
   const [summary, setSummary] = useState<WorkDashboardSummary | null>(null);
   const [summaryLoading, setSummaryLoading] = useState(true);
@@ -157,6 +145,8 @@ export default function DashboardPage() {
   const summaryRequestId = useRef(0);
 
   const [work, setWork] = useState<PagedWorkTasks | null>(null);
+  const [shownQuery,setShownQuery] = useState<WorkTaskQuery>();
+  const revealAfterLoad = useRef<{id:string;page:number} | null>(null);
   const [workLoading, setWorkLoading] = useState(true);
   const [workFailure, setWorkFailure] = useState("");
   const workRequestId = useRef(0);
@@ -244,6 +234,7 @@ export default function DashboardPage() {
         return;
       }
       setWork(data);
+      setShownQuery(query);
       if (query.search && query.search !== lastTrackedSearchRef.current) {
         lastTrackedSearchRef.current = query.search;
         trackSearchResults("tasks", data.totalCount);
@@ -257,6 +248,15 @@ export default function DashboardPage() {
       if (currentRequest === workRequestId.current) setWorkLoading(false);
     }
   }, [query, updateQuery]);
+
+  const planning = showMap && horizon && !workLoading && !workFailure && shownQuery===query;
+  const allWork=useAllWork(planning,query,work,loadWork);
+  useEffect(()=>{
+    const pending=revealAfterLoad.current;
+    if(!pending || shownQuery!==query || !work || workLoading)return;
+    revealAfterLoad.current=null;
+    if(work.page===pending.page && work.items.some(row=>workItemId(row)===pending.id))revealRow(pending.id);
+  },[shownQuery,query,work,workLoading]);
 
   useEffect(() => {
     const initial = window.setTimeout(() => { void loadSummary(true); }, 0);
@@ -307,9 +307,11 @@ export default function DashboardPage() {
     if (!issue) updateQuery({ search: draft, page: 1 });
   };
 
+  const quickIssue = textCapacityIssue(quickTitle,"taskTitle");
   const handleQuickCapture = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const trimmed = normalizeText(quickTitle);
+    if (quickIssue) return;
     navigate(trimmed ? `/tasks/create-task?title=${encodeURIComponent(trimmed)}` : "/tasks/create-task");
   };
 
@@ -318,7 +320,7 @@ export default function DashboardPage() {
   const secondaryFiltersCount = [status, priority, due !== "all" ? due : "", sort !== "due" ? sort : ""].filter(Boolean).length;
   const resultStart = work && work.totalCount > 0 ? (work.page - 1) * work.pageSize + 1 : 0;
   const resultEnd = work ? Math.min(work.page * work.pageSize, work.totalCount) : 0;
-  const todayLabel = formatDate(new Date().toISOString().slice(0, 10), { weekday: "long", month: "short", day: "numeric" }, language);
+  const todayLabel = formatDate(new Date(), { weekday: "long", month: "short", day: "numeric" }, language);
 
   const groupedWork = useMemo(() => {
     const groups = {
@@ -343,128 +345,118 @@ export default function DashboardPage() {
     return groups;
   }, [work]);
 
-  const showGuide = guideOpen || (allClear && work?.totalCount === 0 && !filtersActive && scope === "all");
+  const sections = board ? statuses.map(({value,label}) => ({
+    id:value, title:ui(value === "InReview" ? "atlas.review" : label), hint:"",
+    items:work?.items.filter(task => task.status === value) ?? [],
+  })) : [
+    {id:"attention", title:ui("dashboard.attention"), hint:ui("dashboard.attentionHint"), items:groupedWork.attention},
+    {id:"active", title:ui("dashboard.active"), hint:ui("dashboard.activeHint"), items:groupedWork.active},
+    {id:"others", title:ui("dashboard.others"), hint:ui("dashboard.othersHint"), items:groupedWork.awaiting},
+    {id:"recent", title:ui("dashboard.recent"), hint:"", items:groupedWork.recent},
+  ];
+  const newUser = allClear && work?.totalCount === 0 && !filtersActive && scope === "all";
+  function revealRow(id: string) {
+    const row = document.querySelector<HTMLElement>(`[data-work-item="${id}"]`);
+    if (!row) return;
+    const group = row.closest("details");
+    if (group) group.open = true;
+    row.querySelector<HTMLElement>("h3 a")?.focus({preventScroll:true});
+    row.scrollIntoView({behavior:prefersReducedMotion() ? "instant" : "smooth", block:"center"});
+  }
+  const locate = (id: string) => {
+    select(id);
+    setHorizon(false);
+    toggleMap(true);
+    window.requestAnimationFrame(() => {
+      const node = document.querySelector<HTMLElement>(`#work-map [data-node="${id}"]`);
+      node?.focus({ preventScroll:true });
+      node?.scrollIntoView({behavior:prefersReducedMotion() ? "instant" : "smooth", block:"center"});
+    });
+  };
+  const selected = work?.items.find(task => workItemId(task) === selectedId)
+    ?? work?.items.find(task => task.subTaskId == null && materializedTitle && task.title.trim().toLowerCase() === materializedTitle.trim().toLowerCase())
+    ?? work?.items[0];
 
   return (
-    <main className="page public-page dashboard-page">
-      <div className="nx-command-shell">
+    <main className="page dashboard-page">
+      <div className="work-desk">
         {successMessage && <p className="success-message" role="status">{successMessage}</p>}
-
-        {/* Spatial Command Deck: Liquid-Glass Briefing + Live Default 3D Core */}
-        <section className="nx-command-deck" aria-label={ui("nexus.commandCenter")}>
-          <div className="nx-briefing-panel">
-            <header className="nx-briefing-header">
-              <div>
-                <span className="desk-date">{todayLabel} · {ui("nexus.commandCenter")}</span>
-                <h1 id="dashboard-work-heading">{ui("dashboard.myWork")}</h1>
-                <p>{ui("dashboard.summary")}</p>
-              </div>
-              <div className="nx-briefing-tools">
-                <button
-                  type="button"
-                  className="secondary-button"
-                  aria-expanded={showGuide}
-                  onClick={() => setGuideOpen((prev) => !prev)}
-                >
-                  {ui("desk.guideToggle")}
-                </button>
-                <button
-                  type="button"
-                  className="secondary-button desk-refresh-btn"
-                  disabled={summaryRefreshing || workLoading}
-                  aria-label={ui("dashboard.refresh")}
-                  title={ui("dashboard.refresh")}
-                  onClick={() => { void loadSummary(); void loadWork(); }}
-                >
-                  <span aria-hidden="true" className={summaryRefreshing ? "is-spinning" : ""}>↻</span>
-                </button>
-              </div>
-            </header>
-
-            {/* Glowing Attention Signal Chips */}
-            <div className="desk-ribbon" aria-label={ui("dashboard.pulse")}>
-              {summaryLoading && !summary ? (
-                <LoadingSpinner text={ui("dashboard.summaryLoading")} />
-              ) : summaryFailure && !summary ? (
-                <div className="desk-ribbon__error" role="alert">
-                  <span>{summaryFailure}</span>
-                  <button type="button" className="secondary-button" onClick={() => void loadSummary(true)}>
-                    {ui("common.retry")}
-                  </button>
-                </div>
-              ) : summary ? (
-                <div className="desk-signals">
-                  {summaryFailure && (
-                    <button type="button" className="desk-signal desk-signal--danger" onClick={() => void loadSummary()}>
-                      {summaryFailure} · {ui("common.retry")}
-                    </button>
-                  )}
-                  <Link className={`desk-signal${summary.assignedToMeCount > 0 ? " desk-signal--active" : ""}`} to="/dashboard?scope=assigned">
-                    <strong>{summary.assignedToMeCount}</strong>
-                    <span>{ui("dashboard.assigned")}</span>
-                  </Link>
-                  <Link className={`desk-signal${summary.awaitingMyReviewCount > 0 ? " desk-signal--review" : ""}`} to="/dashboard?scope=owned&status=InReview&sort=reviewAge">
-                    <strong>{summary.awaitingMyReviewCount}</strong>
-                    <span>{ui("dashboard.awaitingMine")}</span>
-                  </Link>
-                  <Link className={`desk-signal${summary.overdueCount > 0 ? " desk-signal--danger" : ""}`} to="/dashboard?due=overdue">
-                    <strong>{summary.overdueCount}</strong>
-                    <span>{ui("dashboard.overdue")}</span>
-                  </Link>
-                  <Link className={`desk-signal${summary.pendingTaskInvitationsCount > 0 ? " desk-signal--active" : ""}`} to="/tasks/invitations">
-                    <strong>{summary.pendingTaskInvitationsCount}</strong>
-                    <span>{ui("inbox.invites")}</span>
-                  </Link>
-                  <Link className={`desk-signal${summary.pendingWorkspaceInvitationsCount > 0 ? " desk-signal--active" : ""}`} to="/workspaces">
-                    <strong>{summary.pendingWorkspaceInvitationsCount}</strong>
-                    <span>{ui("inbox.workspaceInvites")}</span>
-                  </Link>
-                </div>
-              ) : null}
-            </div>
-
-            {/* Quick-Capture Strip */}
-            <form className="desk-capture" onSubmit={handleQuickCapture}>
-              <input
-                type="text"
-                value={quickTitle}
-                onChange={(event) => setQuickTitle(event.target.value)}
-                placeholder={ui("desk.quickCapturePlaceholder")}
-                aria-label={ui("desk.quickCapturePlaceholder")}
-              />
-              <button type="submit" className="primary-button">
-                {ui("desk.quickCaptureAction")}
-              </button>
-            </form>
-
-            {showGuide && (
-              <div className="desk-guide" aria-label={ui("desk.guideToggle")}>
-                <div className="desk-guide__step">
-                  <strong>{ui("desk.guideStep1Title")}</strong>
-                  <p>{ui("desk.guideStep1Body")}</p>
-                </div>
-                <div className="desk-guide__step">
-                  <strong>{ui("desk.guideStep2Title")}</strong>
-                  <p>{ui("desk.guideStep2Body")}</p>
-                </div>
-                <div className="desk-guide__step">
-                  <strong>{ui("desk.guideStep3Title")}</strong>
-                  <p>{ui("desk.guideStep3Body")}</p>
-                </div>
-              </div>
-            )}
+        <header className="desk-head">
+          <div className="desk-title">
+            <h1 id="dashboard-work-heading">{ui("dashboard.myWork")}</h1>
+            <span><CalendarDays size={15}/>{todayLabel}</span>
           </div>
+          <div className="desk-actions">
+            <button type="button" className="desk-day" aria-pressed={horizon && showMap}
+              title={ui("horizon.plan")} aria-label={ui("horizon.plan")} onClick={()=>{
+                setHorizon(!horizon || !showMap);
+                toggleMap(true);
+              }}>
+              <Mountain size={16}/><span>{ui("horizon.plan")}</span>
+            </button>
+            <button type="button" aria-label={ui("desk.guideToggle")} title={ui("desk.guideToggle")}
+              aria-expanded={guideOpen} onClick={() => setGuideOpen(!guideOpen)}><CircleHelp size={18}/></button>
+            <button type="button" disabled={summaryRefreshing || workLoading} aria-label={ui("dashboard.refresh")}
+              title={ui("dashboard.refresh")} onClick={() => {void loadSummary(); void loadWork();}}>
+              <RefreshCw size={17} className={summaryRefreshing ? "is-spinning" : ""}/>
+            </button>
+            <div className="desk-create">
+              <Link to="/tasks/create-task"><Plus size={18}/>{ui("nav.quickCreate")}</Link>
+              <button type="button" aria-label={ui("atlas.quick")} title={ui("atlas.quick")}
+                aria-expanded={capture} onClick={() => setCapture(!capture)}><ChevronDown size={16}/></button>
+            </div>
+          </div>
+          <div className="desk-signals" aria-label={ui("dashboard.pulse")}>
+            {summaryLoading && !summary && <span>{ui("dashboard.summaryLoading")}</span>}
+            {summaryFailure && <button type="button" onClick={() => void loadSummary(true)}>{summaryFailure} · {ui("common.retry")}</button>}
+            {summary && <>
+              <Link to="/dashboard?scope=assigned"><UserRound size={15}/><b>{summary.assignedToMeCount}</b>{ui("dashboard.assigned")}</Link>
+              <Link to="/dashboard?scope=owned&status=InReview&sort=reviewAge"><ClipboardCheck size={15}/><b>{summary.awaitingMyReviewCount}</b>{ui("dashboard.awaitingMine")}</Link>
+              <Link to="/dashboard?due=overdue"><ClockAlert size={15}/><b>{summary.overdueCount}</b>{ui("dashboard.overdue")}</Link>
+              {summary.pendingTaskInvitationsCount > 0 && <Link to="/tasks/invitations"><Mail size={15}/><b>{summary.pendingTaskInvitationsCount}</b>{ui("inbox.invites")}</Link>}
+              {summary.pendingWorkspaceInvitationsCount > 0 && <Link to="/workspaces"><Users size={15}/><b>{summary.pendingWorkspaceInvitationsCount}</b>{ui("inbox.workspaceInvites")}</Link>}
+            </>}
+          </div>
+        </header>
+        {(capture || newUser) && <form className="desk-capture" onSubmit={handleQuickCapture}>
+          <Plus size={18}/><input autoFocus={capture} value={quickTitle} onChange={e => setQuickTitle(e.target.value)}
+            aria-label={ui("desk.quickCapturePlaceholder")} placeholder={ui("atlas.quickHint")}
+            onKeyDown={e => { if (e.key === "Escape") setCapture(false); }}/>
+          {quickIssue && <small role="alert" className="validation-count-issue">
+            {validationText(quickIssue, {max:validationContract.fields.taskTitle.max})}
+          </small>}
+          <button className="primary-button" type="submit" aria-label={ui("common.createTask")}><ArrowRight size={17}/></button>
+        </form>}
+        {guideOpen && <section className="desk-guide" aria-label={ui("desk.guideToggle")}>
+          {([1,2,3] as const).map(i => <div key={i}>
+            <strong>{ui(`desk.guideStep${i}Title`)}</strong><p>{ui(`desk.guideStep${i}Body`)}</p>
+          </div>)}
+          <p>{ui("atlas.hint")} {ui("atlas.timerHelp")}</p>
+        </section>}
+        {showMap && <NexusTaskUniverse
+          tasks={work?.items ?? []}
+          horizonKey={JSON.stringify([scope,search,status,priority,due,sort])}
+          allWork={planning ? allWork : undefined}
+          horizon={horizon}
+          onHorizon={setHorizon}
+          selectedId={horizon && selectedId ? selectedId : selected ? workItemId(selected) : ""}
+          onHorizonLocate={(id,page)=>{
+            select(id);
+            if(page===work?.page){revealRow(id);return;}
+            revealAfterLoad.current={id,page};
+            updateQuery({page});
+          }}
+          onLocate={revealRow}
+          onSelect={select}
+          onHide={() => toggleMap(false)}
+          page={work && work.totalPages > 1 ? work.page : undefined}
+          materializedTitle={materializedTitle}
+          activeStatus={status}
+          activePriority={priority}
+          onPriorityFilter={priority => updateQuery({priority, page:1})}
+          onStatusFilter={status => updateQuery({status, page:1})}
+        />}
 
-          {/* Primary Living 3D Task Universe */}
-          <NexusTaskUniverse
-            tasks={work?.items ?? []}
-            materializedTitle={materializedTitle}
-            activeStatus={status}
-            onStatusFilter={(nextStatus) => updateQuery({ status: nextStatus, page: 1 })}
-          />
-        </section>
-
-        {/* Streamlined Spatial Toolbar */}
         <section className="desk-toolbar" aria-labelledby="dashboard-work-heading">
           <div className="desk-toolbar__row">
             <div className="dashboard-scope-tabs" role="group" aria-label={ui("dashboard.scope")}>
@@ -477,41 +469,53 @@ export default function DashboardPage() {
                   onClick={() => updateQuery({ scope: item.value, page: 1 })}
                 >
                   {ui(item.label)}
+                  {scope === item.value && work && <b>{work.totalCount}</b>}
                 </button>
               ))}
             </div>
 
             <form className="desk-search" onSubmit={submitSearch}>
+              <div className="desk-search-box">
+              <button type="submit" aria-label={ui("common.search")}><Search size={16}/></button>
               <input
                 key={search}
                 id="dashboard-search"
                 name="search"
                 type="search"
                 defaultValue={search}
-                placeholder={ui("dashboard.queryHint")}
+                placeholder={ui("dashboard.search")}
+                title={ui("dashboard.queryHint")}
                 aria-label={ui("dashboard.search")}
                 onChange={() => setSearchIssue(undefined)}
                 aria-invalid={!!searchIssue}
                 aria-describedby={searchIssue ? "dashboard-search-validation" : undefined}
               />
-              <button type="submit" className="secondary-button">{ui("common.search")}</button>
+              {!search && <kbd>/</kbd>}
               {search && (
                 <button
                   type="button"
-                  className="dashboard-text-button"
+                  aria-label={ui("dashboard.clear")}
                   onClick={() => { setSearchIssue(undefined); updateQuery({ search: "", page: 1 }); }}
                 >
-                  {ui("dashboard.clear")}
+                  <X size={14}/>
                 </button>
               )}
+              </div>
+              <WorkViews query={query} apply={updateQuery} />
               <button
                 type="button"
-                className="secondary-button desk-filters-toggle"
+                className="desk-filters-toggle"
+                aria-label={ui("desk.filtersToggle")}
                 aria-expanded={filtersOpen}
                 onClick={() => setFiltersOpen((prev) => !prev)}
               >
-                {ui("desk.filtersToggle")}{secondaryFiltersCount > 0 ? ` (${secondaryFiltersCount})` : ""}
+                <SlidersHorizontal size={15}/><span>{ui("desk.filtersToggle")}</span>{secondaryFiltersCount > 0 ? ` (${secondaryFiltersCount})` : ""}
               </button>
+              <div className="desk-views">
+                <button type="button" title={ui("atlas.list")} aria-label={ui("atlas.list")} aria-pressed={!board} onClick={() => setBoard(false)}><List size={17}/></button>
+                <button type="button" title={ui("atlas.board")} aria-label={ui("atlas.board")} aria-pressed={board} onClick={() => setBoard(true)}><Columns3 size={16}/></button>
+              </div>
+              {!showMap && <button type="button" className="desk-filters-toggle" title={ui("nexus.show3DSpace")} aria-label={ui("nexus.show3DSpace")} onClick={() => toggleMap(true)}><Orbit size={17}/></button>}
             </form>
           </div>
 
@@ -521,6 +525,16 @@ export default function DashboardPage() {
             </small>
           )}
 
+          {!filtersOpen && secondaryFiltersCount>0 && <div className="desk-active-filters" role="group" aria-label={ui("desk.filtersToggle")}>
+            {status && <button type="button" onClick={()=>updateQuery({status:"",page:1})}>
+              {ui(`work.status${status}`)}<X size={12}/></button>}
+            {priority && <button type="button" onClick={()=>updateQuery({priority:"",page:1})}>
+              {ui(`priority.${priority}`)}<X size={12}/></button>}
+            {due!=="all" && <button type="button" onClick={()=>updateQuery({due:"all",page:1})}>
+              {ui(dueFilters.find(option=>option.value===due)!.label)}<X size={12}/></button>}
+            {sort!=="due" && <button type="button" onClick={()=>updateQuery({sort:"due",page:1})}>
+              {ui(sorts.find(option=>option.value===sort)!.label)}<X size={12}/></button>}
+          </div>}
           <div className="dashboard-filter-grid" hidden={!filtersOpen}>
             <label>
               {ui("common.status")}
@@ -560,11 +574,11 @@ export default function DashboardPage() {
                 {sorts.map((item) => <option key={item.value} value={item.value}>{ui(item.label)}</option>)}
               </select>
             </label>
-            {filtersActive && (
+            {(filtersActive || sort !== "due") && (
               <button
                 type="button"
                 className="dashboard-clear-filters"
-                onClick={() => updateQuery({ search: "", status: "", priority: "", due: "all", page: 1 })}
+                onClick={() => updateQuery({ search: "", status: "", priority: "", due: "all", sort: "due", page: 1 })}
               >
                 {ui("dashboard.clearFilters")}
               </button>
@@ -572,8 +586,7 @@ export default function DashboardPage() {
           </div>
         </section>
 
-        {/* Results Meta Bar */}
-        <div className="dashboard-work__results" aria-live="polite">
+        <div className="dashboard-work__results" aria-live="polite" hidden={!workLoading && (work?.totalPages ?? 0) < 2}>
           <span>
             {work
               ? work.totalCount === 0
@@ -607,47 +620,27 @@ export default function DashboardPage() {
           </div>
         )}
 
-        {/* Holographic Task List */}
         {work && work.items.length > 0 && (
-          <div className="desk-sections" aria-busy={workLoading}>
-            <DashboardTaskSection
-              title={ui("dashboard.attention")}
-              description={ui("dashboard.attentionHint")}
-              tasks={groupedWork.attention}
-              kind="attention"
-            />
-            <DashboardTaskSection
-              title={ui("dashboard.active")}
-              description={ui("dashboard.activeHint")}
-              tasks={groupedWork.active}
-            />
-            <DashboardTaskSection
-              title={ui("dashboard.others")}
-              description={ui("dashboard.othersHint")}
-              tasks={groupedWork.awaiting}
-            />
-            {groupedWork.recent.length > 0 && (
-              <details className="dashboard-recent">
-                <summary>
-                  {ui("dashboard.recent")} <span>{groupedWork.recent.length}</span>
-                </summary>
-                <div className="desk-task-list">
-                  {groupedWork.recent.map((task) => (
-                    <DashboardWorkItem
-                      key={`${task.taskId}:${task.subTaskId ?? "task"}:${task.latestSubmissionId ?? ""}`}
-                      task={task}
-                    />
+          <div className={board ? "desk-board" : "desk-list"} aria-busy={workLoading}>
+            {sections.filter(({items}) => items.length).map(({id,title,hint,items}) =>
+              <details key={id} className="desk-group" data-kind={id}
+                open={id !== "recent" || sections.every(s => s.id === "recent" || !s.items.length) || selected?.status === "Completed" || selected?.status === "Cancelled"}>
+                <summary title={hint}><ChevronDown size={15}/><h2>{title}</h2><b>{items.length}</b></summary>
+                <div className="desk-items">
+                  {items.map(task => (
+                    <DashboardWorkItem key={workItemId(task)}
+                      task={task} selected={showMap && task === selected && (!horizon || !selectedId || workItemId(task)===selectedId)} locate={locate}
+                      related={showMap && selected?.taskId === task.taskId && task !== selected} />
                   ))}
                 </div>
-              </details>
-            )}
+              </details>)}
           </div>
         )}
 
         {work && !workLoading && work.items.length === 0 && (
           <section className="dashboard-work-empty">
             <h3>
-              {search
+              {newUser ? ui("atlas.empty") : search
                 ? ui("dashboard.noSearchMatch")
                 : scope === "assigned" && !filtersActive
                   ? ui("dashboard.noAssignedWork")
@@ -659,7 +652,7 @@ export default function DashboardPage() {
                 <button
                   type="button"
                   className="secondary-button"
-                  onClick={() => updateQuery({ search: "", status: "", priority: "", due: "all", page: 1 })}
+                  onClick={() => updateQuery({ search: "", status: "", priority: "", due: "all", sort: "due", page: 1 })}
                 >
                   {ui("dashboard.clearFilters")}
                 </button>
