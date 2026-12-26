@@ -61,6 +61,7 @@ export type SubTaskSubmission = {
     id: number;
     reviewerUserId: number;
     reviewerUserName: string | null;
+    isSelfReview?: boolean;
     decision: SubTaskDecision;
     feedback: string | null;
     createdAt: string;

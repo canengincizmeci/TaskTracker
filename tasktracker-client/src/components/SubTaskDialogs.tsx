@@ -33,14 +33,15 @@ function Actions({ state, label, allowed = true, danger = false }: {
   </>;
 }
 
-export function SubTaskFieldsDialog({ item, state, onSave, assignment }: {
+export function SubTaskFieldsDialog({ item, state, onSave, assignment, seed }: {
+  seed?: SubTaskFields;
   item?: SubTask; state: SubTaskDialogState; onSave: (fields: SubTaskFields, assigneeUserId?: number | number[]) => void;
   assignment?: { task: Task; revision: string };
 }) {
   const ui = useUiText();
   const [fields, setFields] = useState<SubTaskFields>(() => ({
-    title: item?.title ?? "", description: item?.description ?? "",
-    priority: item?.priority ?? "Medium", dueDate: item?.dueDate ?? null,
+    title: item?.title ?? seed?.title ?? "", description: item?.description ?? seed?.description ?? "",
+    priority: item?.priority ?? seed?.priority ?? "Medium", dueDate: item?.dueDate ?? seed?.dueDate ?? null,
   }));
   const set = <K extends keyof SubTaskFields>(key: K, value: SubTaskFields[K]) =>
     setFields(current => ({ ...current, [key]: value }));

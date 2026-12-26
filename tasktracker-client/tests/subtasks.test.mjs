@@ -613,6 +613,64 @@ const emptyDashboard = {
   "/work-dashboard/tasks": { page: 1, pageSize: 20, totalCount: 0, totalPages: 1, items: [] },
 };
 
+test("the fallback map, list, connections and board keep the selected child review in sync", async t => {
+  const child = {
+    taskId, subTaskId: id, assigneeUserId: 21, assigneeUserName: "Editor", parentTitle: "Parent task",
+    title: "Check citations", priority: "High", status: "InReview", nextAction: "Review", latestSubmissionId: 92,
+  };
+  const items = [{...initialParent, taskId, subTaskId: null, nextAction: "View"}, child];
+  const requests = mockApi({ extra: {
+    ...emptyDashboard,
+    "/work-dashboard/tasks": {...emptyDashboard["/work-dashboard/tasks"], items, totalCount: items.length},
+  }});
+  // Let React commit the change before running the map's focus callback.
+  let nextFrame;
+  dom.window.requestAnimationFrame = callback => { nextFrame = callback; return 1; };
+  dom.window.HTMLElement.prototype.scrollIntoView = () => {};
+  t.after(() => {
+    delete dom.window.requestAnimationFrame;
+    delete dom.window.HTMLElement.prototype.scrollIntoView;
+  });
+  await render(h(DashboardPage), "/dashboard");
+  await until(() => assert.equal(document.querySelectorAll(".map-fallback ~ [data-node]").length,items.length));
+  const assertSelected = expected => {
+    assert.equal(document.querySelector("#map-open").getAttribute("href"), expected);
+    assert.equal(document.querySelector('[data-work-item][data-selected="true"] h3 a').getAttribute("href"), expected);
+    assert.equal(document.activeElement.dataset.node, document.querySelector('[data-node][aria-pressed="true"]').dataset.node);
+  };
+  const review = route + "?subtask=" + id + "&submission=92";
+  await act(async () => document.querySelector(".map-modes button").dispatchEvent(
+    new dom.window.KeyboardEvent("keydown", {key: "ArrowRight", bubbles: true})));
+  nextFrame();
+  assertSelected(review);
+  await click(button("Connections"));
+  assert.equal(document.querySelector(".map-card").getAttribute("aria-pressed"), "true");
+  await click(document.querySelector(".desk-views button:last-child"));
+  await click(document.querySelector(`[data-work-item="${taskId}:task"] .work-locate`));
+  nextFrame();
+  assertSelected(route);
+  await click(document.querySelector(`[data-work-item="${taskId}:${id}:21"] .work-locate`));
+  nextFrame();
+  assertSelected(review);
+  assert.equal(reads(requests, "/work-dashboard/tasks").length, 1);
+  assert.deepEqual(writes(requests), []);
+});
+
+test("keyboard browsing previews children without opening their inspector or issuing writes", async () => {
+  const requests = mockApi({children: [item(), item({id:id+1, title:"Second child"})]});
+  await workspace();
+  await until(() => assert.ok(document.querySelector(".st-list [data-subtask]")));
+  const first = document.querySelector(".st-list [data-subtask]");
+  first.focus();
+  await act(async () => first.dispatchEvent(new dom.window.KeyboardEvent("keydown", {bubbles:true, key:"ArrowUp"})));
+  assert.equal(document.activeElement.textContent, "Second child");
+  assert.equal(detail(), null);
+  assert.equal(reads(requests, collection+"/"+(id+1)).length, 0);
+  await click(document.activeElement);
+  await until(() => assert.match(detail().textContent, /Second child/));
+  assert.deepEqual(writes(requests), []);
+});
+
 test("the dashboard accepts an authenticated User role in an array without redirecting", async () => {
   const requests = mockApi({ extra: emptyDashboard });
   const visits = await openAuthenticatedRoute("/dashboard?scope=owned", ["Admin", "User"]);
@@ -683,6 +741,56 @@ test("review feedback stays isolated per revision and selection without refetchi
   await fill(field("Subtask review feedback"), "Other feedback");
   await click(button("Check citations"));
   await until(() => assert.equal(field("Subtask review feedback")?.value, "Keep the original source reference"));
+});
+
+test("Launch check preserves separate review targets and invalidates a changed or revoked assignment", async () => {
+  const participants = [4,5].map(userId => ({ userId, userName: "Same name", assignmentId: userId + 7,
+    status: "InReview", latestSubmissionId: 200 + userId, needsRevision: false }));
+  const children = [item({ participants, status: "InReview", capabilities: { canReview: true } })];
+  const requests = mockApi({ children });
+  await workspace();
+  const get = selector => document.querySelector(selector);
+  await until(() => assert.ok(get(".tw-launch")));
+  await click(get(".tw-launch"));
+  await until(() => assert.ok(get(".lc-static")));
+  assert.equal(get(".lc-duty a").getAttribute("href"), route + "?subtask=27&submission=204");
+  await click(get(".lc-duty button"));
+  assert.equal(get(".lc-core strong").textContent, "1");
+  await click(get('.lc-duty button[aria-pressed="false"]'));
+  assert.ok(get(".lc-core strong svg"));
+  children[0] = item({ version: 4, participants: [{ ...participants[0], latestSubmissionId: 209 }],
+    status: "InReview", capabilities: { canReview: false } });
+  await act(async () => hubs[0].handlers.get("TaskChanged")(taskId));
+  await until(() => assert.equal(get(".lc-core strong").textContent, "1"));
+  assert.equal(get(".lc-duty a"), null);
+  assert.equal(get(".lc-duty button").getAttribute("aria-pressed"), "false");
+  await act(async () => hubs[0].handlers.get("TaskAccessRevoked")());
+  assert.equal(dialog(), null);
+  assert.doesNotMatch(text(), /Same name/);
+  assert.deepEqual(writes(requests), []);
+});
+
+test("Flight recorder stays pinned across live activity, then releases a displaced anchor", async () => {
+  const event = i => ({ id: i, actorUserId: 3, actorUserName: "Member", activityType: "TaskDetailsUpdated",
+    createdAt: new Date(Date.UTC(2026,10,2,0,i)).toISOString() });
+  const events = Array.from({length: 99}, (_,i) => event(i+1));
+  const requests = mockApi({extra: { ["/TaskWorkspace/" + taskId + "/activity"]: events }});
+  await workspace({},route + "?view=activity");
+  const get = selector => document.querySelector(selector);
+  await until(() => assert.equal(get(".fr-count")?.textContent, "99 / 99"));
+  await fill(get(".fr-seek"), "0");
+  await click(get(".fr-anchor"));
+  await fill(get(".fr-seek"), "5");
+  assert.equal(get(".fr-stats b").textContent, "5m");
+  const arrive = i => act(async () => hubs[0].handlers.get("TaskActivityCreated")(event(i)));
+  await arrive(100);
+  assert.equal(get(".fr-count").textContent, "6 / 100");
+  assert.equal(get(".fr-stats b").textContent, "5m");
+  await arrive(101);
+  assert.equal(get(".fr-count").textContent, "5 / 100");
+  assert.equal(get(".fr-range"), null);
+  assert.equal(get(".fr-anchor").getAttribute("aria-pressed"), "false");
+  assert.deepEqual(writes(requests), []);
 });
 
 test("a missing or temporarily unavailable subtask list preserves parent access until revocation is confirmed", async () => {
@@ -915,4 +1023,59 @@ test("request changes with a SignalR echo and duplicate TaskChanged events avoid
   assert.equal(siblingRequests[0].signal?.aborted, true, "Switching away aborts in-flight detail requests for the previous subtask");
   releaseSlowDetail();
   await until(() => assert.equal(detail()?.querySelector("h3").textContent, "Check citations"));
+});
+
+test("owner self-submission and self-review clearly distinguish self-reviewed revisions from peer reviews", async () => {
+  const selfSubmission = {
+    id: 210,
+    revisionNumber: 1,
+    submittedByUserId: 1,
+    submittedByUserName: "Owner",
+    createdAt: "2026-11-19T10:00:00Z",
+    content: "Owner draft",
+    review: null,
+  };
+  const children = [
+    item({
+      assigneeUserId: 1,
+      assigneeUserName: "Owner",
+      status: "InReview",
+      currentSubmissionId: selfSubmission.id,
+      capabilities: { canReview: true },
+    }),
+  ];
+  const history = [selfSubmission];
+  mockApi({
+    children,
+    revisions: { [id]: history },
+    mutate: ({ body }) => {
+      history[0] = {
+        ...selfSubmission,
+        review: {
+          id: 99,
+          reviewerUserId: 1,
+          reviewerUserName: "Owner",
+          isSelfReview: true,
+          decision: body.decision,
+          feedback: body.feedback,
+          createdAt: "2026-11-19T11:00:00Z",
+        },
+      };
+      children[0] = {
+        ...children[0],
+        version: children[0].version + 1,
+        currentSubmissionId: null,
+        status: "Completed",
+        capabilities: { canReopen: true },
+      };
+    },
+  });
+  await workspace({}, route + "?subtask=" + id);
+  await until(() => assert.match(detail().textContent, /You are reviewing your own submission\./));
+
+  await click(button("Approve subtask"));
+  await until(() => assert.match(dialog().textContent, /Self-approve this subtask submission\?/));
+  await click(button("Confirm approval", dialog()));
+  await until(() => assert.match(detail().textContent, /Self-approved/));
+  assert.match(detail().textContent, /Self-reviewed/);
 });
