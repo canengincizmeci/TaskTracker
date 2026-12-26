@@ -7,6 +7,7 @@ import { useTaskAttachments } from "../hooks/useTaskAttachments";
 import { useTaskConversation } from "../hooks/useTaskConversation";
 import type { TaskSubmission } from "../types/taskSubmission";
 import { AttachmentChips, CollaborationIcon, FilePicker } from "./TaskFileControls";
+import FileAtlas, {type SourceLinks} from "./FileAtlas";
 
 export function TaskReferenceFiles({ onOpenFiles }: { onOpenFiles: () => void }) {
   const ui = useUiText();
@@ -25,8 +26,8 @@ export function TaskReferenceFiles({ onOpenFiles }: { onOpenFiles: () => void })
   </section>;
 }
 
-export default function TaskFiles({ revisions = [], canDeliver, onOpenWork }: {
-  revisions?: Pick<TaskSubmission, "id" | "revisionNumber">[]; canDeliver: boolean; onOpenWork: () => void;
+export default function TaskFiles({ active = true, revisions = [], canDeliver, onOpenWork, openMessage, openRevision }: SourceLinks & {
+  active?: boolean; revisions?: Pick<TaskSubmission, "id" | "revisionNumber">[]; canDeliver: boolean; onOpenWork: () => void;
 }) {
   const ui = useUiText();
   const { taskId } = useTaskConversation();
@@ -58,6 +59,7 @@ export default function TaskFiles({ revisions = [], canDeliver, onOpenWork }: {
       <button className="tc-icon-button" type="button" title={ui("files.refresh")} aria-label={ui("files.refresh")} disabled={loading}
         onClick={() => void refresh().catch(() => undefined)}><CollaborationIcon name="refresh" /></button>
     </div>
+    {active && !error && files.length>0 && <FileAtlas files={files} revisions={revisions} openMessage={openMessage} openRevision={openRevision}/>}
     <p className="tc-muted">{ui("files.referenceHint")}{" "}
       {canDeliver ? <button type="button" className="tc-link" onClick={onOpenWork}>{ui("files.openWork")}</button>
         : ui("files.deliveryFromWork")}</p>
