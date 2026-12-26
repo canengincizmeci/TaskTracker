@@ -3,13 +3,12 @@ import { readFileSync } from "node:fs";
 import { after, afterEach, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { act, createElement as h } from "react";
-import { createRoot } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import { MemoryRouter } from "react-router-dom";
 import { createServer } from "vite";
 
 const globals = new Map();
-let vite, client, dom, AuthContext, LocaleProvider, AppShell, root;
+let vite, client, dom, AuthContext, LocaleProvider, AppShell, root, createRoot;
 
 function setGlobal(name, value) {
   if (!globals.has(name)) {
@@ -42,6 +41,10 @@ before(async () => {
   setGlobal("CustomEvent", dom.window.CustomEvent);
   setGlobal("KeyboardEvent", dom.window.KeyboardEvent);
   setGlobal("PointerEvent", dom.window.MouseEvent);
+  setGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  // React probes input event support at import time. Install the DOM first
+  // so focusing the catch-up and command controls uses native input events.
+  ({ createRoot } = await import("react-dom/client"));
 
   vite = await createServer({
     root: fileURLToPath(new URL("..", import.meta.url)),
