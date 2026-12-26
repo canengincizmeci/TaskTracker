@@ -33,7 +33,7 @@ export function resolveInitialTheme(): ThemeMode {
       return attr;
     }
   }
-  return getStoredTheme() ?? getSystemTheme();
+  return getStoredTheme() ?? "dark";
 }
 
 export function applyTheme(theme: ThemeMode, persist = true): void {

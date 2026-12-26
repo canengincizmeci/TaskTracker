@@ -2,38 +2,38 @@
 :root[data-theme="light"] {
   color-scheme: light;
 
-  --font-display: "Space Grotesk", "Inter", -apple-system, BlinkMacSystemFont, sans-serif;
-  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  --font-display: "Manrope Variable", "Segoe UI", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-sans: "Manrope Variable", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
   --font-serif: var(--font-display);
-  --font-mono: "JetBrains Mono", "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+  --font-mono: "JetBrains Mono Variable", "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
 
-  /* Crystalline VisionOS Aero Glass (Light) */
-  --color-page: #eef3f9;
-  --color-page-subtle: #e4ebf4;
+  /* Porcelain (Light) */
+  --color-page: #f6f7f9;
+  --color-page-subtle: #eaeef2;
   --color-surface: rgba(255, 255, 255, 0.78);
   --color-surface-elevated: rgba(255, 255, 255, 0.92);
-  --color-surface-muted: rgba(235, 242, 250, 0.72);
+  --color-surface-muted: rgba(239, 242, 245, 0.72);
   --color-surface-strong: rgba(220, 230, 244, 0.85);
   --color-surface-hover: rgba(255, 255, 255, 0.94);
   --color-input: rgba(255, 255, 255, 0.88);
   --color-backdrop: rgba(15, 23, 42, 0.42);
 
-  /* Liquid Glass & Spatial Material Tokens */
+  /* Layered surfaces */
   --glass-bg: rgba(255, 255, 255, 0.74);
   --glass-bg-strong: rgba(255, 255, 255, 0.9);
   --glass-border: rgba(15, 23, 42, 0.11);
   --glass-highlight: rgba(255, 255, 255, 0.95);
   --glass-blur: blur(20px) saturate(160%);
-  --glow-primary: 0 0 24px rgba(2, 132, 199, 0.22);
+  --glow-primary: 0 0 24px rgba(83, 137, 24, 0.22);
   --glow-accent: 0 0 24px rgba(13, 148, 136, 0.18);
 
-  /* Holographic Surface Bridges */
+  /* Page details */
   --color-paper: var(--glass-bg);
   --color-paper-ruled: rgba(15, 23, 42, 0.08);
   --color-paper-edge: rgba(15, 23, 42, 0.12);
-  --color-bookmark: #0284c7;
-  --color-bookmark-soft: rgba(2, 132, 199, 0.12);
-  --color-bookmark-border: rgba(2, 132, 199, 0.34);
+  --color-bookmark: #37651b;
+  --color-bookmark-soft: rgba(83, 137, 24, 0.12);
+  --color-bookmark-border: rgba(83, 137, 24, 0.34);
 
   /* Ink & Typography */
   --color-text: #0f172a;
@@ -46,14 +46,14 @@
   --color-border: rgba(15, 23, 42, 0.12);
   --color-border-strong: rgba(15, 23, 42, 0.2);
 
-  /* Primary Accent — Cerulean & Prismatic Cyan */
-  --color-primary: #0284c7;
-  --color-primary-hover: #0369a1;
-  --color-primary-text: #0369a1;
+  /* Primary Accent */
+  --color-primary: #37651b;
+  --color-primary-hover: #335712;
+  --color-primary-text: #335712;
   --color-primary-contrast: #ffffff;
-  --color-primary-soft: rgba(2, 132, 199, 0.12);
-  --color-primary-border: rgba(2, 132, 199, 0.34);
-  --color-focus: #0284c7;
+  --color-primary-soft: rgba(83, 137, 24, 0.12);
+  --color-primary-border: rgba(83, 137, 24, 0.34);
+  --color-focus: #37651b;
 
   /* Semantic Status & Priority Tokens */
   --color-success: #047857;
@@ -72,9 +72,9 @@
   --color-review-soft: rgba(109, 40, 217, 0.11);
   --color-review-border: rgba(109, 40, 217, 0.3);
 
-  --color-info: #0284c7;
-  --color-info-soft: rgba(2, 132, 199, 0.11);
-  --color-info-border: rgba(2, 132, 199, 0.3);
+  --color-info: #046487;
+  --color-info-soft: rgba(83, 137, 24, 0.11);
+  --color-info-border: rgba(83, 137, 24, 0.3);
 
   /* Elevation & Shadows */
   --shadow-xs: 0 1px 2px rgba(15, 23, 42, 0.05);
@@ -82,7 +82,7 @@
   --shadow-md: 0 12px 32px rgba(15, 23, 42, 0.1), inset 0 1px 0 var(--glass-highlight);
   --shadow-lg: 0 24px 60px rgba(15, 23, 42, 0.14), inset 0 1px 0 var(--glass-highlight);
   --shadow-paper: var(--shadow-md);
-  --shadow-focus: 0 0 0 3px rgba(2, 132, 199, 0.24);
+  --shadow-focus: 0 0 0 3px rgba(83, 137, 24, 0.24);
 
   /* Typography Scale */
   --text-2xs: 0.6875rem;
@@ -189,53 +189,53 @@
 :root[data-theme="dark"] {
   color-scheme: dark;
 
-  /* Deep Space Obsidian & Bioluminescent Cyan (Dark) */
-  --color-page: #05070c;
-  --color-page-subtle: #090d16;
-  --color-surface: rgba(12, 18, 32, 0.72);
-  --color-surface-elevated: rgba(16, 24, 42, 0.88);
-  --color-surface-muted: rgba(15, 22, 38, 0.68);
-  --color-surface-strong: rgba(24, 34, 58, 0.85);
-  --color-surface-hover: rgba(22, 32, 54, 0.86);
-  --color-input: rgba(8, 12, 22, 0.85);
+  /* Midnight (Dark) */
+  --color-page: #080c15;
+  --color-page-subtle: #0b101b;
+  --color-surface: #111722;
+  --color-surface-elevated: #171f2d;
+  --color-surface-muted: #121925;
+  --color-surface-strong: #202938;
+  --color-surface-hover: #1a2230;
+  --color-input: #0d131e;
   --color-backdrop: rgba(3, 5, 10, 0.78);
 
-  /* Liquid Glass & Spatial Material Tokens */
-  --glass-bg: rgba(11, 16, 30, 0.68);
-  --glass-bg-strong: rgba(15, 22, 40, 0.88);
-  --glass-border: rgba(148, 197, 255, 0.16);
-  --glass-highlight: rgba(186, 230, 253, 0.12);
+  /* Layered surfaces */
+  --glass-bg: rgba(17, 23, 34, 0.88);
+  --glass-bg-strong: rgba(20, 27, 39, 0.97);
+  --glass-border: rgba(166, 184, 213, 0.16);
+  --glass-highlight: rgba(186, 206, 233, 0.05);
   --glass-blur: blur(22px) saturate(165%);
-  --glow-primary: 0 0 28px rgba(34, 211, 238, 0.28);
+  --glow-primary: 0 0 28px rgba(193, 251, 104, 0.12);
   --glow-accent: 0 0 28px rgba(167, 139, 250, 0.22);
 
-  /* Holographic Surface Bridges */
+  /* Page details */
   --color-paper: var(--glass-bg);
-  --color-paper-ruled: rgba(148, 197, 255, 0.11);
-  --color-paper-edge: rgba(148, 197, 255, 0.2);
-  --color-bookmark: #22d3ee;
-  --color-bookmark-soft: rgba(34, 211, 238, 0.14);
-  --color-bookmark-border: rgba(34, 211, 238, 0.36);
+  --color-paper-ruled: rgba(166, 184, 213, 0.11);
+  --color-paper-edge: rgba(166, 184, 213, 0.2);
+  --color-bookmark: #c1fb68;
+  --color-bookmark-soft: rgba(193, 251, 104, 0.09);
+  --color-bookmark-border: rgba(193, 251, 104, 0.36);
 
   /* Ink & Typography */
-  --color-text: #f1f5f9;
+  --color-text: #f3f5fa;
   --color-text-secondary: #cbd5e1;
-  --color-text-muted: #94a3b8;
-  --color-text-subtle: #64748b;
+  --color-text-muted: #a0acc1;
+  --color-text-subtle: #8896ae;
 
   /* Hairlines & Borders */
-  --color-border-subtle: rgba(148, 197, 255, 0.08);
-  --color-border: rgba(148, 197, 255, 0.16);
-  --color-border-strong: rgba(148, 197, 255, 0.26);
+  --color-border-subtle: rgba(166, 184, 213, 0.08);
+  --color-border: rgba(166, 184, 213, 0.16);
+  --color-border-strong: rgba(166, 184, 213, 0.26);
 
-  /* Primary Accent — Bioluminescent Cyan */
-  --color-primary: #0891b2;
-  --color-primary-hover: #06b6d4;
-  --color-primary-text: #22d3ee;
-  --color-primary-contrast: #ffffff;
-  --color-primary-soft: rgba(34, 211, 238, 0.14);
-  --color-primary-border: rgba(34, 211, 238, 0.36);
-  --color-focus: #22d3ee;
+  /* Primary Accent */
+  --color-primary: #c1fb68;
+  --color-primary-hover: #d4ff95;
+  --color-primary-text: #c1fb68;
+  --color-primary-contrast: #111d08;
+  --color-primary-soft: rgba(193, 251, 104, 0.09);
+  --color-primary-border: rgba(193, 251, 104, 0.36);
+  --color-focus: #c1fb68;
 
   /* Semantic Status & Priority Tokens */
   --color-success: #34d399;
@@ -246,15 +246,15 @@
   --color-warning-soft: rgba(251, 191, 36, 0.14);
   --color-warning-border: rgba(251, 191, 36, 0.34);
 
-  --color-danger: #fb7185;
+  --color-danger: #ff8189;
   --color-danger-soft: rgba(251, 113, 133, 0.14);
   --color-danger-border: rgba(251, 113, 133, 0.35);
 
-  --color-review: #a78bfa;
+  --color-review: #b8a5ff;
   --color-review-soft: rgba(167, 139, 250, 0.15);
   --color-review-border: rgba(167, 139, 250, 0.36);
 
-  --color-info: #38bdf8;
+  --color-info: #6ddaff;
   --color-info-soft: rgba(56, 189, 248, 0.15);
   --color-info-border: rgba(56, 189, 248, 0.34);
 
@@ -264,7 +264,7 @@
   --shadow-md: 0 14px 36px rgba(0, 0, 0, 0.56), inset 0 1px 0 var(--glass-highlight);
   --shadow-lg: 0 26px 68px rgba(0, 0, 0, 0.72), inset 0 1px 0 var(--glass-highlight);
   --shadow-paper: var(--shadow-md);
-  --shadow-focus: 0 0 0 3px rgba(34, 211, 238, 0.28);
+  --shadow-focus: 0 0 0 3px rgba(193, 251, 104, 0.12);
 }
 
 html {
