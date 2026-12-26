@@ -1,10 +1,17 @@
 import { Component, type ReactNode } from "react";
 
+let webGL2: boolean | undefined;
+
 export function detectWebGLSupport(): boolean {
-  if (typeof window === "undefined" || typeof document === "undefined") return false;
+  if (typeof window === "undefined" || typeof document === "undefined" || !window.WebGL2RenderingContext) return false;
+  if (webGL2 !== undefined) return webGL2;
   try {
-    const canvas = document.createElement("canvas");
-    return Boolean(canvas.getContext("webgl2") || canvas.getContext("webgl"));
+    // Three requires WebGL2. Release the probe instead of accumulating a
+    // context per component and potentially evicting another active canvas.
+    const gl = document.createElement("canvas").getContext("webgl2");
+    webGL2 = !!gl;
+    gl?.getExtension("WEBGL_lose_context")?.loseContext();
+    return webGL2;
   } catch {
     return false;
   }
