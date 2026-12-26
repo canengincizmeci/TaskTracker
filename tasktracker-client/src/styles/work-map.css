@@ -1,0 +1,220 @@
+.work-map {
+  --line: #cadcff21;
+  container: atlas / inline-size;
+  position: relative;
+  color: #f5f7ff;
+  background:
+    radial-gradient(ellipse at 43% 30%,#12406753,transparent 44%),
+    radial-gradient(ellipse at 71% 74%,#55368a38,transparent 49%),
+    linear-gradient(105deg,#0e1420,#080e1a 65%,#0d1820);
+  border-radius: 19px;
+  border: 1px solid #acbdd42e;
+  overflow: hidden;
+  isolation: isolate;
+  scroll-margin-top: 76px;
+}
+.work-map :is(button, a) {
+  color: inherit;
+  background: none;
+  padding: 0;
+  border: none;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-decoration: none;
+  font-size: .8rem;
+  font-weight: 640;
+}
+.work-map button:disabled { opacity: .45; cursor:default }
+.work-map > header, .work-map > footer, .map-modes, .map-tools, .map-step, .map-selection {
+  display:flex; align-items:center;
+}
+.work-map > header { justify-content:space-between; padding:15px 19px 0; position:relative; z-index:2 }
+.map-modes { padding:3px; gap:3px; border-radius:11px; background:#060b15a1; border:1px solid var(--line) }
+.map-modes button { height:30px; gap:7px; border-radius:8px; padding:0 12px; font-size:.755rem; color:#a4afc5 }
+.map-modes button[aria-pressed=true] { background:#222e40; box-shadow:inset 0 0 0 1px #ffffff12; color:white }
+.map-modes button[aria-pressed=true] svg { color:#c1fb68 }
+.map-tools {gap:3px}
+.map-tools small { font: 500 11px var(--font-mono); color:#99aac1; padding-right:7px }
+.map-tools button, .map-step button, .work-map .map-focus { width:31px; height:31px; border-radius:8px; color:#aab6cb }
+.map-tools button:hover,.map-step button:hover,.map-modes button:hover,.work-map .map-focus:hover,.work-map .map-focus[aria-pressed=true] { background:#ffffff12; color:white }
+.work-map > header p {
+  position:absolute; top:100%; right:14px; width:min(290px,90%); border-radius:12px; padding:14px; background:#182034; box-shadow:0 6px 24px #0007;
+  color:#e5ecfc; font-size:.81rem; border:1px solid var(--line); line-height:1.65;
+}
+.map-window { height:clamp(222px,21cqw,300px); position:relative; overflow:hidden }
+.work-map[data-expanded=true] .map-window {height:clamp(350px,46vh,600px)}
+.map-plane {position:relative; text-align:center}
+.work-map .map-window {overflow-y:auto; scrollbar-color:#647797 transparent; scrollbar-width:thin}
+.map-planet.map-root span {
+  flex-direction:column; gap:3px; align-items:center; text-align:center; width:max-content;
+  max-width:34cqw; top:calc(100% + 10px); padding:6px 9px; font-size:.84rem;
+}
+.map-planet.map-root strong,.map-contact strong {width:100%; text-overflow:ellipsis; overflow:hidden; white-space:nowrap}
+.map-root small,.map-contact small {color:var(--tone,#abbad2); font:500 .69rem var(--font-mono); text-transform:uppercase; letter-spacing:.055em}
+.map-contact {
+  position:absolute; transform:translate(-50%,-50%); width:19cqw; max-width:205px; gap:9px; border:1px solid var(--line);
+  display:flex; align-items:center; background:#111c2d; border-radius:12px; padding:10px 12px; color:#e6efff; font-size:.82rem;
+}
+.map-contact svg { color:#9aabcd }
+.map-contact div {min-width:0; text-align:left; display:grid; grid-template-columns:minmax(0,1fr); gap:3px}
+.map-contact small { font-size:.61rem }
+.map-branches { display:flex; justify-content:center; align-items:center; gap:8px; font-size:.76rem; color:#aab6cb; margin-bottom:6px }
+.map-branches button {width:30px; height:28px}
+.map-inspect {padding:14px 20px; text-align:left; border-top:1px solid var(--line); font-size:.86rem; line-height:1.6; overflow-wrap:anywhere; background:#121c2c}
+.map-inspect p {margin:4px 0; font-size:.82rem; color:#bbcade; white-space:pre-wrap; max-height:10em; overflow-y:auto}
+.map-inspect small {display:block; color:#c1fb68; font-size:.73rem}
+.map-plane .map-moon[data-kin=true]:not([aria-pressed=true]) {outline:1px dashed var(--tone); outline-offset:-4px}
+.map-plane .map-moon[aria-pressed=true] {outline:1px solid var(--tone)}
+.work-map .map-focus[aria-expanded=true] {background:#263649; color:#e6efff}
+@container atlas (width < 650px) {
+  .map-planet.map-root span {max-width:85cqw; top:calc(100% + 5px); font-size:.75rem}
+  .map-contact {width:44cqw; padding:9px; gap:5px}
+  .map-contact svg {display:none}
+  .work-map[data-mode=links] .map-window { height:355px }
+}
+.map-plane > canvas,.map-fallback { position:absolute; inset:0; width:100%; height:100%; z-index:-1; pointer-events:none }
+.map-plane > p { color:#adbbcc; font-size:14px; padding-top:50px }
+.map-fallback {
+  background: radial-gradient(1.3px 1.3px at 41% 51%,#fff7,transparent) 0 0/59px 61px,
+              radial-gradient(1px 1px at 37% 3%,#fff6,transparent) 12px 20px/29px 38px;
+}
+.map-plane button {position:absolute; transform:translate(-50%,-50%)}
+.map-plane .map-planet { position:absolute; transform:translate(-50%,-50%); display:grid; place-items:center; border-radius:50%; width:var(--diameter); height:var(--diameter) }
+.map-planet::before,.map-planet::after {content:""; position:absolute; border-radius:50%; pointer-events:none}
+.map-planet::before {
+  inset:0; opacity:.85;
+  box-shadow:0 0 9px color-mix(in srgb,var(--tone) 32%,transparent), 0 0 44px color-mix(in srgb,var(--tone) 28%,transparent), 0 0 85px color-mix(in srgb,var(--tone) 19%,transparent);
+}
+.map-planet::after {inset:-8%; border:1px dashed var(--tone); opacity:0; transition:opacity .18s}
+.map-planet:is(:hover,[aria-pressed=true])::after {opacity:.87}
+.map-planet span {
+  position:absolute; top:calc(100% + 16px); display:flex; align-items:center; gap:7px; padding:4px 8px 4px 10px;
+  border-radius:8px; white-space:nowrap; background:#0a1121b0; text-shadow:0 1px 5px #000; font-size:.82rem; font-weight:700;
+}
+.map-planet:is(:hover,[aria-pressed=true]) span { color:var(--tone); box-shadow:0 0 0 1px var(--tone); background:#0c1120 }
+.map-planet b {color:var(--tone); border-radius:6px; padding:2px 6px; font:600 .716rem var(--font-mono); background:color-mix(in srgb,var(--tone) 15%,transparent)}
+.map-plane .map-moon { height:24px; width:24px; border-radius:50% }
+.map-moon::before { content:""; position:absolute; inset:33%; border-radius:50%; box-shadow:0 0 8px var(--tone),0 0 18px var(--tone) }
+.map-moon:is([aria-pressed=true],:hover) {background:color-mix(in srgb,var(--tone) 14%,transparent)}
+.map-moon:hover,.map-moon:focus-visible {z-index:1; box-shadow:0 0 0 1px var(--tone)}
+.map-moon span {
+  pointer-events:none;
+  display:none; bottom:100%; position:absolute; transform:translateX(-45%); background:#172033; color:#fff; white-space:nowrap;
+  font-size:.775rem; padding:7px 10px; border-radius:9px; box-shadow:0 5px 16px #0006; max-width:min(212px,65cqw); overflow:hidden; text-overflow:ellipsis;
+}
+.map-moon span small {display:block; margin-top:3px; color:var(--tone); overflow:hidden; text-overflow:ellipsis}
+.map-moon span[data-under=true] {bottom:auto; top:100%}
+.map-moon:focus-visible span,.map-plane:not(:has(:focus-visible)) .map-moon:hover span {display:block}
+.map-plane [data-node]:focus-visible {outline:2px solid #fff; outline-offset:2px; z-index:2}
+.map-fallback ~ .map-planet {
+  background:radial-gradient(circle at 26% 17%,white,var(--tone) 21%,#10152d 69%,var(--tone) 87%);
+  box-shadow:inset 0 1px 4px var(--tone);
+}
+.map-fallback ~ .map-moon::before {background:var(--tone)}
+.map-fallback ~ .map-card::before {content:""; position:absolute; top:40%; left:9px; width:8px; height:8px; border-radius:50%; background:var(--tone)}
+.map-plane .map-card {
+  height:53px; flex-direction:column; gap:3px; border-radius:10px; border:1px solid var(--line); background:linear-gradient(90deg,transparent,#171e2c 17%);
+  align-items:start; padding:6px 8px 6px 31px;
+}
+.map-card:is(:hover,[aria-pressed=true]) {border-color:var(--tone)}
+.map-card small,.map-card strong { max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.map-card small {color:var(--tone); font:500 .61rem var(--font-mono)}
+
+.work-map > footer {padding:10px 19px; gap:13px; min-height:54px; border-top:1px solid var(--line); background:#111825c7; font-size:.81rem; color:#b2bed2}
+.map-step {font:500 .71rem var(--font-mono); white-space:nowrap; gap:3px; margin-left:-6px}
+.map-selection { flex:1; min-width:0; border-left:1px solid var(--line); padding-left:18px; gap:10px}
+.map-selection i {width:7px; height:7px; background:var(--tone); border-radius:50%; box-shadow:0 0 10px var(--tone); flex:none}
+.map-selection a {color:#f5f7ff; display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font-size:.84rem}
+.map-selection a:hover {text-decoration:underline}
+.map-selection time { margin-left:4px; font-size:.755rem; white-space:nowrap }
+.work-map .map-action {color:#c1fb68; gap:6px; white-space:nowrap}
+.map-action:hover { text-decoration:underline }
+@container atlas (width < 830px) {
+  .map-tools small {display:none}
+  .map-planet span {font-size:.74rem; padding:3px 5px; gap:5px; top:calc(100% + 11px)}
+}
+@container atlas (width < 630px) {
+  .map-window {height:338px}
+  .map-window[data-extra=true] {height:470px}
+  .work-map[data-mode=links] .map-window {height:355px}
+  .work-map[data-expanded=true] .map-window {height:530px}
+  .work-map > header {padding:10px 9px 0}
+  .map-modes button {padding:0 7px; font-size:11px}
+  .map-modes button:not([aria-pressed=true]) span,.map-selection time, .map-action span {display:none}
+  .map-tools { gap:0 }
+  .map-tools button {width:29px}
+  .map-step span { display:none }
+  .work-map > footer { gap:2px; padding:8px 9px }
+  .map-selection {padding-left:9px; gap:7px}
+  .map-selection a {font-size:.76rem; white-space:normal; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow-wrap:anywhere}
+  .work-map .map-action {min-width:26px}
+}
+@container atlas (width < 365px) {
+  .map-modes button { gap:4px; padding:0 6px }
+  .map-planet span {font-size:.68rem}
+  .map-tools button {width:25px}
+}
+.map-pivots {display:flex; justify-content:center; flex-wrap:wrap; padding:14px 15px 0; gap:5px}
+.work-map .map-pivots button {
+  height:29px; border:1px solid transparent; color:#b8c7df; font-size:.74rem; gap:8px; padding-inline:12px; border-radius:18px;
+}
+.map-pivots button:hover,.map-pivots button[aria-pressed=true] {
+  color:var(--tone); background:color-mix(in srgb,var(--tone) 9%,transparent);
+  border-color:color-mix(in srgb,var(--tone) 31%,transparent);
+}
+.map-pivots b {color:var(--tone); font:500 .69rem var(--font-mono)}
+.map-plane button.map-scrub {cursor:ew-resize; touch-action:pan-y; user-select:none}
+.work-map .map-scrub span {top:calc(100% + 20px); padding:6px 12px; gap:4px}
+.map-plane .map-scrub small {text-transform:none; font-size:.66rem; letter-spacing:.01em}
+.work-map .map-card[data-left=true] {align-items:end; padding-inline:10px 31px; background:linear-gradient(270deg, transparent,#171e2c 17%)}
+.map-fallback ~ .map-card[data-left=true]::before {left:auto;right:9px}
+.work-map[data-zoom=true] .map-card {height:61px; border-radius:12px; gap:3px}
+.map-plane .map-card[aria-pressed=true] {box-shadow:0 0 20px color-mix(in srgb,var(--tone) 17%,transparent)}
+.map-plane .map-card[aria-pressed=true] strong {color:var(--tone)}
+@container atlas (width < 720px) {
+  .work-map[data-zoom=true] .map-window {height:438px}
+  .map-plane .map-scrub span {top:calc(100% + 12px)}
+  .map-pivots {gap:3px; padding-inline:7px}
+  .work-map .map-pivots button {padding-inline:6px; font-size:.67rem; gap:3px}
+}
+@container atlas (width < 424px) {
+  .work-map > footer {display:grid; grid-template-columns:auto minmax(0,1fr) repeat(4,auto); gap:3px}
+  .work-map:has(.map-selection) > footer {grid-template-columns:1fr repeat(5,auto); padding:10px 14px}
+  .map-selection {grid-row:1; grid-column:1/-1; border:0; padding-left:1px; margin-bottom:3px}
+  .map-selection a {font-size:.82rem}
+  .map-step span {display:inline; font-size:.66rem}
+  .map-step {margin-left:-7px}
+  .map-tools button, .work-map .map-focus {height:33px}
+}
+
+.map-selection small {font-size:.75rem; white-space:nowrap; max-width:25%; overflow:hidden; text-overflow:ellipsis}
+.map-tools .trail-toggle{width:auto;gap:6px;font-size:.745rem;padding:0 9px;margin-right:4px;border:1px solid var(--line)}
+.trail-toggle svg,.trail-legend>svg{color:#beff78}
+.trail-toggle b{font:600 .65rem var(--font-mono);color:#c3ff79}
+.map-tools .trail-toggle[aria-pressed=true]{color:#c7ff87;background:#b7fc6515;border-color:#c3ff793d}
+.map-plane[data-trace=true] .map-moon{touch-action:none;user-select:none;cursor:crosshair}
+.map-plane[data-trace=true] .map-moon::before{background:var(--tone);inset:30%;box-shadow:0 0 8px var(--tone),0 0 0 5px color-mix(in srgb,var(--tone) 16%,transparent)}
+.map-moon .trail-number{display:grid;position:absolute;place-items:center;border-radius:50%;width:20px;height:20px;color:#0b1021;font:700 .74rem var(--font-mono);box-shadow:0 0 0 2px #081123}
+.trail-ink{position:absolute;inset:0;pointer-events:none;filter:drop-shadow(0 0 4px #c1ff68)}
+.trail-legend{display:flex;gap:9px;align-items:center;padding:8px 18px;background:#152032;border-top:1px solid var(--line);color:#cad4ea;font-size:.77rem}
+.trail-legend>svg{flex:none}
+.trail-legend span{flex:1}
+.trail-legend button{white-space:nowrap;gap:6px;min-height:30px;padding:0 8px;border-radius:7px;color:#c3ff79}
+.trail-legend button:hover{background:#ffffff12}
+@container atlas (width < 870px) {
+  .map-tools .trail-toggle{width:30px;margin:0;border:0;padding:0}
+  .trail-toggle span,.trail-toggle b{display:none}
+}
+@container atlas (width < 680px) {
+  .map-modes button{padding-inline:8px}
+  .trail-legend{flex-wrap:wrap;gap:4px;padding:9px 10px}
+  .trail-legend span{flex-basis:85%}
+  .trail-legend button{font-size:.73rem}
+  .trail-legend button:last-child{margin-left:auto}
+}
+@container atlas (width < 365px) {
+  .map-tools .trail-toggle{width:24px}
+  .map-modes{gap:1px;padding:2px}
+}
