@@ -5,10 +5,13 @@ import type { TaskPriority } from "../types/CreateTaskRequest";
 import type { TaskCreationFormValue } from "../types/taskCreationForm";
 import { localCalendarDate } from "../utils/localCalendarDate";
 import CharacterCount from "./CharacterCount";
+import BlueprintButton from "./BlueprintButton";
 import { normalizeText, textCapacityIssue, validText } from "../validation/text";
 import { validationContract } from "../validation/contract.generated";
 import { useTranslation } from "../i18n/localeContext";
 import MlConsentCheckbox from "./MlConsentCheckbox";
+import NexusTaskForge from "../features/nexus-3d/NexusTaskForge";
+import { ArrowRight, ChartNoAxesColumnIncreasing, Tag, Text, Type } from "lucide-react";
 
 export type TaskCreationAssignee = {
   id: number;
@@ -98,7 +101,7 @@ export default function TaskCreationForm({
       setValidationError("category");
       return;
     }
-    if (normalized.dueDate && (normalized.dueDate < localCalendarDate() || normalized.dueDate > validationContract.lastTaskDueDate)) {
+    if (normalized.dueDate && (normalized.dueDate.length !== 10 || normalized.dueDate < localCalendarDate() || normalized.dueDate > validationContract.lastTaskDueDate)) {
       setValidationError("dueDate");
       return;
     }
@@ -110,12 +113,13 @@ export default function TaskCreationForm({
   const field = validationError === "title" ? "taskTitle" : validationError === "description" ? "taskDescription" : "taskCategory";
   const capacityError = validationError && validationError !== "dueDate" ? textCapacityIssue(value[validationError], field) : undefined;
   const displayedError = capacityError ? validationText(capacityError, { max: validationContract.fields[field].max })
-    : validationError === "dueDate" && value.dueDate && value.dueDate > validationContract.lastTaskDueDate ? validationText("dateRange")
+    : validationError === "dueDate" && value.dueDate && (value.dueDate.length !== 10 || value.dueDate > validationContract.lastTaskDueDate) ? validationText("dateRange")
       : validationError ? ui(`taskValidation.${validationError}`) : error;
 
   return (
     <form className={`task-creation-form${embedded ? " task-creation-form--embedded" : ""}`}
       onSubmit={handleSubmit} aria-busy={submitting} noValidate>
+      <div className="task-creation-form__fields">
       {heading && (
         <div className="task-creation-form__header">
           <h3>{heading}</h3>
@@ -124,42 +128,35 @@ export default function TaskCreationForm({
       )}
 
       <div className="task-creation-form__field">
-        <label htmlFor={`${idPrefix}-title`}>{ui("common.title")} <span aria-hidden="true">*</span></label>
+        <label htmlFor={`${idPrefix}-title`}><Type size={15} />{ui("common.title")} <span aria-hidden="true">*</span></label>
         <CharacterCount field="taskTitle" value={value.title}>
-          <input ref={titleRef} id={`${idPrefix}-title`} name="title" {...invalidField("title")} value={value.title}
+          <input ref={titleRef} id={`${idPrefix}-title`} name="title" autoFocus={embedded} {...invalidField("title")} value={value.title}
             onChange={updateField} disabled={submitting} required placeholder={ui("tasks.titlePrompt")} />
         </CharacterCount>
       </div>
 
       <div className="task-creation-form__field">
-        <label htmlFor={`${idPrefix}-description`}>{ui("common.description")} <span aria-hidden="true">*</span></label>
+        <label htmlFor={`${idPrefix}-description`}><Text size={15} />{ui("common.description")} <span aria-hidden="true">*</span></label>
         <CharacterCount field="taskDescription" value={value.description}>
           <textarea ref={descriptionRef} id={`${idPrefix}-description`} name="description" {...invalidField("description")} value={value.description}
-            onChange={updateField} disabled={submitting} rows={4} required placeholder={ui("tasks.detailsPrompt")} />
+            onChange={updateField} disabled={submitting} rows={3} required placeholder={ui("tasks.detailsPrompt")} />
         </CharacterCount>
+        <BlueprintButton title={value.title} description={value.description} dueDate={value.dueDate} busy={submitting}
+          onApply={description => {
+            onChange({ ...value, description });
+            setValidationError(undefined);
+            if (error) onClearError?.();
+          }} />
       </div>
 
-      <section className="task-creation-form__planning" aria-labelledby={`${idPrefix}-planning-title`}>
-        <div className="task-creation-form__planning-heading">
-          <h3 id={`${idPrefix}-planning-title`}>{ui("tasks.plan")}</h3>
-          <p>{ui("tasks.planHint")}</p>
-        </div>
-
+      <section className="task-creation-form__planning" aria-label={ui("tasks.plan")}>
         <div className="task-creation-form__planning-grid">
           <div className="task-creation-form__field">
-            <label htmlFor={`${idPrefix}-category`}>{ui("common.category")} <span aria-hidden="true">*</span></label>
+            <label htmlFor={`${idPrefix}-category`}><Tag size={15} />{ui("common.category")} <span aria-hidden="true">*</span></label>
             <CharacterCount field="taskCategory" value={value.category}>
               <input ref={categoryRef} id={`${idPrefix}-category`} name="category" {...invalidField("category")} value={value.category}
                 onChange={updateField} disabled={submitting} required placeholder={ui("tasks.categoryExample")} />
             </CharacterCount>
-          </div>
-
-          <div className="task-creation-form__field">
-            <label htmlFor={`${idPrefix}-priority`}>{ui("common.priority")}</label>
-            <select id={`${idPrefix}-priority`} name="priority" value={value.priority}
-              onChange={updateField} disabled={submitting}>
-              {priorities.map((priority) => <option key={priority} value={priority}>{ui(`priority.${priority}`)}</option>)}
-            </select>
           </div>
 
           <div className="task-creation-form__field">
@@ -180,9 +177,30 @@ export default function TaskCreationForm({
               </select>
             </div>
           )}
+
+          <fieldset className="task-priority-dial" disabled={submitting}>
+            <legend>{ui("common.priority")}</legend>
+            <div>
+              {priorities.map((priority) => (
+                <label key={priority} data-priority={priority}>
+                  <input name="priority" type="radio" value={priority} checked={value.priority === priority} onChange={updateField} />
+                  <ChartNoAxesColumnIncreasing size={16} />{ui(`priority.${priority}`)}
+                </label>
+              ))}
+            </div>
+          </fieldset>
         </div>
       </section>
+      </div>
 
+      <NexusTaskForge draft={value} idPrefix={idPrefix} submitting={submitting}
+        onPick={(dueDate) => {
+          onChange({ ...value, dueDate });
+          if (validationError) setValidationError(undefined);
+          if (error) onClearError?.();
+        }} />
+
+      <div className="task-creation-form__footer">
       <MlConsentCheckbox checked={value.mlConsentGranted} disabled={submitting}
         onChange={mlConsentGranted => onChange({ ...value, mlConsentGranted })} />
 
@@ -191,8 +209,9 @@ export default function TaskCreationForm({
       <div className="task-creation-form__actions">
         <button className="secondary-button" disabled={submitting} onClick={onCancel} type="button">{ui("common.cancel")}        </button>
         <button className="primary-button" disabled={submitting} type="submit">
-          {submitting ? ui("feedback.creating") : ui("common.createTask")}
+          {submitting ? ui("feedback.creating") : ui("common.createTask")} <ArrowRight size={16} />
         </button>
+      </div>
       </div>
     </form>
   );

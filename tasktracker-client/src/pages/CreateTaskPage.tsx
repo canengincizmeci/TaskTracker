@@ -12,7 +12,9 @@ import {
   trackFormLifecycle,
 } from "../analytics/productAnalytics";
 import TaskCreationForm from "../components/TaskCreationForm";
-import NexusTaskForge from "../features/nexus-3d/NexusTaskForge";
+import { ArrowLeft } from "lucide-react";
+import { validDraftDay } from "../features/nexus-3d/engine/horizon";
+import { localCalendarDate } from "../utils/localCalendarDate";
 import type { CreateTaskRequest } from "../types/CreateTaskRequest";
 import {
   createEmptyTaskCreationValue,
@@ -26,6 +28,7 @@ function CreateTaskPage() {
   const [draft, setDraft] = useState<TaskCreationFormValue>(() => ({
     ...createEmptyTaskCreationValue(),
     title: searchParams.get("title") ?? "",
+    dueDate: validDraftDay(searchParams.get("due"), localCalendarDate()),
   }));
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
@@ -98,15 +101,12 @@ function CreateTaskPage() {
   };
 
   return (
-    <main className="create-task-page nx-forge-page">
-      <div className="nx-forge-studio">
-        <aside className="nx-forge-studio__preview">
-          <NexusTaskForge draft={draft} submitting={submitting} />
-        </aside>
-
-        <section className="create-task-page__card nx-forge-studio__form">
+    <main className="create-task-page">
+        <section className="create-task-page__card">
           <div className="create-task-page__header">
-            <p className="create-task-page__eyebrow">{ui("nav.myWork")}</p>
+            <button type="button" disabled={submitting} className="create-task-page__back" onClick={() => navigate("/dashboard")}>
+              <ArrowLeft size={15} />{ui("nav.myWork")}
+            </button>
             <h1>{ui("tasks.createTitle")}</h1>
             <p>{ui("tasks.createDescription")}</p>
           </div>
@@ -122,7 +122,6 @@ function CreateTaskPage() {
             onClearError={() => setError("")}
           />
         </section>
-      </div>
     </main>
   );
 }
