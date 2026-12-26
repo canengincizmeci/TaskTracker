@@ -15,6 +15,7 @@ import type { Notification } from "../types/notification";
 import InboxLocalNav from "../components/InboxLocalNav";
 import { useAuth } from "../context/AuthContext";
 import { useUnreadCount } from "../hooks/useUnreadCount";
+import InboxSweep from "../components/InboxSweep";
 
 
 function mergeNotifications(preferred: Notification[], incoming: Notification[]) {
@@ -28,6 +29,7 @@ function NotificationsPage() {
   const t = useTranslation("notifications");
   const { language } = useLocale();
   const [notifications, setNotifications] = useState<Notification[]>([]);
+  const [located, setLocated] = useState<number>();
   const [loading, setLoading] = useState(true);
   const unreadCount = useUnreadCount(useAuth().token);
   const [nextBeforeId, setNextBeforeId] = useState<number | null>(null);
@@ -149,6 +151,7 @@ function NotificationsPage() {
         </header>
 
         <InboxLocalNav />
+        {notifications.length>0 && <InboxSweep items={notifications} onLocate={setLocated} onOpen={id=>void handleMarkAsRead(id)}/>}
 
         <section className="inbox-section" aria-labelledby="notifications-title">
           <div className="inbox-section__heading">
@@ -167,7 +170,7 @@ function NotificationsPage() {
               const text = notificationText(notification, language);
               return (
               <li className={`inbox-row${notification.isRead ? " inbox-row--read" : " inbox-row--unread"}`}
-                key={notification.id} tabIndex={-1} aria-label={text.title}>
+                key={notification.id} id={`inbox-note-${notification.id}`} tabIndex={-1} aria-label={text.title}>
                 <div className="inbox-row__marker" aria-hidden="true" />
                 <div className="inbox-row__content">
                   <div className="inbox-row__title-line">
@@ -180,6 +183,12 @@ function NotificationsPage() {
                   <time dateTime={notification.createdAt}>{formatDate(notification.createdAt, { dateStyle: "medium", timeStyle: "short" }, language)}</time>
                 </div>
                 <div className="inbox-row__actions">
+                  {located===notification.id&&<button className="tw-inline-action" type="button" onClick={()=>{
+                    const sweep=document.querySelector(".isw");
+                    sweep?.scrollIntoView({block:"center"});
+                    sweep?.querySelector<HTMLButtonElement>(".isw-node[aria-pressed=true],.isw-toggle[aria-expanded=false]")?.focus({preventScroll:true});
+                    setLocated(undefined);
+                  }}>{language==="tr"?"Taramaya dön":"Back to sweep"} ↑</button>}
                   {notification.redirectUrl && <Link className="primary-button" to={notification.redirectUrl}
                     aria-label={t("open", { title: text.title })} onClick={() => {
                       if (!notification.isRead) void handleMarkAsRead(notification.id);
