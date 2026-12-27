@@ -169,7 +169,7 @@ function RevisionFileForm({ id, workflow, disabled }: { id: number; workflow: Ta
 
 function HistoryError({ workflow }: { workflow: TaskSubmissionWorkflow }) {
   const ui = useUiText();
-  return <p className="wf-warning" role="alert">{workflow.historyError}{" "}
+  return <p className="wf-warning" role="alert"><span>{workflow.historyError}</span>{" "}
     <button type="button" className="tw-inline-action" onClick={() => void workflow.reloadHistory()}>{ui("review.retrySubmissions")}</button></p>;
 }
 
@@ -178,11 +178,11 @@ function TaskDescription({ description }: { description: string }) {
   const [expanded, setExpanded] = useState(false);
   const collapsible = description.length > 240 || description.split("\n").length > 4;
   return <section className="tw-description" aria-labelledby="task-description-title">
-    <h2 id="task-description-title"><TextAlignStart size={15} aria-hidden="true" />{ui("common.description")}</h2>
+    <h2 id="task-description-title"><TextAlignStart size={15} aria-hidden="true" /><span>{ui("common.description")}</span></h2>
     <p>{collapsible && !expanded ? `${Array.from(description).slice(0, 220).join("").split("\n").slice(0, 4).join("\n").trimEnd()}…` : description}</p>
     {collapsible && <button type="button" className="tw-inline-action" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
-      {expanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
-      {expanded ? ui("subtasks.closeDetail") : ui("common.details")}
+      {expanded ? <ChevronUp size={14} aria-hidden="true" /> : <ChevronDown size={14} aria-hidden="true" />}
+      <span>{expanded ? ui("subtasks.closeDetail") : ui("common.details")}</span>
     </button>}
   </section>;
 }
@@ -217,31 +217,31 @@ export default function TaskSubmissionPanel({ task, workflow, onStart, onComplet
       <Progress task={task} delegated={delegated} />
       <div className="wf-next-row"><div><h2 id="wf-next-heading" tabIndex={-1}>{title}</h2>
         <p>{openSubTasks > 0 && task.isOwner && !delegated && task.status === "InProgress"
-          ? <button type="button" className="wf-jump" onClick={() => {
+          ? <button key="blocked" type="button" className="wf-jump" onClick={() => {
               const target = document.querySelector<HTMLElement>("#view-work .st-section h2");
               target?.focus({ preventScroll: true });
               target?.scrollIntoView({ block: "start" });
-            }}>{ui("subtasks.blocked")} <ArrowDownRight size={14} aria-hidden="true" /></button>
-          : detail}</p></div>
-        {task.canStart ? <button type="button" className="tw-control tw-control--primary" disabled={disabled}
-          onClick={onStart}><Play size={14} aria-hidden="true" />{statusBusy ? uiText("deliveryFeedback.starting") : ui("tasks.start")}</button>
-        : task.isOwner && !delegated && task.status === "InProgress" ? <button type="button"
+            }}><span>{ui("subtasks.blocked")}</span> <ArrowDownRight size={14} aria-hidden="true" /></button>
+          : <span key="detail">{detail}</span>}</p></div>
+        {task.canStart ? <button key="start" type="button" className="tw-control tw-control--primary" disabled={disabled}
+          onClick={onStart}><Play size={14} aria-hidden="true" /><span>{statusBusy ? uiText("deliveryFeedback.starting") : ui("tasks.start")}</span></button>
+        : task.isOwner && !delegated && task.status === "InProgress" ? <button key={completionBlocked ? "complete-blocked" : "complete"} type="button"
           className={completionBlocked ? "tw-control" : "tw-control tw-control--primary"}
           disabled={disabled || completionBlocked} onClick={onComplete}>
-          {completionBlocked ? <LockKeyhole size={14} aria-hidden="true" /> : <Check size={15} aria-hidden="true" />}{statusBusy ? uiText("deliveryFeedback.completing") : ui("tasks.complete")}</button>
-        : (showReview || canCompose) && <button type="button" className="tw-control tw-control--primary" onClick={jumpToDelivery}>
-          {showReview ? delivery("readRevision", { revision: latest.revisionNumber }) : changes ? uiText("deliveryFeedback.readFeedback") : uiText("deliveryFeedback.writeDelivery")}<span aria-hidden="true">↓</span>
+          {completionBlocked ? <LockKeyhole size={14} aria-hidden="true" /> : <Check size={15} aria-hidden="true" />}<span>{statusBusy ? uiText("deliveryFeedback.completing") : ui("tasks.complete")}</span></button>
+        : (showReview || canCompose) && <button key="delivery" type="button" className="tw-control tw-control--primary" onClick={jumpToDelivery}>
+          <span>{showReview ? delivery("readRevision", { revision: latest.revisionNumber }) : changes ? uiText("deliveryFeedback.readFeedback") : uiText("deliveryFeedback.writeDelivery")}</span><span aria-hidden="true">↓</span>
         </button>}
       </div>
     </section>
     {task.description && <TaskDescription description={task.description} />}
     </div>
-    {liveError && <div className="tw-notice tw-notice--offline" role="status">{liveError}{" "}
+    {liveError && <div className="tw-notice tw-notice--offline" role="status"><span>{liveError}</span>{" "}
       <button type="button" className="tw-inline-action" onClick={() => void workflow.sync()}>{ui("review.refresh")}</button></div>}
     {children}
     {workflow.failure && <p role="alert" className="tw-notice tw-notice--error">{workflow.failure}</p>}
     {workflow.success && <p role="status" className="tw-notice">{workflow.success}</p>}
-    {workflow.needsRefresh && <p role="alert" className="wf-warning">{ui("submission.reviewLatest")}{" "}
+    {workflow.needsRefresh && <p role="alert" className="wf-warning"><span>{ui("submission.reviewLatest")}</span>{" "}
       <button type="button" className="tw-inline-action" onClick={() => void workflow.sync()}>{ui("review.reload")}</button></p>}
     {(!showArtifact || workflow.pendingUpload?.submission.id !== latest.id) && <UploadRecovery workflow={workflow} disabled={disabled} />}
     {workflow.historyError && <HistoryError workflow={workflow} />}
@@ -286,7 +286,7 @@ export function TaskSubmissionHistory({ task, workflow, onOpenCurrent }: {
     <h2 id="wf-history-heading">{ui("subtasks.history")}</h2>
     {!workflow.historyError && workflow.submissions.length>1 && <SubmissionComparison workflow={workflow}/>}
     {task.status === "InReview" && task.workflowSubmissionId != null && <p className="wf-muted">
-      {workflow.latest ? `Revision ${workflow.latest.revisionNumber} is awaiting review.` : "A delivery is awaiting review."}{" "}
+      <span>{workflow.latest ? `Revision ${workflow.latest.revisionNumber} is awaiting review.` : "A delivery is awaiting review."}</span>{" "}
       <button type="button" className="tw-inline-action" onClick={onOpenCurrent}>{ui("submission.openWork")}</button></p>}
     {workflow.loading && <p role="status" className="wf-muted">{workflow.submissions.length ? uiText("deliveryFeedback.refreshing") : uiText("deliveryFeedback.loading")}</p>}
     {workflow.historyError && <HistoryError workflow={workflow} />}

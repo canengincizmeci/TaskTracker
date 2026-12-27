@@ -204,11 +204,11 @@ export default function TaskWorkspace({ task, view, refreshTask, refreshFailed }
         <div className="tw-tools">
           {collaborative && openSubTasks > 0 && !subTasks.error &&
             <button type="button" className="tw-control tw-launch" title={launchCopy.button} aria-haspopup="dialog"
-              onClick={() => setLaunch(true)}><Orbit size={16} aria-hidden="true" />{launchCopy.launch}<b>{openSubTasks}</b></button>}
+              onClick={() => setLaunch(true)}><Orbit size={16} aria-hidden="true" /><span>{launchCopy.launch}</span><b>{openSubTasks}</b></button>}
           {focus && <button type="button" className="tw-control tw-icon-button" title={ui("atlas.focus")} aria-label={ui("atlas.focus")}
             onClick={() => focus.choose({ title: task.title, path: `/tasks/task-detail/${task.id}` })}><Scan size={16} aria-hidden="true" /></button>}
           {task.canEdit && <button ref={editButton} className="tw-control" type="button" disabled={blocked}
-          onClick={() => { clearFeedback(); setOutlineDraft(undefined); setEditing(true); }}><PencilLine size={15} aria-hidden="true" />{ui("tasks.edit")}</button>}
+          onClick={() => { clearFeedback(); setOutlineDraft(undefined); setEditing(true); }}><PencilLine size={15} aria-hidden="true" /><span>{ui("tasks.edit")}</span></button>}
           {(task.isOwner || task.canDelete || task.collaborativeMlConsent) && <div ref={menu} className="tw-more" onBlur={event => {
             if (!event.currentTarget.contains(event.relatedTarget)) setMenuOpen(false);
           }} onKeyDown={menuKey}>
@@ -249,7 +249,8 @@ export default function TaskWorkspace({ task, view, refreshTask, refreshFailed }
 
     {notice?.version === task.version && <p className="tw-notice" role="status">{notice.message}</p>}
     {error && <p className="tw-notice tw-notice--error" role="alert">{error}</p>}
-    {refreshFailed && <div className="tw-notice tw-notice--error" role="alert">{ui("tasks.stale")}      <button type="button" className="tw-inline-action" onClick={() => void refreshTask().catch(() => undefined)}>{ui("tasks.reload")}</button></div>}
+    {refreshFailed && <div className="tw-notice tw-notice--error" role="alert"><span>{ui("tasks.stale")}</span>{" "}
+      <button type="button" className="tw-inline-action" onClick={() => void refreshTask().catch(() => undefined)}>{ui("tasks.reload")}</button></div>}
 
     <section id="view-work" className="tw-panel" role="tabpanel" aria-labelledby="tab-work" tabIndex={0} hidden={view !== "work"}>
       <TaskSubmissionPanel task={task} openSubTasks={openSubTasks} workflow={workflow} statusBusy={busy || editing || refreshFailed} completionBlocked={completionBlocked}

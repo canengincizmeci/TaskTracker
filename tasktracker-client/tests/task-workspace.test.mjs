@@ -240,3 +240,219 @@ test("work, subtasks, discussion, and files stylesheets define all required comp
   }
   assert.match(subtasksCss, /\.st-list,\s*\.st-events\s*\{[^}]*list-style:\s*none/s);
 });
+
+test("TaskSubmissionPanel survives status transitions when browser translation wraps text nodes", async () => {
+  const { JSDOM } = await import("jsdom");
+  const React = (await import("react")).default;
+  const { act } = await import("react");
+  const { createRoot } = await import("react-dom/client");
+  const dom = new JSDOM("<!doctype html><html><body><div id='root'></div></body></html>");
+  const saved = new Map();
+  for (const key of ["window", "document", "Node", "HTMLElement", "IS_REACT_ACT_ENVIRONMENT"]) {
+    saved.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
+  }
+  Object.assign(globalThis, {
+    window: dom.window,
+    document: dom.window.document,
+    Node: dom.window.Node,
+    HTMLElement: dom.window.HTMLElement,
+    IS_REACT_ACT_ENVIRONMENT: true,
+  });
+  const vite = await createServer({
+    root: fileURLToPath(new URL("..", import.meta.url)),
+    logLevel: "silent",
+    server: { middlewareMode: true },
+    appType: "custom",
+  });
+  let root;
+  try {
+    const [{ default: TaskSubmissionPanel }, { LocaleProvider }, { AuthContext }, { ConversationContext }, { AttachmentContext }] =
+      await Promise.all([
+        vite.ssrLoadModule("/src/components/TaskSubmissionPanel.tsx"),
+        vite.ssrLoadModule("/src/i18n/LocaleProvider.tsx"),
+        vite.ssrLoadModule("/src/context/authContextValue.ts"),
+        vite.ssrLoadModule("/src/hooks/useTaskConversation.ts"),
+        vite.ssrLoadModule("/src/hooks/useTaskAttachments.ts"),
+      ]);
+    const container = dom.window.document.getElementById("root");
+    root = createRoot(container);
+    const noop = () => {};
+    const baseTask = {
+      id: 26,
+      title: "Translated workflow task",
+      description: "Long description ".repeat(20),
+      category: "Tests",
+      priority: "Medium",
+      activity: true,
+      dueDate: null,
+      status: "Pending",
+      workspaceId: null,
+      version: 1,
+      ownerId: 1,
+      ownerUserName: "Owner",
+      assigneeUserId: null,
+      assigneeUserName: null,
+      isOwner: true,
+      canEdit: true,
+      canDelete: true,
+      canStart: true,
+      canComplete: false,
+      canSubmit: false,
+      canReview: false,
+      canShare: false,
+      canViewParticipants: true,
+      canManageResponsibility: true,
+      workflowSubmissionId: null,
+    };
+    const workflow = {
+      submissions: [],
+      latest: undefined,
+      loading: false,
+      busy: false,
+      operation: null,
+      needsRefresh: false,
+      historyError: "",
+      failure: "",
+      success: "",
+      content: "",
+      file: null,
+      feedback: "",
+      pendingUpload: undefined,
+      canAttach: false,
+      canRetryAttachment: false,
+      reviewFilesReady: true,
+      reviewFileNotice: "",
+      setContent: noop,
+      setFile: noop,
+      setFeedback: noop,
+      setRetryFile: noop,
+      submit: async () => {},
+      review: async () => {},
+      reviewSnapshot: () => ({ files: [] }),
+      attachToRevision: async () => {},
+      dismissUpload: noop,
+      reloadHistory: async () => {},
+      sync: async () => {},
+    };
+    const conversationValue = {
+      taskId: 26,
+      currentUserId: 1,
+      canViewParticipants: true,
+      activities: [],
+      messages: [],
+      activityError: "",
+      messageError: "",
+      liveError: "",
+      loading: false,
+      rosterRevision: 0,
+      taskRevision: 0,
+      reload: async () => {},
+      addMessage: noop,
+    };
+    const attachmentValue = {
+      files: [],
+      loading: false,
+      error: "",
+      version: 1,
+      uploadsEnabled: false,
+      maxFiles: 5,
+      maxFileSizeBytes: 1024,
+      maxTotalBytes: 2048,
+      refresh: async () => {},
+      refreshIfStale: async () => {},
+      invalidate: async () => {},
+      cancel: noop,
+    };
+    const renderPanel = (task, openSubTasks = 0, completionBlocked = false) =>
+      React.createElement(
+        AuthContext.Provider,
+        {
+          value: {
+            token: null,
+            user: null,
+            isAuthenticated: false,
+            isRestoring: false,
+            loginToContext: noop,
+            logout: noop,
+          },
+        },
+        React.createElement(
+          LocaleProvider,
+          null,
+          React.createElement(
+            ConversationContext.Provider,
+            { value: conversationValue },
+            React.createElement(
+              AttachmentContext.Provider,
+              { value: attachmentValue },
+              React.createElement(TaskSubmissionPanel, {
+                task,
+                workflow,
+                openSubTasks,
+                statusBusy: false,
+                completionBlocked,
+                onStart: noop,
+                onComplete: noop,
+              })
+            )
+          )
+        )
+      );
+
+    act(() => {
+      root.render(renderPanel(baseTask));
+    });
+
+    // Simulate Chrome Translate wrapping every non-empty text node inside .tw-brief in <font><font>...</font></font>.
+    const brief = container.querySelector(".tw-brief");
+    assert.ok(brief);
+    const walker = dom.window.document.createTreeWalker(brief, dom.window.NodeFilter.SHOW_TEXT);
+    const textNodes = [];
+    while (walker.nextNode()) {
+      if (walker.currentNode.nodeValue && walker.currentNode.nodeValue.trim()) {
+        textNodes.push(walker.currentNode);
+      }
+    }
+    assert.ok(textNodes.length > 0);
+    for (const node of textNodes) {
+      const outer = dom.window.document.createElement("font");
+      const inner = dom.window.document.createElement("font");
+      node.parentNode.insertBefore(outer, node);
+      outer.appendChild(inner);
+      inner.appendChild(node);
+    }
+
+    // Pending -> InProgress (blocked by open subtask)
+    act(() => {
+      root.render(renderPanel({ ...baseTask, status: "InProgress", canStart: false, version: 2 }, 1, true));
+    });
+    assert.ok(container.querySelector(".wf-jump"));
+
+    // InProgress (blocked -> unblocked Complete task)
+    act(() => {
+      root.render(renderPanel({ ...baseTask, status: "InProgress", canStart: false, canComplete: true, version: 3 }, 0, false));
+    });
+    assert.match(container.textContent, /Complete task|Görevi tamamla/);
+
+    // Toggle collapsible TaskDescription while translated
+    const toggle = container.querySelector(".tw-description .tw-inline-action");
+    assert.ok(toggle);
+    act(() => {
+      toggle.click();
+    });
+
+    // InProgress -> Completed
+    act(() => {
+      root.render(renderPanel({ ...baseTask, status: "Completed", canStart: false, canComplete: false, version: 4 }, 0, false));
+    });
+    assert.match(container.textContent, /Work complete|İş tamamlandı/);
+  } finally {
+    if (root) act(() => root.unmount());
+    await vite.close();
+    dom.window.close();
+    for (const [key, desc] of saved) {
+      if (desc) Object.defineProperty(globalThis, key, desc);
+      else delete globalThis[key];
+    }
+  }
+});
