@@ -1,0 +1,11 @@
+.venv/
+__pycache__/
+*.pyc
+
+data/raw/
+data/synthetic/
+data/processed/
+data/external/
+
+artifacts/
+.env
