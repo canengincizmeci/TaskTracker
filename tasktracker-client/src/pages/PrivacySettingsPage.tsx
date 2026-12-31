@@ -1,7 +1,11 @@
 import axios from "axios";
 import { useCallback, useEffect, useRef, useState } from "react";
 import toast from "react-hot-toast";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
+import {
+  getMlInferenceConsent,
+  updateMlInferenceConsent,
+} from "../api/mlPredictionService";
 import {
   acknowledgePrivacyPolicy,
   cancelPersonalDataExport,
@@ -33,6 +37,7 @@ import type {
   PrivacyOverview,
   PrivacyPolicyDocument,
 } from "../types/privacy";
+import type { MlInferenceConsentStatus } from "../types/mlPrediction";
 
 type PrivacyTab = "overview" | "data-usage" | "permissions" | "history" | "policies" | "my-data";
 
@@ -51,7 +56,13 @@ function formatUtc(value: string | null | undefined, language: string): string {
 export default function PrivacySettingsPage() {
   const ui = useUiText();
   const { language } = useLocale();
-  const [activeTab, setActiveTab] = useState<PrivacyTab>("overview");
+  const [searchParams] = useSearchParams();
+  const requestedTab = searchParams.get("tab");
+  const initialTab: PrivacyTab =
+    requestedTab && TAB_ORDER.includes(requestedTab as PrivacyTab)
+      ? (requestedTab as PrivacyTab)
+      : "overview";
+  const [activeTab, setActiveTab] = useState<PrivacyTab>(initialTab);
   const [overview, setOverview] = useState<PrivacyOverview | null>(null);
   const [consents, setConsents] = useState<PrivacyConsentOverview | null>(null);
   const [historyPage, setHistoryPage] = useState<PrivacyConsentHistoryPage | null>(null);
@@ -59,6 +70,7 @@ export default function PrivacySettingsPage() {
   const [categories, setCategories] = useState<PrivacyDataProcessingCategory[]>([]);
   const [exportHistory, setExportHistory] = useState<PersonalDataExportHistoryPage | null>(null);
   const [paConsent, setPaConsent] = useState<ProductAnalyticsConsent | null>(null);
+  const [mlInferenceConsent, setMlInferenceConsent] = useState<MlInferenceConsentStatus | null>(null);
   const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -96,7 +108,7 @@ export default function PrivacySettingsPage() {
 
   const fetchPrivacySnapshot = useCallback(
     async (targetPage: number, signal?: AbortSignal) => {
-      const [ov, cs, hist, pol, cat, exp, pa] = await Promise.all([
+      const [ov, cs, hist, pol, cat, exp, pa, mlInf] = await Promise.all([
         getPrivacyOverview(signal),
         getPrivacyConsents(signal),
         getPrivacyConsentHistory(targetPage, 20, signal),
@@ -104,6 +116,7 @@ export default function PrivacySettingsPage() {
         getDataProcessingCategories(signal),
         getPersonalDataExports(1, 10, signal),
         getProductAnalyticsConsentStatus(signal).catch(() => null),
+        getMlInferenceConsent(signal).catch(() => null),
       ]);
       if (signal?.aborted) return;
       setOverview(ov);
@@ -113,6 +126,7 @@ export default function PrivacySettingsPage() {
       setCategories(cat);
       setExportHistory(exp);
       setPaConsent(pa);
+      setMlInferenceConsent(mlInf);
       if (pa) setProductAnalyticsConsent(pa.granted);
       setError("");
     },
@@ -141,7 +155,7 @@ export default function PrivacySettingsPage() {
     let active = true;
     (async () => {
       try {
-        const [ov, cs, hist, pol, cat, exp, pa] = await Promise.all([
+        const [ov, cs, hist, pol, cat, exp, pa, mlInf] = await Promise.all([
           getPrivacyOverview(controller.signal),
           getPrivacyConsents(controller.signal),
           getPrivacyConsentHistory(page, 20, controller.signal),
@@ -149,6 +163,7 @@ export default function PrivacySettingsPage() {
           getDataProcessingCategories(controller.signal),
           getPersonalDataExports(1, 10, controller.signal),
           getProductAnalyticsConsentStatus(controller.signal).catch(() => null),
+          getMlInferenceConsent(controller.signal).catch(() => null),
         ]);
         if (!active || controller.signal.aborted) return;
         setOverview(ov);
@@ -158,6 +173,7 @@ export default function PrivacySettingsPage() {
         setCategories(cat);
         setExportHistory(exp);
         setPaConsent(pa);
+        setMlInferenceConsent(mlInf);
         if (pa) setProductAnalyticsConsent(pa.granted);
         setError("");
       } catch (err: unknown) {
@@ -551,6 +567,63 @@ export default function PrivacySettingsPage() {
               <h2>{ui("privacyCenter.permissionsTitle")}</h2>
               <p>{ui("privacyCenter.permissionsSummary")}</p>
             </div>
+
+            {mlInferenceConsent && (
+              <article className="privacy-detail-card" style={{ marginBottom: "1rem" }}>
+                <div className="privacy-detail-card__header">
+                  <div>
+                    <h3>{ui("privacyCenter.mlInferenceTitle")}</h3>
+                    <p className="privacy-meta-line">
+                      {mlInferenceConsent.currentPolicyVersion}
+                      {mlInferenceConsent.updatedAtUtc
+                        ? ` · ${ui("privacyCenter.mlInferenceUpdatedAt")}: ${formatUtc(mlInferenceConsent.updatedAtUtc, language)}`
+                        : ""}
+                    </p>
+                  </div>
+                  <span
+                    className={
+                      mlInferenceConsent.granted
+                        ? "privacy-badge privacy-badge--ok"
+                        : "privacy-badge privacy-badge--pending"
+                    }
+                  >
+                    {mlInferenceConsent.granted
+                      ? ui("privacyCenter.mlInferenceEnabled")
+                      : ui("privacyCenter.mlInferenceDisabled")}
+                  </span>
+                </div>
+                <p>{ui("privacyCenter.mlInferenceDescription")}</p>
+                <div className="privacy-item-actions">
+                  <button
+                    type="button"
+                    className={mlInferenceConsent.granted ? "secondary-button" : "primary-button"}
+                    disabled={busyKey === "ml-inference-consent"}
+                    onClick={async () => {
+                      try {
+                        setBusyKey("ml-inference-consent");
+                        const updated = await updateMlInferenceConsent({
+                          granted: !mlInferenceConsent.granted,
+                          policyVersion: mlInferenceConsent.currentPolicyVersion,
+                          source: "privacy_center",
+                        });
+                        setMlInferenceConsent(updated);
+                        toast.success(ui("privacyCenter.mlInferenceSaved"));
+                      } catch (err: unknown) {
+                        toast.error(
+                          resolveRequestError(err, ui("privacyCenter.consentUpdateFailed"))
+                        );
+                      } finally {
+                        setBusyKey(null);
+                      }
+                    }}
+                  >
+                    {mlInferenceConsent.granted
+                      ? ui("privacyCenter.mlInferenceOptOut")
+                      : ui("privacyCenter.mlInferenceOptIn")}
+                  </button>
+                </div>
+              </article>
+            )}
 
             <div className="privacy-group">
               <h3>{ui("privacyCenter.ownedTasksHeading")}</h3>

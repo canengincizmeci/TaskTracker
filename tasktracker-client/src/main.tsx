@@ -10,6 +10,7 @@ import "./index.css";
 import "./styles/shell.css";
 import "./styles/dashboard.css";
 import "./styles/task-detail.css";
+import "./styles/ml-prediction.css";
 import "./styles/task-creation.css";
 import "./styles/inbox.css";
 import "./styles/account.css";

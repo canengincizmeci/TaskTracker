@@ -21,6 +21,7 @@ import TaskFiles, { TaskReferenceFiles } from "./TaskFiles";
 import { TaskWorkspaceActivity } from "./TaskCollaborationPanel";
 import TaskEditDialog, { TaskDialog } from "./TaskEditDialog";
 import TaskMlConsentDialog from "./TaskMlConsentDialog";
+import TaskMlPredictionPanel from "./TaskMlPredictionPanel";
 import SubTasksSection from "./SubTasksSection";
 import NexusTaskStage from "../features/nexus-3d/NexusTaskStage";
 
@@ -265,6 +266,7 @@ export default function TaskWorkspace({ task, view, refreshTask, refreshFailed }
           rosterRevision={rosterRevision} openCount={openSubTasks} refreshParent={refreshTask} />}
         {collaborative && <TaskReferenceFiles onOpenFiles={() => { selectView("files"); document.getElementById("tab-files")?.focus(); }} />}
       </TaskSubmissionPanel>
+      {collaborative && <TaskMlPredictionPanel key={task.id} task={task} />}
     </section>
     {collaborative && <>
       <section id="view-discussion" className="tw-panel" role="tabpanel" aria-labelledby="tab-discussion" tabIndex={0} hidden={view !== "discussion"}><TaskDiscussion active={view === "discussion"} jumpRequest={jumpToMessage} /></section>
