@@ -150,8 +150,7 @@ def load_winner(artifacts, problem, model_name, feature_set, features, params):
     return model, winner["model_sha256"]
 
 
-def predict_task(values, artifacts):
-    validate_input(values)
+def load_models(artifacts):
     classifier, classifier_hash = load_winner(
         artifacts, "classification", "random_forest", "full", FEATURES,
         {"max_depth": 10}
@@ -162,6 +161,13 @@ def predict_task(values, artifacts):
 
     if list(classifier.classes_) != [0, 1]:
         raise ValueError("Unexpected classifier labels.")
+
+    return classifier, classifier_hash, regressor, regressor_hash
+
+
+def predict_with_models(values, models):
+    validate_input(values)
+    classifier, classifier_hash, regressor, regressor_hash = models
 
     frame = pd.DataFrame([values], columns=DYNAMIC)
     probability = float(classifier.predict_proba(frame[FEATURES])[0, 1])
@@ -190,6 +196,11 @@ def predict_task(values, artifacts):
             "model_sha256": regressor_hash,
         },
     }
+
+
+def predict_task(values, artifacts):
+    validate_input(values)
+    return predict_with_models(values, load_models(artifacts))
 
 
 if __name__ == "__main__":
