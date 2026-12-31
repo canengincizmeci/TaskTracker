@@ -109,6 +109,7 @@ builder.Services.AddCors(options =>
 
 builder.Services.AddScoped<TaskRequestValidator>();
 builder.Services.AddSingleton<MlDatasetResourceFilter>();
+builder.Services.AddMlPredictionServices(builder.Configuration);
 builder.Services.AddTaskFileServices(builder.Configuration, builder.Environment);
 builder.Services.Configure<PersonalDataExportOptions>(
     builder.Configuration.GetSection(PersonalDataExportOptions.SectionName));
