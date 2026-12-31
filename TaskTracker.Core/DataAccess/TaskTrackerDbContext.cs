@@ -43,6 +43,7 @@ namespace TaskTracker.Core.DataAccess
         public DbSet<SubTaskParticipationConsentEvent> SubTaskParticipationConsentEvents { get; set; }
         public DbSet<UserPolicyAcknowledgment> UserPolicyAcknowledgments { get; set; }
         public DbSet<UserProductAnalyticsConsentEvent> UserProductAnalyticsConsentEvents { get; set; }
+        public DbSet<UserMlInferenceConsentEvent> UserMlInferenceConsentEvents { get; set; }
         public DbSet<PersonalDataExportRequest> PersonalDataExportRequests { get; set; }
         public DbSet<PersonalDataExportAuditEvent> PersonalDataExportAuditEvents { get; set; }
         public DbSet<ProductAnalyticsOutboxMessage> ProductAnalyticsOutboxMessages { get; set; }
@@ -96,7 +97,7 @@ namespace TaskTracker.Core.DataAccess
 
                 if (entry.Entity is TaskSubmission or TaskSubmissionReview or TaskActivity or TaskMessage or
                         TaskPlanningRevision or TaskPlanningSnapshot or TaskMlConsentEvent or TaskCollaborativeMlConsentEvent or
-                        TaskWorkingAccessEpoch or SubTaskParticipationConsentEvent or UserPolicyAcknowledgment or UserProductAnalyticsConsentEvent or PersonalDataExportAuditEvent or MlDatasetExportAudit or
+                        TaskWorkingAccessEpoch or SubTaskParticipationConsentEvent or UserPolicyAcknowledgment or UserProductAnalyticsConsentEvent or UserMlInferenceConsentEvent or PersonalDataExportAuditEvent or MlDatasetExportAudit or
                         SubTaskSubmission or SubTaskSubmissionReview or SubTaskActivity or
                         SubTaskPlanningSnapshot or SubTaskPlanningRevision &&
                     entry.State is EntityState.Modified or EntityState.Deleted)

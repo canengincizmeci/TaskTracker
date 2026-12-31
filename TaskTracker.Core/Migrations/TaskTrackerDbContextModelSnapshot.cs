@@ -2168,6 +2168,53 @@ namespace TaskTracker.Core.Migrations
                         });
                 });
 
+            modelBuilder.Entity("TaskTracker.Core.Entities.Concrete.UserMlInferenceConsentEvent", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<bool>("Granted")
+                        .HasColumnType("boolean");
+
+                    b.Property<DateTime>("OccurredAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("PolicyVersion")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.Property<string>("Scope")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<string>("Source")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.Property<int>("UserId")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("UserId", "Scope", "OccurredAtUtc", "Id")
+                        .HasDatabaseName("IX_UserMlInferenceConsentEvents_User_Scope_Occurred_Id");
+
+                    b.ToTable("UserMlInferenceConsentEvents", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_UserMlInferenceConsentEvents_PolicyVersion", "length(trim(\"PolicyVersion\")) > 0");
+
+                            t.HasCheckConstraint("CK_UserMlInferenceConsentEvents_Scope", "\"Scope\" IN ('experimental_task_prediction')");
+
+                            t.HasCheckConstraint("CK_UserMlInferenceConsentEvents_Source", "\"Source\" IN ('privacy_center', 'api')");
+                        });
+                });
+
             modelBuilder.Entity("TaskTracker.Core.Entities.Concrete.UserOperationClaim", b =>
                 {
                     b.Property<int>("Id")
@@ -3133,6 +3180,17 @@ namespace TaskTracker.Core.Migrations
                         .OnDelete(DeleteBehavior.Restrict);
 
                     b.Navigation("TaskRequest");
+                });
+
+            modelBuilder.Entity("TaskTracker.Core.Entities.Concrete.UserMlInferenceConsentEvent", b =>
+                {
+                    b.HasOne("TaskTracker.Core.Entities.Concrete.User", "User")
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("User");
                 });
 
             modelBuilder.Entity("TaskTracker.Core.Entities.Concrete.UserOperationClaim", b =>
