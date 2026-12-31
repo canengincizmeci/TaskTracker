@@ -60,6 +60,7 @@ try {
     Set-Content -LiteralPath $paDbPwFile -Value $paDbAdminPw -NoNewline
 
     $trustDir = New-Item -ItemType Directory -Path (Join-Path $r 'proxy-trust')
+    $mlArtifactsDir = New-Item -ItemType Directory -Path (Join-Path $r 'ml-artifacts')
 
     $apiDir = Write-SecretDir $r 'api-secrets' @{
         ConnectionStrings__PostgreSql                 = "Host=db;Database=tasktracker;Username=tasktracker_api;Password=$(New-Secret)"
@@ -125,6 +126,9 @@ TASKTRACKER_PRODUCT_ANALYTICS_DB_ADMIN_PASSWORD_FILE=$($paDbPwFile.Replace('\','
 TASKTRACKER_PRODUCT_ANALYTICS_MIGRATION_SECRETS_DIR=$paMigDir
 TASKTRACKER_PRODUCT_ANALYTICS_SECRETS_DIR=$paWorkerDir
 TASKTRACKER_PRODUCT_ANALYTICS_RAW_RETENTION_DAYS=0
+TASKTRACKER_ML_ENABLED=false
+TASKTRACKER_ML_TIMEOUT_SECONDS=5
+TASKTRACKER_ML_ARTIFACTS_DIR=$($mlArtifactsDir.FullName.Replace('\','/'))
 "@
     Set-Content -LiteralPath $envFile -Value $baseEnv
 
@@ -170,6 +174,18 @@ TASKTRACKER_PRODUCT_ANALYTICS_RAW_RETENTION_DAYS=0
     $composeRaw -replace '    networks: \[database\]\r?\n    depends_on:\r?\n      api:', "    networks: [database, broker]`n    depends_on:`n      api:" |
         Set-Content -LiteralPath $analyticsBrokerCompose
     Assert-ValidatorFails 'analytics-broker-network' $envFile $analyticsBrokerCompose
+
+    # 6b. Negative: Publicly exposed ML service port
+    $publicMlCompose = Join-Path $r 'compose.public-ml.yaml'
+    $composeRaw -replace '    networks: \[ml_inference\]', "    networks: [ml_inference]`n    ports: [`"8001:8001`"]" |
+        Set-Content -LiteralPath $publicMlCompose
+    Assert-ValidatorFails 'public-ml-port' $envFile $publicMlCompose
+
+    # 6c. Negative: ML service attached to database network
+    $mlDbCompose = Join-Path $r 'compose.ml-database.yaml'
+    $composeRaw -replace '    networks: \[ml_inference\]', "    networks: [ml_inference, database]" |
+        Set-Content -LiteralPath $mlDbCompose
+    Assert-ValidatorFails 'ml-database-network' $envFile $mlDbCompose
 
     # 7. Negative: Missing Product Analytics worker credential (RabbitMq__Password)
     $paSecretFile = Join-Path $paWorkerDir 'RabbitMq__Password'

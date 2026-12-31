@@ -6,7 +6,7 @@ $ErrorActionPreference = 'Stop'
 $repo = Split-Path $PSScriptRoot
 $envPath = (Resolve-Path -LiteralPath $EnvFile).Path
 $compose = if ($ComposeFile) { (Resolve-Path -LiteralPath $ComposeFile).Path } else { Join-Path $repo 'compose.production.yaml' }
-$args = @('compose','--env-file',$envPath,'-f',$compose,'--profile','migration','--profile','workers','config')
+$args = @('compose','--env-file',$envPath,'-f',$compose,'--profile','migration','--profile','workers','--profile','ml','config')
 if ($TemplateOnly) {
     docker @args --quiet
     if ($LASTEXITCODE) { throw 'Production Compose template did not validate.' }
@@ -16,7 +16,7 @@ $rendered = docker @args --format json 2>$null
 if ($LASTEXITCODE) { throw 'Production Compose configuration did not validate.' }
 $config = ($rendered -join "`n") | ConvertFrom-Json -AsHashtable
 $services = $config.services
-foreach ($name in @('db','rabbitmq','clamav','migrate','api','messaging','analytics','client','product-analytics-db','product-analytics-migrate','product-analytics-worker')) {
+foreach ($name in @('db','rabbitmq','clamav','migrate','api','messaging','analytics','client','product-analytics-db','product-analytics-migrate','product-analytics-worker','ml')) {
     if (!$services.Contains($name)) { throw "Missing service $name." }
     if ($name -ne 'client' -and $services[$name].ports) { throw "$name publishes an internal port." }
     if ($name -notin @('migrate','product-analytics-migrate') -and !$services[$name].healthcheck.test) { throw "$name has no health check." }
@@ -24,7 +24,7 @@ foreach ($name in @('db','rabbitmq','clamav','migrate','api','messaging','analyt
 if (@($services.client.ports).Count -ne 1 -or $services.client.ports[0].host_ip -ne '127.0.0.1') {
     throw 'Client port must be loopback-only.'
 }
-foreach ($name in @('database','product_analytics_db','broker')) {
+foreach ($name in @('database','product_analytics_db','broker','ml_inference')) {
     if (!$config.networks[$name].internal) { throw "Network $name must be internal." }
 }
 foreach ($volume in @('postgres_data','product_analytics_data','rabbitmq_data','task_files','clamav_data')) {
@@ -41,6 +41,12 @@ if ($services.analytics.networks.Count -ne 1 -or !$services.analytics.networks.C
     $services['product-analytics-worker'].environment.RabbitMq__VirtualHost -cne 'tasktracker_business' -or
     $services['product-analytics-worker'].environment.RabbitMq__Username -cne 'tasktracker_product_analytics') {
     throw 'Worker network, vhost or configuration separation failed.'
+}
+if ($services.ml.networks.Count -ne 1 -or !$services.ml.networks.Contains('ml_inference') -or
+    !$services.api.networks.Contains('ml_inference') -or
+    $services.ml.read_only -ne $true -or
+    $services.api.environment.MlPrediction__BaseUrl -cne 'http://ml:8001') {
+    throw 'ML service network isolation or read-only configuration failed.'
 }
 
 function Read-Mount([string]$service, [string]$target) {
@@ -120,6 +126,7 @@ if (!$smtp.Smtp__Host -or $smtp.Smtp__Host -match '^(localhost|mailpit|127\.|::1
 $null = Read-Mount db '/run/secrets/postgres_password'
 $null = Read-Mount 'product-analytics-db' '/run/secrets/product_analytics_postgres_password'
 $null = Read-Mount client '/etc/nginx/tasktracker-trust'
+$null = Read-Mount ml '/app/artifacts'
 $definitionsPath = Read-Mount rabbitmq '/run/tasktracker-rabbit/definitions.json'
 try { $definitions = Get-Content -LiteralPath $definitionsPath -Raw | ConvertFrom-Json -AsHashtable }
 catch { throw 'RabbitMQ definitions file is invalid.' }

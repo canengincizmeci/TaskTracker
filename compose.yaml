@@ -80,6 +80,9 @@ services:
       TaskFiles__Scanner__ConnectTimeoutMs: ${CLAMAV_CONNECT_TIMEOUT_MS:-3000}
       TaskFiles__Scanner__ScanTimeoutMs: ${CLAMAV_SCAN_TIMEOUT_MS:-15000}
       TaskFiles__Scanner__MaxConcurrentScans: ${CLAMAV_MAX_CONCURRENT_SCANS:-4}
+      MlPrediction__Enabled: ${ML_PREDICTION_ENABLED:-false}
+      MlPrediction__BaseUrl: ${ML_PREDICTION_BASE_URL:-http://ml:8001}
+      MlPrediction__TimeoutSeconds: ${ML_PREDICTION_TIMEOUT_SECONDS:-5}
     depends_on:
       db:
         condition: service_healthy
@@ -216,6 +219,28 @@ services:
         condition: service_completed_successfully
       rabbitmq:
         condition: service_healthy
+    restart: unless-stopped
+
+  ml:
+    profiles: [ml]
+    build:
+      context: ./TaskTracker.MachineLearning
+      dockerfile: Dockerfile
+    volumes:
+      - type: bind
+        source: ${TASKTRACKER_ML_ARTIFACTS_DIR:-./TaskTracker.MachineLearning/artifacts}
+        target: /app/artifacts
+        read_only: true
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/health', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    read_only: true
+    tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     restart: unless-stopped
 
 volumes:

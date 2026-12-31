@@ -88,10 +88,11 @@ jobs:
         with:
           persist-credentials: false
       - run: docker compose --env-file .env.example config --quiet
+      - run: docker compose --env-file .env.example --profile ml config --quiet
       - shell: pwsh
         run: ./deploy/Validate-ProductionConfig.ps1 -EnvFile .env.production.example -TemplateOnly
       - shell: pwsh
         run: ./deploy/Test-ProductionConfigValidation.ps1
-      - run: docker compose --env-file .env.production.example -f compose.production.yaml --profile migration --profile workers build
+      - run: docker compose --env-file .env.production.example -f compose.production.yaml --profile migration --profile workers --profile ml build
       - shell: pwsh
         run: ./deploy/Test-CiMigrations.ps1

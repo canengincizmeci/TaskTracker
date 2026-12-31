@@ -219,6 +219,9 @@ services:
       TaskFiles__Scanner__Enabled: "true"
       TaskFiles__Scanner__Host: clamav
       TaskFiles__Scanner__Port: "3310"
+      MlPrediction__Enabled: ${TASKTRACKER_ML_ENABLED:-false}
+      MlPrediction__BaseUrl: http://ml:8001
+      MlPrediction__TimeoutSeconds: ${TASKTRACKER_ML_TIMEOUT_SECONDS:-5}
       ASPNETCORE_TEMP: /tmp
     volumes:
       - task_files:/app/App_Data/task-files
@@ -227,7 +230,7 @@ services:
         target: /run/tasktracker-secrets
         read_only: true
         bind: { create_host_path: false }
-    networks: [edge, database, product_analytics_db, scanner, mail_egress]
+    networks: [edge, database, product_analytics_db, scanner, mail_egress, ml_inference]
     depends_on:
       db: { condition: service_healthy }
       clamav: { condition: service_healthy }
@@ -382,6 +385,35 @@ services:
     logging: *bounded-logging
     restart: unless-stopped
 
+  ml:
+    profiles: [ml]
+    build:
+      context: ./TaskTracker.MachineLearning
+      dockerfile: Dockerfile
+      args:
+        PYTHON_IMAGE: ${TASKTRACKER_ML_PYTHON_IMAGE:-python:3.14-slim}
+    volumes:
+      - type: bind
+        source: ${TASKTRACKER_ML_ARTIFACTS_DIR:?Set a private read-only ML model artifacts directory}
+        target: /app/artifacts
+        read_only: true
+        bind: { create_host_path: false }
+    networks: [ml_inference]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/health', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    read_only: true
+    tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 128
+    mem_limit: ${TASKTRACKER_ML_MEMORY:-768m}
+    logging: *bounded-logging
+    restart: unless-stopped
+
 networks:
   edge:
     ipam:
@@ -392,6 +424,8 @@ networks:
   product_analytics_db:
     internal: true
   broker:
+    internal: true
+  ml_inference:
     internal: true
   mail_egress: {}
   scanner: {} # FreshClam needs outbound access to the signature CDN.
