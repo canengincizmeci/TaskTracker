@@ -66,6 +66,9 @@ namespace TaskTracker.Bussiness.DependencyResolvers.Autofac
             builder.RegisterType<EfWorkspaceDal>().As<IWorkspaceDal>().InstancePerLifetimeScope();
             builder.RegisterType<EfTaskMlDatasetDal>().As<ITaskMlDatasetDal>().InstancePerLifetimeScope();
             builder.RegisterType<TaskMlDatasetManager>().As<ITaskMlDatasetService>().InstancePerLifetimeScope();
+            builder.RegisterType<EfTaskMlPredictionDal>().As<ITaskMlPredictionDal>().InstancePerLifetimeScope();
+            builder.RegisterType<TaskMlPredictionManager>().As<ITaskMlPredictionService>().InstancePerLifetimeScope();
+            builder.RegisterType<TaskMlFeatureExtractor>().As<ITaskMlFeatureExtractor>().SingleInstance();
             builder.RegisterType<PrivacyManager>().As<IPrivacyService>().InstancePerLifetimeScope();
             builder.RegisterType<PersonalDataExportManager>().As<IPersonalDataExportService>().InstancePerLifetimeScope();
             builder.RegisterType<PersonalDataExportProcessor>().As<IPersonalDataExportProcessor>().InstancePerLifetimeScope();
