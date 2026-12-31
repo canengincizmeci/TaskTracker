@@ -41,4 +41,8 @@ artifacts
 .codex
 .agents
 
+**/.venv
+TaskTracker.MachineLearning/data
+TaskTracker.MachineLearning/artifacts
+
 tasktracker-client
