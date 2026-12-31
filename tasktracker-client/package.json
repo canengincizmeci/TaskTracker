@@ -13,6 +13,7 @@
     "test:workspace": "node --test --test-timeout=15000 tests/task-workspace.test.mjs",
     "test:subtasks": "node --test --test-timeout=15000 tests/subtasks.test.mjs",
     "test:discussion": "node --test --test-timeout=15000 tests/task-discussion.test.mjs",
+    "test:ml": "node --test --test-timeout=15000 tests/ml-prediction.test.mjs",
     "preview": "vite preview"
   },
   "dependencies": {
