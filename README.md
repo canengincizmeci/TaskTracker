@@ -9,18 +9,20 @@
 [![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-4169E1?logo=postgresql&logoColor=white)](https://www.postgresql.org/)
 [![RabbitMQ](https://img.shields.io/badge/RabbitMQ-4-FF6600?logo=rabbitmq&logoColor=white)](https://www.rabbitmq.com/)
 [![Docker](https://img.shields.io/badge/Docker-Compose-2496ED?logo=docker&logoColor=white)](https://www.docker.com/)
+[![Python](https://img.shields.io/badge/Python-3.14-3776AB?logo=python&logoColor=white)](https://www.python.org/)
+[![FastAPI](https://img.shields.io/badge/FastAPI-0.170-009688?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
 
 **Live application:** [canncodehub.com](https://canncodehub.com)
 
-> **Release status:** The repository contains the next-generation containerized architecture, validated by CI. An earlier application version has been deployed to an Ubuntu VPS; rollout of the new architecture and production smoke testing are separate, pending deployment steps. The live site may not yet reflect the features described below.
+> **Release & ML status:** The containerized application and experimental ML inference stack are deployed to the production VPS. The ML models are trained and evaluated solely on synthetic data (`experimental: true`, `real_world_validated: false`); real-world validation on production user data has not yet been performed.
 
 ## Overview
 
 TaskTracker combines collaborative task execution with an engineering foundation for understanding how work progresses. It records structured workflow events, maintains participant-level assignment and review histories, and separates operational data, ML-oriented datasets, and product telemetry into distinct data domains.
 
-The project explores a practical question: how can a work management system produce trustworthy, temporally meaningful data for future machine learning and process mining without treating every user interaction as training data?
+The project explores a practical question: how can a work management system produce trustworthy, temporally meaningful data for machine learning and process mining without treating every user interaction as training data?
 
-The current implementation provides the application, event pipelines, dataset governance, and analytics interfaces. Model training, model evaluation, and production inference are future work; the repository does not claim a deployed predictive AI system.
+TaskTracker provides the core application, consent-governed event and dataset pipelines, product analytics, and an experimental Predictive Process Monitoring module (`TaskTracker.MachineLearning`) integrated across Python FastAPI, ASP.NET Core, React, and Docker. Real-world model validation remains future work.
 
 ## Product capabilities
 
@@ -34,6 +36,7 @@ The current implementation provides the application, event pipelines, dataset go
 | Notifications | SignalR updates, persisted inbox, unread counts, pagination and asynchronous invitation email delivery |
 | Internationalization | English and Turkish UI, persistent language preferences, localized validation and notification templates |
 | Privacy | Consent preferences and history, versioned policy acknowledgments, asynchronous personal data export |
+| Experimental ML predictions | Creation-time delay risk and checkpoint-based remaining-time estimates, independent opt-in inference consent, synthetic provenance disclosure |
 | Administration | Engagement, feature adoption, workflow analytics, funnels, retention, performance, security audit and pipeline health |
 
 ## System architecture
@@ -48,6 +51,7 @@ flowchart TB
     B["Business services<br/>Authorization + validation"]
     D[("Operational PostgreSQL<br/>Tasks, users, consent, outboxes")]
     SC["ClamAV"]
+    MLS["ML Inference Service<br/>FastAPI + scikit-learn"]
     MW["Messaging Worker"]
     MQ["RabbitMQ<br/>Scoped messaging topology"]
     SMTP["SMTP"]
@@ -57,6 +61,7 @@ flowchart TB
     PAD[("Product Analytics PostgreSQL<br/>EF Core Code First")]
     U --> C --> A --> B --> D
     A --> SC
+    A -.->|"Internal network (optional)"| MLS
     D -->|"Business outbox"| MW
     MW <-->|"Publish / consume"| MQ
     MW --> SMTP
@@ -133,7 +138,22 @@ The direct dataset API also applies its own authorization and eligibility rules:
 - `GET /api/ml-dataset/eligibility`
 - `GET /api/ml-dataset/export`
 
-The objective is to enable reproducible, consent-governed datasets for future work on task duration estimation, workflow bottlenecks and process mining. Real-world dataset volume, model quality and predictive performance have not yet been established.
+The objective is to enable reproducible, consent-governed datasets for task duration estimation, workflow bottlenecks and process mining.
+
+### Predictive Process Monitoring (Experimental ML)
+
+TaskTracker includes an experimental Predictive Process Monitoring module ([TaskTracker.MachineLearning](TaskTracker.MachineLearning/README.md)) integrated end-to-end across Python FastAPI, ASP.NET Core, React, and Docker:
+
+- **Synthetic dataset, validation, and leakage prevention**: Trained and evaluated on `6,000` synthetic tasks and `26,322` workflow events verified by `25` automated integrity checks and EDA. Uses chronological 70% / 15% / 15% cutoffs with temporal purging (`completed_at_utc >= cutoff` excluded from train/validation), immutable `TaskPlanningSnapshot` creation features, and `TaskActivity` event reconstruction strictly up to the selected checkpoint (`<= prediction_at_utc`).
+- **Model A — Delay Risk Classification (`Random Forest`, `max_depth=10`)**: Predicts whether a task will exceed its original due date from 9 creation-time features (`test ROC-AUC: 0.7931`, `test accuracy: 0.7300` on 900 synthetic test tasks).
+- **Model B — Remaining Time Regression (`SVR`, `C=10.0`)**: Predicts remaining completion hours from 9 creation-time features plus 7 dynamic workflow features evaluated at fixed elapsed-time checkpoints `0, 24, 48, 72, 168, 336` hours (`test MAE: 61.5738 hours`, `R²: 0.2592` on 3,294 synthetic test snapshots). Requests outside supported checkpoints are rejected, and past-checkpoint estimates are explicitly labeled with their checkpoint time and age.
+- **Robustness evaluation**: `12` independent frozen-model synthetic experiments across `4` workload regimes (`mixed`, `normal`, `busy`, `variable`; 3 runs × 1,000 tasks each) without refitting.
+- **FastAPI, ASP.NET Core, and React integration**:
+  - Python FastAPI (`GET /health`, `POST /predict`) verifies SHA-256 checksums, manifests, and pinned library versions at startup.
+  - ASP.NET Core (`MlPredictionController`, `MlPredictionHttpClient`, `TaskMlFeatureExtractor`) exposes `GET /api/ml-predictions/consent`, `PUT /api/ml-predictions/consent`, and `GET /api/ml-predictions/tasks/{taskId}?checkpointHours=...` across all authorized task types (personal, assigned, shared, collaborative, and workspace tasks).
+  - Inference consent is governed separately from dataset-training consent (`UserMlInferenceConsentEvents`). No user IDs, task titles, descriptions, or tokens are sent to the Python service. If the ML container is stopped or unreachable, prediction endpoints fail gracefully (`503`) while normal task operations continue unaffected.
+  - React (`TaskMlPredictionPanel` and `PrivacySettingsPage`) renders predictions, checkpoint selection, explicit synthetic provenance notices, and opt-in/withdrawal controls.
+- **Real-world limitation**: All reported metrics come from synthetic data; real-world predictive performance on production user behavior has not yet been validated.
 
 ## Product intelligence
 
@@ -182,6 +202,7 @@ These controls are engineering safeguards, not a certification of GDPR, KVKK or 
 | API and business logic | .NET 10, ASP.NET Core, Autofac, FluentValidation, JWT |
 | Persistence | PostgreSQL 16, EF Core 10, Npgsql, repositories and Unit of Work |
 | Async infrastructure | .NET hosted workers, RabbitMQ 4, transactional outboxes, SMTP |
+| Machine learning | Python 3.14, FastAPI, Uvicorn, scikit-learn, pandas, NumPy, Joblib |
 | Analytics | PostgreSQL event stores, SQL aggregations, projections, lineage and dataset export |
 | Infrastructure | Docker Compose, Nginx, Ubuntu, ClamAV, health checks, file-mounted production secrets |
 | Verification | xUnit, PostgreSQL and RabbitMQ integration tests, Node test runner, ESLint, GitHub Actions, PowerShell |
@@ -202,6 +223,7 @@ TaskTracker/
 │   ├── Data/                         Independent analytics persistence
 │   └── Migrations/                   Product analytics schema history
 ├── TaskTracker.Tests/                Backend and integration tests
+├── TaskTracker.MachineLearning/      Synthetic PPM experiments and FastAPI inference service
 ├── tasktracker-client/               React frontend and frontend tests
 ├── deploy/                          Configuration, grants and migration checks
 ├── .github/workflows/validate.yml    Continuous integration
@@ -230,6 +252,14 @@ docker compose ps -a
 ```
 
 The default application endpoint is **http://localhost:8080**. The local Compose stack includes the API, frontend, PostgreSQL, ClamAV, RabbitMQ, Messaging Worker and Product Analytics services. The ML Analytics Worker has separate source/target configuration and is included in the production workers profile.
+
+To include the optional Python ML inference container (`ml` profile) alongside the local stack:
+
+```bash
+docker compose --env-file .env --profile ml up -d --build
+```
+
+For standalone Python environment setup and experiment reproduction, see [TaskTracker.MachineLearning/README.md](TaskTracker.MachineLearning/README.md).
 
 Stop the local stack without deleting persistent volumes:
 
@@ -272,7 +302,7 @@ The [Validate workflow](.github/workflows/validate.yml) runs on pushes and pull 
 | --- | --- |
 | Backend | Restore and vulnerability policy, unit and integration tests with disposable PostgreSQL/RabbitMQ, operational EF Core model drift |
 | Frontend | npm audit, localization consistency, lint, automated frontend tests and production build |
-| Container build | Compose checks, positive/negative production configuration tests, image builds and actual migration execution |
+| Container build | Compose checks (including `--profile ml`), positive/negative production configuration tests, image builds (excluding model artifacts) and actual migration execution |
 
 **Verified baseline:** [CI run #48003266922](https://github.com/canengincizmeci/TaskTracker/actions/runs/48003266922), commit `f08425b`, December 8, 2026.
 
@@ -313,6 +343,7 @@ flowchart TB
     C --> A["API"]
     A --> DB[("Operational database service")]
     A --> CL["ClamAV"]
+    A -.-> MLS["ML Inference Service (internal network)"]
     DB --> ML["ML Analytics Worker"]
     DB --> M["Messaging Worker"]
     DB --> P["Product Analytics Worker"]
@@ -322,7 +353,7 @@ flowchart TB
     M --> SMTP["SMTP"]
 ```
 
-The production Compose file uses explicit migration and worker profiles. Schema changes are executed as a controlled deployment step, not assumed to happen automatically at API startup.
+The production Compose file uses explicit `migration`, `workers`, and `ml` profiles. Schema changes are executed as a controlled deployment step, not assumed to happen automatically at API startup. The `ml` service runs as non-root UID/GID `1654` with a read-only root filesystem, a read-only model artifact bind mount, a `768m` memory limit, no exposed host ports, and an internal `ml_inference` network shared only with `api`.
 
 Relevant configuration and verification entry points:
 
